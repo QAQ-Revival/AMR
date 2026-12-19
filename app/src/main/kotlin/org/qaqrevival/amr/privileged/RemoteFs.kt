@@ -16,6 +16,9 @@ interface GameFs {
     fun isRunning(packageName: String): Boolean
     fun forceStop(packageName: String): Boolean
     fun find(root: String, suffixes: List<String>, maxDepth: Int = 6, limit: Int = 2000): List<RemoteEntry>
+
+    /** Files under [root] that [owner] does not own; none where owners cannot be told. */
+    fun strangers(root: String, owner: Int, limit: Int = 100_000): List<RemoteEntry> = emptyList()
     fun <T> read(path: String, block: (InputStream) -> T): T
 }
 
@@ -29,8 +32,9 @@ class RemoteFs(private val service: IPrivilegedService) : GameFs {
 
     fun list(path: String): List<RemoteEntry> = call {
         service.list(path).orEmpty().mapNotNull { line ->
-            val parts = line.split('\t', limit = 4)
-            if (parts.size < 4) null else parse(parts.take(3).joinToString("\t"), parts[3], "${path.trimEnd('/')}/${parts[3]}")
+            // "d|f\tsize\tmtime\towner\tname"; the name comes last and may itself hold tabs.
+            val parts = line.split('\t', limit = 5)
+            if (parts.size < 5) null else parse(parts.take(4).joinToString("\t"), parts[4], "${path.trimEnd('/')}/${parts[4]}")
         }
     }
 
@@ -87,10 +91,17 @@ class RemoteFs(private val service: IPrivilegedService) : GameFs {
         }
     }
 
+    override fun strangers(root: String, owner: Int, limit: Int): List<RemoteEntry> = call {
+        service.strangers(root, owner, limit).orEmpty().mapNotNull { line ->
+            val parts = line.split('\t', limit = 4)
+            if (parts.size < 4) null else RemoteEntry(parts[3].substringAfterLast('/'), parts[3], false, parts[0].toLongOrNull() ?: 0, parts[1].toLongOrNull() ?: 0, parts[2].toIntOrNull() ?: -1)
+        }
+    }
+
     private fun parse(line: String, name: String, path: String): RemoteEntry? {
         val parts = line.split('\t')
         if (parts.size < 3) return null
-        return RemoteEntry(name, path, parts[0] == "d", parts[1].toLongOrNull() ?: 0, parts[2].toLongOrNull() ?: 0)
+        return RemoteEntry(name, path, parts[0] == "d", parts[1].toLongOrNull() ?: 0, parts[2].toLongOrNull() ?: 0, parts.getOrNull(3)?.toIntOrNull() ?: -1)
     }
 
     private inline fun <T> call(block: () -> T): T = try {

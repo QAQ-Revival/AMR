@@ -15,8 +15,18 @@ import org.qaqrevival.amr.unity.ark.LogicalPath
 import java.io.IOException
 import java.util.zip.ZipFile
 
-/** One bundle listed by `hot_update_list.json`. */
-data class AbInfo(val name: String, val md5: String, val size: Long) {
+/**
+ * One bundle listed by `hot_update_list.json`.
+ *
+ * @param stored its file name under `Bundles/`. A file downloaded before names carried a content
+ *   tag keeps the old name on disk while the list already names it with the tag;
+ *   `persistent_res_list.json` records the name it is stored under.
+ * @param storedMd5 checksum that list gives for the stored file, which can be a version behind [md5].
+ */
+data class AbInfo(val name: String, val md5: String, val size: Long, val stored: String = name, val storedMd5: String = md5) {
+    /** Whether [digest] is a checksum the game itself has on record for this bundle. */
+    fun lists(digest: String): Boolean = digest.equals(md5, true) || digest.equals(storedMd5, true)
+
     val logical: String get() = LogicalPath.of(name)
 }
 
@@ -57,7 +67,11 @@ class GameIndex(
     companion object {
         val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-        fun parse(text: String): GameIndex {
+        /**
+         * @param persistent text of `persistent_res_list.json`, which tells what downloaded
+         *   bundles are called on disk; without it every bundle is taken to be stored under its listed name.
+         */
+        fun parse(text: String, persistent: String? = null): GameIndex {
             val root = json.parseToJsonElement(text).jsonObject
             val version = root["versionId"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val manifest = root["manifestName"]?.jsonPrimitive?.contentOrNull
@@ -72,6 +86,15 @@ class GameIndex(
                     item["abSize"]?.jsonPrimitive?.longOrNull ?: 0L,
                 )
                 entries[info.logical.lowercase()] = info
+            }
+            if (persistent != null) {
+                runCatching { json.parseToJsonElement(persistent).jsonObject["abInfos"]?.jsonArray }.getOrNull()?.forEach { element ->
+                    val item = element as? JsonObject ?: return@forEach
+                    val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                    val key = LogicalPath.of(name).lowercase()
+                    val listed = entries[key] ?: return@forEach
+                    entries[key] = listed.copy(stored = name, storedMd5 = item["md5"]?.jsonPrimitive?.contentOrNull ?: listed.md5)
+                }
             }
             return GameIndex(version, manifest, entries)
         }
@@ -99,7 +122,10 @@ object CheckLists {
         return patched
     }
 
-    /** [changes] maps physical bundle names (relative to Bundles/) to md5 and size. */
+    /**
+     * [changes] maps logical bundle paths (lower case) to md5 and size. The two lists can name the
+     * same bundle differently, with and without its content tag, so entries are matched by logical path.
+     */
     fun patchText(text: String, changes: Map<String, Pair<String, Long>>): Pair<String, Int> {
         val root = GameIndex.json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Malformed resource list")
         var count = 0
@@ -109,7 +135,7 @@ object CheckLists {
                     put(key, JsonArray(value.map { element ->
                         val item = element as? JsonObject ?: return@map element
                         val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@map element
-                        val change = changes[name] ?: return@map element
+                        val change = changes[LogicalPath.of(name).lowercase()] ?: return@map element
                         count++
                         JsonObject(item.toMutableMap().apply {
                             put("md5", JsonPrimitive(change.first))
@@ -127,7 +153,7 @@ object CheckLists {
 
 /** Reads original bundles: the downloaded copy first, then the one shipped in the APK. */
 class OriginalSource(private val fs: GameFs, private val paths: GamePaths, private val apkPath: String?) {
-    fun persistentPath(info: AbInfo): String = paths.bundle(info.name)
+    fun persistentPath(info: AbInfo): String = paths.bundle(info.stored)
 
     fun read(info: AbInfo): ByteArray? {
         val path = persistentPath(info)

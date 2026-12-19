@@ -13,10 +13,10 @@ interface IPrivilegedService {
     /** Service build, to rebind after an app update. */
     int version() = 2;
 
-    /** "d|f\tsize\tmtimeMillis", or null when the path does not exist. */
+    /** "d|f\tsize\tmtimeMillis\townerUid", or null when the path does not exist. */
     String stat(String path) = 3;
 
-    /** Children as "d|f\tsize\tmtimeMillis\tname"; empty when missing. */
+    /** Children as "d|f\tsize\tmtimeMillis\townerUid\tname"; empty when missing. */
     String[] list(String path) = 4;
 
     ParcelFileDescriptor openRead(String path) = 5;
@@ -28,7 +28,11 @@ interface IPrivilegedService {
 
     boolean delete(String path, boolean recursive) = 8;
 
-    /** Replaces [to] atomically and gives it the owner, mode and label of the folder it lands in. */
+    /**
+     * Replaces [to] atomically and gives it the group, mode and label of the folder it lands in.
+     * The owner stays the service's own (root or shell): that is how a file this app wrote is
+     * told from one the game wrote.
+     */
     boolean rename(String from, String to) = 9;
 
     boolean copy(String from, String to) = 10;
@@ -43,4 +47,7 @@ interface IPrivilegedService {
 
     /** Every file under [root] (recursive) whose name ends with one of [suffixes], as "size\tmtime\tpath". */
     String[] find(String root, in String[] suffixes, int maxDepth, int limit) = 15;
+
+    /** Every file under [root] (recursive) that [owner] does not own, as "size\tmtime\townerUid\tpath". */
+    String[] strangers(String root, int owner, int limit) = 16;
 }

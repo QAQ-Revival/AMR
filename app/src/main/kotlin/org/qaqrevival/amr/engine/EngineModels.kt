@@ -32,6 +32,12 @@ data class AppliedState(
     val apkVersionCode: Long = 0,
     val bundles: Map<String, AppliedBundle> = emptyMap(),
     val checkedAt: Long = 0,
+    /**
+     * Originals this app put back, by logical path with the time the file was written. Such a
+     * file is still owned by the app's helper rather than the game, like a replaced one; this
+     * is how the two are told apart without reading the file again.
+     */
+    val returned: Map<String, Long> = emptyMap(),
 )
 
 data class UpdateReport(
@@ -44,6 +50,8 @@ data class UpdateReport(
     val affectedMods: List<String>,
     /** Bundles this app manages that the current game no longer lists. */
     val missing: List<String>,
+    /** Switched-on mods for a bundle the current game does not have at all; they cannot take effect. */
+    val absent: List<String> = emptyList(),
 ) {
     val versionChanged: Boolean get() = oldVersion.isNotEmpty() && oldVersion != newVersion
     val needsRepair: Boolean get() = overwritten.isNotEmpty() || affectedMods.isNotEmpty()

@@ -60,6 +60,25 @@ private class LocalFs : GameFs {
     override fun <T> read(path: String, block: (InputStream) -> T): T = File(path).inputStream().use(block)
 }
 
+/** A game folder where what this app writes is owned by its helper (shell) and the rest by the game, as on a phone. */
+private class OwnedFs(private val inner: LocalFs = LocalFs()) : GameFs by inner {
+    private val ours = HashSet<String>()
+
+    override fun stat(path: String): RemoteEntry? = inner.stat(path)?.copy(owner = if (path in ours) 2000 else GAME)
+
+    override fun writeBytes(path: String, bytes: ByteArray) {
+        inner.writeBytes(path, bytes)
+        ours += path
+    }
+
+    override fun strangers(root: String, owner: Int, limit: Int): List<RemoteEntry> =
+        ours.filter { it.startsWith(root) && File(it).isFile }.mapNotNull { stat(it) }.filter { it.owner != owner }
+
+    companion object {
+        const val GAME = 10419
+    }
+}
+
 /**
  * Enable → game update → detect → repair → disable, on a real Arknights bundle.
  * Runs with `-Pamr.bundles=<StreamingAssets/AB/Windows>`.
@@ -182,6 +201,117 @@ class EngineFlowTest {
         assertArrayEquals(source.readBytes(), gameFile.readBytes())
         assertEquals(Hashes.md5(source.readBytes()), GameIndex.parse(File(gamePaths.hotUpdateList).readText()).resolve(logical)!!.md5)
         assertTrue(engine.appliedState(GameServer.OFFICIAL).bundles.isEmpty())
+    }
+
+    /**
+     * A pack carries along files the game already has. Such a "mod" is the original byte for
+     * byte; it is neither written nor reported as replaced by another tool.
+     */
+    @Test
+    fun aModThatIsTheGamesOwnFileIsLeftAlone() = runBlocking {
+        val logical = "avg/characters/avg_npc_962_1.ab"
+        val bytes = ByteArray(4096) { (it * 31).toByte() }
+        val gamePaths = GamePaths(GameServer.OFFICIAL, File(tmp, "storage").absolutePath)
+        writeGame(gamePaths, logical, bytes, "v1")
+        val library = ModLibrary(File(tmp, "library"), File(tmp, "state/mods.json"))
+        library.load()
+        File(library.dir("m1"), "files/$logical").apply { parentFile.mkdirs(); writeBytes(bytes) }
+        library.save(ModInfo(id = "m1", name = "整合包", importedAt = 1, files = listOf(ModFile(logical, logical, FileKind.BUNDLE, bytes.size.toLong(), Hashes.sha1(bytes), Hashes.md5(bytes))), fingerprint = "f"))
+        library.setStates(mapOf("m1" to { s -> s.copy(enabled = true) }))
+        val backups = BackupStore(File(tmp, "backups"))
+        val engine = ApplyEngine(library, backups, AppliedStore(File(tmp, "state")), OperationLog(File(tmp, "log.txt"))) { id, _ -> "text$id" }
+        val fs = LocalFs()
+        fun session() = GameSession(GameServer.OFFICIAL, null, fs, GameIndex.parse(File(gamePaths.hotUpdateList).readText()), gamePaths)
+
+        val report = engine.sync(session(), library.enabledInOrder())
+        assertTrue(report.errors.toString(), report.ok)
+        assertTrue(report.skipped.toString(), report.skipped.isEmpty())
+        assertTrue(report.written.isEmpty())
+        assertEquals(1, report.unchanged)
+        assertArrayEquals(bytes, File(gamePaths.bundle(logical)).readBytes())
+        // Nothing was replaced, so nothing was backed up, and the mod is known to change nothing.
+        assertTrue(backups.entries(GameServer.OFFICIAL).isEmpty())
+        assertEquals(emptyList<Long>(), library.get("m1")!!.info.files.single().delta)
+        assertFalse(engine.check(session(), library.enabledInOrder()).needsRepair)
+
+        // A mod for a file the game does not have is skipped with the reason, and named by the check.
+        val gone = "avg/characters/avg_npc_761_1.ab"
+        library.save(ModInfo(id = "m2", name = "整合包", importedAt = 2, files = listOf(ModFile(gone, gone, FileKind.BUNDLE, 1, "s", "m")), fingerprint = "g"))
+        library.setStates(mapOf("m2" to { s -> s.copy(enabled = true) }))
+        val second = engine.sync(session(), library.enabledInOrder())
+        assertTrue(second.ok)
+        assertEquals(1, second.skipped.size)
+        val after = engine.check(session(), library.enabledInOrder())
+        assertEquals(listOf("m2"), after.absent)
+        assertFalse(after.needsRepair)
+    }
+
+    /**
+     * A run that is cut short leaves replaced files without a record. They are owned by this
+     * app's helper, not by the game, so they are not taken for originals: the original comes
+     * from the backups, and a file no mod wants any more is put back.
+     */
+    @Test
+    fun aReplacedFileWithoutARecordIsNotTakenForAnOriginal() = runBlocking {
+        assumeTrue("set -Pamr.bundles to run", bundles != null)
+        val source = File(bundles, "skinpack/char_002_amiya.ab")
+        assumeTrue(source.isFile)
+        val logical = "skinpack/char_002_amiya.ab"
+        val original = source.readBytes()
+        val current = BundleFile.read(original)
+        val sf = SerializedFile.read(current.serializedNodes.single().data)
+        val ref = sf.objects.filter { it.classId == ClassId.TEXTURE_2D }
+            .firstNotNullOf { o -> ParsedObject(sf, o).let { p -> StreamRefs.find(p.tree!!.root, p.value).firstOrNull { it.size > 0 } } }
+        val resources = current.resourceMap().mapValues { it.value.copyOf() }
+        val res = resources.getValue(ref.nodeName)
+        for (i in 0 until 2048) res[ref.offset.toInt() + i] = (res[ref.offset.toInt() + i].toInt() xor 0x33).toByte()
+        val modBytes = BundleFile(current.formatVersion, current.playerVersion, current.engineVersion, current.flags,
+            current.nodes.map { if (it.isSerializedFile) BundleNode(it.path, it.flags, it.data) else BundleNode(it.path, it.flags, resources.getValue(it.path)) }.toMutableList(), 2).write()
+
+        val gamePaths = GamePaths(GameServer.OFFICIAL, File(tmp, "storage").absolutePath)
+        writeGame(gamePaths, logical, original, "v1")
+        val library = ModLibrary(File(tmp, "library"), File(tmp, "state/mods.json"))
+        library.load()
+        File(library.dir("m1"), "files/$logical").apply { parentFile.mkdirs(); writeBytes(modBytes) }
+        library.save(ModInfo(id = "m1", name = "测试", importedAt = 1, files = listOf(ModFile(logical, logical, FileKind.BUNDLE, modBytes.size.toLong(), Hashes.sha1(modBytes), Hashes.md5(modBytes))), fingerprint = "f"))
+        library.setStates(mapOf("m1" to { s -> s.copy(enabled = true) }))
+        val backups = BackupStore(File(tmp, "backups"))
+        val engine = ApplyEngine(library, backups, AppliedStore(File(tmp, "state")), OperationLog(File(tmp, "log.txt"))) { id, _ -> "text$id" }
+        val fs = OwnedFs()
+        fun session() = GameSession(GameServer.OFFICIAL, null, fs, GameIndex.parse(File(gamePaths.hotUpdateList).readText()), gamePaths)
+        val gameFile = File(gamePaths.bundle(logical))
+        val record = File(tmp, "state/applied-${GameServer.OFFICIAL.packageName}.json")
+        val pristine = Hashes.md5(original)
+
+        val first = engine.sync(session(), library.enabledInOrder())
+        assertEquals(first.errors.toString(), listOf(logical), first.written)
+        val output = Hashes.md5(gameFile.readBytes())
+        assertNotEquals(pristine, output)
+
+        // The record is lost with the mod still wanted: the replaced file must not become "the original".
+        assertTrue(record.delete())
+        val again = engine.sync(session(), library.enabledInOrder())
+        assertTrue(again.errors.toString() + again.skipped, again.ok && again.skipped.isEmpty())
+        assertEquals(output, Hashes.md5(gameFile.readBytes()))
+        assertEquals(pristine, engine.appliedState(GameServer.OFFICIAL).bundles.getValue(logical).originalMd5)
+        assertEquals(listOf(pristine), backups.entries(GameServer.OFFICIAL).map { it.md5 })
+
+        // The record is lost and the mod switched off: the leftover is found by its owner and put back.
+        assertTrue(record.delete())
+        library.setStates(mapOf("m1" to { s -> s.copy(enabled = false) }))
+        val swept = engine.sync(session(), library.enabledInOrder())
+        assertEquals(swept.errors.toString(), listOf(logical), swept.restored)
+        assertArrayEquals(original, gameFile.readBytes())
+        assertEquals(pristine, GameIndex.parse(File(gamePaths.hotUpdateList).readText()).resolve(logical)!!.md5)
+        // The file is still this app's by owner, but known to hold the original: left alone from now on.
+        assertTrue(engine.sync(session(), library.enabledInOrder()).restored.isEmpty())
+
+        // Switched on again, the put-back original serves as the original.
+        library.setStates(mapOf("m1" to { s -> s.copy(enabled = true) }))
+        val back = engine.sync(session(), library.enabledInOrder())
+        assertEquals(back.errors.toString() + back.skipped, listOf(logical), back.written)
+        assertEquals(output, Hashes.md5(gameFile.readBytes()))
+        assertEquals(pristine, engine.appliedState(GameServer.OFFICIAL).bundles.getValue(logical).originalMd5)
     }
 
     private fun writeGame(paths: GamePaths, logical: String, bytes: ByteArray, version: String) {

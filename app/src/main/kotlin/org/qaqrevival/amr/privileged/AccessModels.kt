@@ -18,4 +18,5 @@ sealed interface AccessState {
 /** Shizuku status for the settings page. */
 data class ShizukuStatus(val installed: Boolean, val running: Boolean, val granted: Boolean, val version: Int)
 
-data class RemoteEntry(val name: String, val path: String, val isDirectory: Boolean, val size: Long, val modified: Long)
+/** @param owner uid that owns the file, or -1 when that is not known. */
+data class RemoteEntry(val name: String, val path: String, val isDirectory: Boolean, val size: Long, val modified: Long, val owner: Int = -1)

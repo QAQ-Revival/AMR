@@ -54,10 +54,14 @@ class GameRepository(
         val paths = GamePaths(server)
         val stat = fs.stat(paths.hotUpdateList)
             ?: throw IOException(context.getString(R.string.error_no_resource_list))
-        val index = cachedIndex?.takeIf { it.first == server && it.second == stat.modified }?.third
-            ?: GameIndex.parse(fs.readBytes(paths.hotUpdateList).toString(Charsets.UTF_8)).also {
-                cachedIndex = Triple(server, stat.modified, it)
-            }
+        // Both lists make the index: one names the bundles, the other says what the downloaded ones are called on disk.
+        val stored = fs.stat(paths.persistentResList)
+        val stamp = stat.modified * 31 + (stored?.modified ?: 0)
+        val index = cachedIndex?.takeIf { it.first == server && it.second == stamp }?.third
+            ?: GameIndex.parse(
+                fs.readBytes(paths.hotUpdateList).toString(Charsets.UTF_8),
+                stored?.let { runCatching { fs.readBytes(paths.persistentResList).toString(Charsets.UTF_8) }.getOrNull() },
+            ).also { cachedIndex = Triple(server, stamp, it) }
         val running = runCatching { fs.isRunning(server.packageName) }.getOrDefault(false)
         _status.update { it.copy(server = server, versionId = index.versionId, bundleCount = index.size, running = running, error = null) }
         GameSession(server, installed, fs, index)

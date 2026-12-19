@@ -153,6 +153,29 @@ class PrivilegedService() : IPrivilegedService.Stub() {
         out.toTypedArray()
     }
 
+    override fun strangers(root: String, owner: Int, limit: Int): Array<String> = guard {
+        val out = ArrayList<String>()
+        fun walk(dir: File) {
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                if (out.size >= limit) return
+                if (child.isDirectory) {
+                    walk(child)
+                } else {
+                    val uid = ownerOf(child)
+                    if (uid >= 0 && uid != owner) out += "${child.length()}\t${child.lastModified()}\t$uid\t${child.absolutePath}"
+                }
+            }
+        }
+        val start = real(root)
+        val prefix = start.absolutePath
+        walk(start)
+        if (prefix != root) {
+            for (i in out.indices) out[i] = out[i].replace(prefix, root.trimEnd('/'))
+        }
+        out.toTypedArray()
+    }
+
     /**
      * Root reads and writes shared storage through its backing folder (/data/media), which works
      * in any mount namespace; Android/data is isolated per app in the namespace root inherits.
@@ -165,7 +188,9 @@ class PrivilegedService() : IPrivilegedService.Stub() {
     }
 
     private fun describe(file: File): String =
-        "${if (file.isDirectory) "d" else "f"}\t${if (file.isDirectory) 0 else file.length()}\t${file.lastModified()}"
+        "${if (file.isDirectory) "d" else "f"}\t${if (file.isDirectory) 0 else file.length()}\t${file.lastModified()}\t${ownerOf(file)}"
+
+    private fun ownerOf(file: File): Int = runCatching { Os.lstat(file.absolutePath).st_uid }.getOrDefault(-1)
 
     private fun ensureDirectory(dir: File): Boolean {
         if (dir.isDirectory) return true
@@ -176,22 +201,24 @@ class PrivilegedService() : IPrivilegedService.Stub() {
     }
 
     /**
-     * Root writes land as root:root; the game could not read them. Give new entries the owner,
-     * group and SELinux label of the folder they are in. Under Shizuku (shell over FUSE) the
-     * storage layer already does this and these calls fail harmlessly.
+     * Root writes land as root:root; the game could not read them. A new folder gets the owner,
+     * group, mode and SELinux label of the folder it is in. A new file gets the group, mode and
+     * label but keeps root as its owner: the game reaches its files through the storage layer,
+     * which goes by the group, and the owner is what tells a file this app wrote from the game's
+     * own, as it does under Shizuku, where files stay owned by shell.
      */
     private fun adoptFolderOwner(file: File) {
         if (Process.myUid() != 0) return
         val parent = file.parentFile ?: return
         runCatching {
             val folder = Os.stat(parent.absolutePath)
-            Os.chown(file.absolutePath, folder.st_uid, folder.st_gid)
-            val mode = if (file.isDirectory) {
-                folder.st_mode and 0x0FFF
+            if (file.isDirectory) {
+                Os.chown(file.absolutePath, folder.st_uid, folder.st_gid)
+                Os.chmod(file.absolutePath, folder.st_mode and 0x0FFF)
             } else {
-                (folder.st_mode and 0x01B6) or OsConstants.S_IRUSR or OsConstants.S_IWUSR
+                Os.chown(file.absolutePath, Process.myUid(), folder.st_gid)
+                Os.chmod(file.absolutePath, (folder.st_mode and 0x01B6) or OsConstants.S_IRUSR or OsConstants.S_IWUSR)
             }
-            Os.chmod(file.absolutePath, mode)
         }
         runCatching {
             val label = Os.getxattr(parent.absolutePath, "security.selinux")
@@ -208,7 +235,7 @@ class PrivilegedService() : IPrivilegedService.Stub() {
     }
 
     companion object {
-        const val SERVICE_VERSION = 3
+        const val SERVICE_VERSION = 4
         private val STORAGE = Regex("""^(?:/storage/emulated/(\d+)|/sdcard|/storage/self/primary)(?=/|$)""")
         private val PACKAGE = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$""")
     }

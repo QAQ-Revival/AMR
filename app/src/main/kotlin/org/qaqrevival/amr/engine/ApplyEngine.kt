@@ -1,5 +1,6 @@
 package org.qaqrevival.amr.engine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -18,6 +19,8 @@ import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModFile
 import org.qaqrevival.amr.library.ModLibrary
 import org.qaqrevival.amr.privileged.GameFs
+import org.qaqrevival.amr.privileged.RemoteEntry
+import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.merge.BundleMerger
 import org.qaqrevival.amr.unity.merge.MergeLayer
@@ -66,7 +69,8 @@ class ApplyEngine(
 ) {
     private data class Layer(val mod: LibraryMod, val file: ModFile)
 
-    private class Original(val bytes: ByteArray, val md5: String, val location: OriginalLocation)
+    /** @param saved whether a copy is in the backups already; one that is not is stored before the file is replaced. */
+    private class Original(val bytes: ByteArray, val md5: String, val location: OriginalLocation, val saved: Boolean)
 
     suspend fun sync(
         session: GameSession,
@@ -78,12 +82,21 @@ class ApplyEngine(
         val fs = session.fs
         val state = applied.load(server)
         val records = state.bundles.toMutableMap()
+        val returned = state.returned.toMutableMap()
         val desired = LinkedHashMap<String, MutableList<Layer>>()
         for (mod in enabled) for (file in mod.info.files) {
             val logical = file.logical ?: continue
+            // A file known to change nothing (the game's own, carried along in a pack) is no layer.
+            if (file.delta?.isEmpty() == true) continue
             desired.getOrPut(logical.lowercase()) { ArrayList() } += Layer(mod, file)
         }
         val modDigests = library.mods.value.flatMap { mod -> mod.info.files.map { it.md5 } }.filter { it.isNotEmpty() }.toSet()
+        // The game owns what it wrote. A file of another owner in its folder was put there by this
+        // app's helper (shell or root) or by another tool, and that holds whatever became of the records.
+        val gameUid = runCatching { fs.stat(session.paths.bundles)?.owner }.getOrNull()?.takeIf { it >= 0 }
+        val strangers = if (gameUid == null) emptyMap() else runCatching { strangers(session, gameUid) }.getOrDefault(emptyMap())
+        returned.keys.retainAll { key -> strangers[key]?.modified == returned[key] }
+        val saved by lazy { backups.entries(server).filter { it.versionId == session.index.versionId }.groupBy { it.logical.lowercase() } }
 
         val written = ArrayList<String>()
         val restored = ArrayList<String>()
@@ -93,95 +106,132 @@ class ApplyEngine(
         var unchanged = 0
         val listChanges = HashMap<String, Pair<String, Long>>()
 
-        val keys = (records.keys + desired.keys).distinct()
-        for ((i, key) in keys.withIndex()) {
-            coroutineContext.ensureActive()
-            val layers = desired[key].orEmpty()
-            val record = records[key]
-            val display = record?.logical ?: layers.firstOrNull()?.file?.logical ?: key
-            progress.update(display, i, keys.size)
-            val info = session.index.resolve(key)
-            if (info == null) {
-                if (layers.isNotEmpty()) skipped += texts.get(R.string.sync_missing_in_game, display)
-                continue
-            }
-            try {
-                val path = session.paths.bundle(info.name)
-                val intact = record != null && isIntact(fs, path, info, record)
-                if (record != null && record.physical != info.name) removeOrphan(fs, session.paths, record)
+        // A stranger no record and no mod accounts for is left from a run that was cut short.
+        val leftovers = strangers.keys.filter { it !in records && it !in desired && it !in returned }
+        val keys = (records.keys + desired.keys + leftovers).distinct()
+        try {
+            for ((i, key) in keys.withIndex()) {
+                coroutineContext.ensureActive()
+                val layers = desired[key].orEmpty()
+                val record = records[key]
+                val display = record?.logical ?: layers.firstOrNull()?.file?.logical ?: key
+                progress.update(display, i, keys.size)
+                val info = session.index.resolve(key)
+                if (info == null) {
+                    if (layers.isNotEmpty()) skipped += texts.get(R.string.sync_missing_in_game, display)
+                    continue
+                }
+                try {
+                    val path = session.paths.bundle(info.stored)
+                    val intact = record != null && isIntact(fs, path, info, record)
+                    if (record != null && record.physical != info.stored) removeOrphan(fs, session.paths, record)
 
-                if (layers.isEmpty()) {
-                    if (record != null && intact) {
-                        restore(session, info, record, listChanges)
-                        restored += display
+                    // Not the game's own file, and not an original this app put back there.
+                    val foreign = strangers[key]?.path == path && key !in returned
+
+                    if (layers.isEmpty()) {
+                        if (record != null && intact) {
+                            restore(session, info, record, listChanges, returned)
+                            restored += display
+                        } else if (record == null && foreign) {
+                            // Left over. With its original in the backups it is put back; without, it is not this app's to judge.
+                            backedUp(session, info, null, saved)?.let { original ->
+                                if (fs.md5(path) == original.md5) {
+                                    strangers[key]?.let { returned[key] = it.modified }
+                                } else {
+                                    putBack(session, info, original.bytes, original.md5, listChanges, returned)
+                                    restored += display
+                                }
+                            }
+                        }
+                        records.remove(key)
+                        continue
                     }
-                    records.remove(key)
-                    continue
-                }
-                val signature = layers.map { "${it.mod.id}:${it.file.sha1}" }
-                if (record != null && intact && record.layers == signature && key !in force) {
-                    listChanges[info.name] = record.outputMd5 to record.outputSize
-                    unchanged++
-                    continue
-                }
+                    val signature = layers.map { "${it.mod.id}:${it.file.sha1}" }
+                    if (record != null && intact && record.layers == signature && key !in force) {
+                        listChanges[info.logical.lowercase()] = record.outputMd5 to record.outputSize
+                        unchanged++
+                        continue
+                    }
 
-                val original = when {
-                    record != null && intact -> pristine(session, info, record)
-                    else -> currentOriginal(session, info, path, modDigests)
-                }
-                if (original == null) {
-                    skipped += texts.get(R.string.sync_replaced_by_other, display)
-                    continue
-                }
-                val built = build(session, original.bytes, layers)
-                conflicts += built.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
-                if (built.bytes == null) {
-                    // The mods change nothing here; make sure the original is in place.
-                    if (record != null && intact) restore(session, info, record, listChanges)
-                    records.remove(key)
-                    skipped += texts.get(R.string.sync_no_change, display)
+                    val original = when {
+                        record != null && intact -> pristine(session, info, record)
+                        else -> currentOriginal(session, info, path, modDigests, foreign, record, saved)
+                    }
+                    if (original == null) {
+                        skipped += texts.get(R.string.sync_replaced_by_other, display)
+                        continue
+                    }
+                    if (layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
+                        // The mod is the game's own file, byte for byte: nothing to lay over it, now or after an update.
+                        if (record != null && intact) restore(session, info, record, listChanges, returned)
+                        records.remove(key)
+                        learnDeltas(layers, layers.associate { it.mod.id to emptySet<Long>() }, session.index.versionId)
+                        unchanged++
+                        continue
+                    }
+                    val built = build(session, original.bytes, layers)
+                    conflicts += built.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
+                    if (built.bytes == null) {
+                        // The mods change nothing here; make sure the original is in place.
+                        if (record != null && intact) restore(session, info, record, listChanges, returned)
+                        records.remove(key)
+                        learnDeltas(layers, built.deltas, session.index.versionId)
+                        unchanged++
+                        continue
+                    }
+                    val outMd5 = Hashes.md5(built.bytes)
+                    // The original is kept before the file that holds it is replaced.
+                    if (!original.saved && original.location == OriginalLocation.DOWNLOADED) {
+                        backups.save(server, info.logical, info.stored, session.index.versionId, original.bytes, original.md5)
+                    }
+                    fs.writeBytes(path, built.bytes)
+                    returned.remove(key)
+                    // From here the file is replaced, so nothing may come between the write and its record.
+                    val stat = runCatching { fs.stat(path) }.getOrNull()
+                    records[key] = AppliedBundle(
+                        logical = info.logical,
+                        physical = info.stored,
+                        originalMd5 = original.md5,
+                        originalSize = original.bytes.size.toLong(),
+                        originalLocation = original.location,
+                        outputMd5 = outMd5,
+                        outputSize = built.bytes.size.toLong(),
+                        outputModified = stat?.modified ?: 0,
+                        layers = signature,
+                        versionId = session.index.versionId,
+                        appliedAt = System.currentTimeMillis(),
+                        conflicts = built.conflicts,
+                        warnings = built.warnings,
+                    )
+                    listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
+                    written += display
                     learnDeltas(layers, built.deltas, session.index.versionId)
-                    continue
+                } catch (e: Throwable) {
+                    // Running out of memory on one large bundle is that bundle's failure, not the end of the run.
+                    if (e is CancellationException) throw e
+                    log.error(texts.get(R.string.sync_failed_log, display), e)
+                    errors += texts.get(R.string.sync_item_detail, display, e.message ?: e.javaClass.simpleName)
                 }
-                fs.writeBytes(path, built.bytes)
-                val outMd5 = Hashes.md5(built.bytes)
-                val stat = fs.stat(path)
-                records[key] = AppliedBundle(
-                    logical = info.logical,
-                    physical = info.name,
-                    originalMd5 = original.md5,
-                    originalSize = original.bytes.size.toLong(),
-                    originalLocation = original.location,
-                    outputMd5 = outMd5,
-                    outputSize = built.bytes.size.toLong(),
-                    outputModified = stat?.modified ?: 0,
-                    layers = signature,
-                    versionId = session.index.versionId,
-                    appliedAt = System.currentTimeMillis(),
-                    conflicts = built.conflicts,
-                    warnings = built.warnings,
-                )
-                listChanges[info.name] = outMd5 to built.bytes.size.toLong()
-                written += display
-                learnDeltas(layers, built.deltas, session.index.versionId)
-            } catch (e: Exception) {
-                log.error(texts.get(R.string.sync_failed_log, display), e)
-                errors += texts.get(R.string.sync_item_detail, display, e.message ?: e.javaClass.simpleName)
             }
+        } finally {
+            // Whatever stops the run, what it wrote goes on record: a replaced file without a record
+            // would be taken for the game's own the next time, and backed up as the original.
+            progress.update(texts.get(R.string.sync_step_check_lists), keys.size, keys.size)
+            runCatching { CheckLists.patch(fs, session.paths, listChanges) }
+                .onFailure { errors += texts.get(R.string.sync_item_detail, texts.get(R.string.sync_check_lists), it.message ?: ""); log.error(texts.get(R.string.sync_check_lists_failed), it) }
+            applied.save(
+                server,
+                state.copy(
+                    server = server.packageName,
+                    versionId = session.index.versionId,
+                    apkVersionCode = session.installed?.versionCode ?: state.apkVersionCode,
+                    bundles = records,
+                    checkedAt = System.currentTimeMillis(),
+                    returned = returned,
+                ),
+            )
         }
-        progress.update(texts.get(R.string.sync_step_check_lists), keys.size, keys.size)
-        runCatching { CheckLists.patch(fs, session.paths, listChanges) }
-            .onFailure { errors += texts.get(R.string.sync_item_detail, texts.get(R.string.sync_check_lists), it.message ?: ""); log.error(texts.get(R.string.sync_check_lists_failed), it) }
-        applied.save(
-            server,
-            state.copy(
-                server = server.packageName,
-                versionId = session.index.versionId,
-                apkVersionCode = session.installed?.versionCode ?: state.apkVersionCode,
-                bundles = records,
-                checkedAt = System.currentTimeMillis(),
-            ),
-        )
         SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors)
     }
 
@@ -196,7 +246,7 @@ class ApplyEngine(
                 missing += record.logical
                 continue
             }
-            if (!isIntact(session.fs, session.paths.bundle(info.name), info, record)) overwritten += record.logical
+            if (!isIntact(session.fs, session.paths.bundle(info.stored), info, record)) overwritten += record.logical
         }
         val affected = enabled.filter { mod ->
             mod.info.files.any { file ->
@@ -207,6 +257,9 @@ class ApplyEngine(
                     (record == null || record.logical in overwritten || record.layers.none { it.startsWith(mod.id + ":") })
             }
         }.map { it.id }
+        val absent = enabled.filter { mod ->
+            mod.info.files.any { file -> file.logical != null && session.index.resolve(file.logical) == null }
+        }.map { it.id }
         UpdateReport(
             state.versionId,
             session.index.versionId,
@@ -214,6 +267,7 @@ class ApplyEngine(
             overwritten,
             affected,
             missing,
+            absent,
         )
     }
 
@@ -224,12 +278,25 @@ class ApplyEngine(
     fun appliedState(server: GameServer): AppliedState = applied.load(server)
 
     /**
+     * Renames layers in the records of every client after mods were split: [moved] maps
+     * `oldModId:fileSha1` to the layer's new name. The game files stay as they are.
+     */
+    fun renameLayers(moved: Map<String, String>) {
+        if (moved.isEmpty()) return
+        for (server in GameServer.entries) {
+            val state = applied.load(server)
+            if (state.bundles.values.none { bundle -> bundle.layers.any { it in moved } }) continue
+            applied.save(server, state.copy(bundles = state.bundles.mapValues { (_, bundle) -> bundle.copy(layers = bundle.layers.map { moved[it] ?: it }) }))
+        }
+    }
+
+    /**
      * The unmodified game file for [info], for measuring what a mod changes: the backup when this
      * app has replaced the file, otherwise the current file unless it is itself a mod.
      */
     fun pristineOriginal(session: GameSession, info: AbInfo): ByteArray? {
         val record = applied.load(session.server).bundles[info.logical.lowercase()]
-        val path = session.paths.bundle(info.name)
+        val path = session.paths.bundle(info.stored)
         if (record != null && runCatching { isIntact(session.fs, path, info, record) }.getOrDefault(false)) {
             return runCatching { pristine(session, info, record).bytes }.getOrNull()
         }
@@ -241,7 +308,7 @@ class ApplyEngine(
     }
 
     private fun isIntact(fs: GameFs, path: String, info: AbInfo, record: AppliedBundle): Boolean {
-        if (record.physical != info.name) return false
+        if (record.physical != info.stored) return false
         val stat = fs.stat(path) ?: return false
         if (stat.size != record.outputSize) return false
         if (record.outputModified != 0L && stat.modified == record.outputModified) return true
@@ -254,57 +321,116 @@ class ApplyEngine(
     }
 
     private fun pristine(session: GameSession, info: AbInfo, record: AppliedBundle): Original {
-        backups.read(session.server, record.originalMd5)?.let { return Original(it, record.originalMd5, record.originalLocation) }
+        backups.read(session.server, record.originalMd5)?.let { return Original(it, record.originalMd5, record.originalLocation, saved = true) }
         if (record.originalLocation == OriginalLocation.APK) {
             session.originals.readFromApk(info.name)?.let { bytes ->
                 val md5 = Hashes.md5(bytes)
-                if (md5 == record.originalMd5) return Original(bytes, md5, OriginalLocation.APK)
+                if (md5 == record.originalMd5) return Original(bytes, md5, OriginalLocation.APK, saved = true)
             }
         }
         throw IOException(texts.get(R.string.sync_backup_missing))
     }
 
-    private fun currentOriginal(session: GameSession, info: AbInfo, path: String, modDigests: Set<String>): Original? {
-        val fs = session.fs
-        if (fs.exists(path)) {
-            val bytes = fs.readBytes(path)
-            val md5 = Hashes.md5(bytes)
-            if (md5 in modDigests) return null
-            backups.save(session.server, info.logical, info.name, session.index.versionId, bytes, md5)
-            return Original(bytes, md5, OriginalLocation.DOWNLOADED)
+    /**
+     * Bundles in the game's folder that the game does not own, by logical path, each under the
+     * name it is stored by. Half-written files of a run that was cut short are cleared away.
+     */
+    private fun strangers(session: GameSession, gameUid: Int): Map<String, RemoteEntry> {
+        val root = session.paths.bundles
+        val found = HashMap<String, RemoteEntry>()
+        for (entry in session.fs.strangers(root, gameUid)) {
+            if (entry.name.startsWith(".") && (entry.name.endsWith(".amr-tmp") || entry.name.endsWith(".amr-copy"))) {
+                runCatching { session.fs.delete(entry.path) }
+                continue
+            }
+            if (!entry.name.endsWith(".ab", ignoreCase = true)) continue
+            val key = LogicalPath.of(entry.path.removePrefix(root).trimStart('/')).lowercase()
+            val info = session.index.resolve(key) ?: continue
+            if (session.paths.bundle(info.stored) == entry.path) found[key] = entry
         }
-        val shipped = session.originals.readFromApk(info.name) ?: throw IOException(texts.get(R.string.sync_original_missing, info.name))
-        return Original(shipped, Hashes.md5(shipped), OriginalLocation.APK)
+        return found
     }
 
-    private fun restore(session: GameSession, info: AbInfo, record: AppliedBundle, changes: MutableMap<String, Pair<String, Long>>) {
-        val path = session.paths.bundle(info.name)
+    /** The original of [info] from the backups: the one [record] names, else the newest kept under this resource version. */
+    private fun backedUp(session: GameSession, info: AbInfo, record: AppliedBundle?, saved: Map<String, List<BackupEntry>>): Original? {
+        if (record != null) {
+            backups.read(session.server, record.originalMd5)?.let { return Original(it, record.originalMd5, record.originalLocation, saved = true) }
+        }
+        val entry = saved[info.logical.lowercase()]?.maxByOrNull { it.savedAt } ?: return null
+        val bytes = backups.read(session.server, entry.md5) ?: return null
+        return Original(bytes, entry.md5, OriginalLocation.DOWNLOADED, saved = true)
+    }
+
+    /**
+     * The game's own copy of [info] as it stands on disk, or null when what is there is not the game's.
+     *
+     * @param foreign the file belongs to someone other than the game: this app's helper wrote it, or another tool.
+     */
+    private fun currentOriginal(
+        session: GameSession,
+        info: AbInfo,
+        path: String,
+        modDigests: Set<String>,
+        foreign: Boolean,
+        record: AppliedBundle?,
+        saved: Map<String, List<BackupEntry>>,
+    ): Original? {
+        val fs = session.fs
+        if (!fs.exists(path)) {
+            val shipped = session.originals.readFromApk(info.name) ?: throw IOException(texts.get(R.string.sync_original_missing, info.name))
+            return Original(shipped, Hashes.md5(shipped), OriginalLocation.APK, saved = true)
+        }
+        // A file this app replaced and lost the record of still has its original in the backups.
+        if (foreign) backedUp(session, info, record, saved)?.let { return it }
+        val bytes = fs.readBytes(path)
+        val md5 = Hashes.md5(bytes)
+        // A pack may carry the game's own files along; one that is byte for byte what the game has on
+        // record is an original all the same. Anything else that is a mod's file, or that the game
+        // did not write, is not.
+        if ((md5 in modDigests || foreign) && !info.lists(md5)) return null
+        return Original(bytes, md5, OriginalLocation.DOWNLOADED, saved = false)
+    }
+
+    private fun restore(session: GameSession, info: AbInfo, record: AppliedBundle, changes: MutableMap<String, Pair<String, Long>>, returned: MutableMap<String, Long>) {
         if (record.originalLocation == OriginalLocation.APK) {
-            session.fs.delete(path)
+            session.fs.delete(session.paths.bundle(info.stored))
+            returned.remove(info.logical.lowercase())
+            changes[info.logical.lowercase()] = record.originalMd5 to record.originalSize
         } else {
             val bytes = backups.read(session.server, record.originalMd5)
                 ?: throw IOException(texts.get(R.string.sync_backup_missing))
-            session.fs.writeBytes(path, bytes)
+            putBack(session, info, bytes, record.originalMd5, changes, returned)
         }
-        changes[info.name] = record.originalMd5 to record.originalSize
+    }
+
+    /** Writes an original back and notes that this file, though this app wrote it, is the game's content. */
+    private fun putBack(session: GameSession, info: AbInfo, bytes: ByteArray, md5: String, changes: MutableMap<String, Pair<String, Long>>, returned: MutableMap<String, Long>) {
+        val path = session.paths.bundle(info.stored)
+        val key = info.logical.lowercase()
+        session.fs.writeBytes(path, bytes)
+        changes[key] = md5 to bytes.size.toLong()
+        runCatching { session.fs.stat(path) }.getOrNull()?.let { returned[key] = it.modified }
     }
 
     private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>)
 
     private fun build(session: GameSession, original: ByteArray, layers: List<Layer>): Built {
-        val loaded = layers.map { it to library.fileOf(it.mod.id, it.file).readBytes() }
+        val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
         // Files that are not bundles (or originals that are not) are replaced whole; the top layer wins.
-        if (!BundleFile.isUnityFs(original) || loaded.any { !BundleFile.isUnityFs(it.second) }) {
-            val top = loaded.last()
-            val names = loaded.map { it.first.mod.info.name }.distinct()
+        if (!BundleFile.isUnityFs(original) || files.any { !isUnityFs(it.second) }) {
+            val top = files.last()
+            val bytes = top.second.readBytes()
+            val names = files.map { it.first.mod.info.name }.distinct()
             val conflicts = if (names.size > 1) listOf(texts.get(R.string.sync_whole_file, top.first.mod.info.name)) else emptyList()
-            return Built(if (top.second.contentEquals(original)) null else top.second, conflicts, emptyList(), emptyMap())
+            return Built(if (bytes.contentEquals(original)) null else bytes, conflicts, emptyList(), emptyMap())
         }
         val base = BundleFile.read(original)
-        val mergeLayers = loaded.map { (layer, bytes) ->
-            MergeLayer(layer.mod.id, BundleFile.read(bytes), layer.file.delta?.toSet())
+        // Each mod file is parsed and let go of at once, and the merge empties the parsed bundles as
+        // it takes their data: a voice mod of a hundred megabytes otherwise does not fit the heap.
+        val mergeLayers = files.map { (layer, file) ->
+            MergeLayer(layer.mod.id, BundleFile.read(file.readBytes()), layer.file.delta?.toSet())
         }
-        val result = BundleMerger.merge(base, mergeLayers)
+        val result = BundleMerger.merge(base, mergeLayers, consume = true)
         val names = layers.associate { it.mod.id to it.mod.info.name }
         val conflicts = result.conflicts.map { conflict ->
             val who = conflict.layers.mapNotNull { names[it] }.joinToString(" / ")
@@ -314,6 +440,11 @@ class ApplyEngine(
         val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } }
         val deltas = result.layers.associate { it.id to it.delta }
         return Built(result.bytes, conflicts, warnings, deltas)
+    }
+
+    private fun isUnityFs(file: java.io.File): Boolean {
+        val head = ByteArray(8)
+        return file.inputStream().use { it.read(head) } == 8 && BundleFile.isUnityFs(head)
     }
 
     /** Remembers which objects each mod changes, measured against a pristine original. */
