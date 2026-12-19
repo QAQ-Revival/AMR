@@ -517,4 +517,7 @@
     <string name="viewer_stage_default">默认</string>
     <string name="viewer_stage_elite1">精一</string>
     <string name="viewer_stage_elite2">精二</string>
+    <string name="action_edit">编辑</string>
+    <string name="mod_edit_title">编辑 MOD</string>
+    <string name="action_save">保存</string>
 </resources>

@@ -543,4 +543,7 @@
     <string name="viewer_stage_default">Default</string>
     <string name="viewer_stage_elite1">Elite 1</string>
     <string name="viewer_stage_elite2">Elite 2</string>
+    <string name="action_edit">Edit</string>
+    <string name="mod_edit_title">Edit mod</string>
+    <string name="action_save">Save</string>
 </resources>

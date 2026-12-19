@@ -277,9 +277,10 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         operate("应用 MOD", 2, "替换 1 个文件")
     }
 
-    override fun rename(id: String, name: String) {
-        if (name.isBlank()) return
-        mods.update { list -> list.map { if (it.id == id) it.copy(info = it.info.copy(name = name.trim())) else it } }
+    override fun edit(id: String, name: String, description: String) {
+        mods.update { list ->
+            list.map { if (it.id == id) it.copy(info = it.info.copy(name = name.trim().ifEmpty { it.info.name }, description = description.trim())) else it }
+        }
     }
 
     override fun delete(ids: Collection<String>) {

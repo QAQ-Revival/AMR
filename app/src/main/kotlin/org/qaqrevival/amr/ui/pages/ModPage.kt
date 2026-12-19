@@ -20,7 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -49,13 +52,14 @@ import org.qaqrevival.amr.ui.viewer.FullscreenHost
 import org.qaqrevival.amr.ui.viewer.ContentPager
 import org.qaqrevival.amr.ui.viewer.ModPreview
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.ModInfo
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.InfoRow
-import org.qaqrevival.amr.ui.InputDialog
+import org.qaqrevival.amr.ui.AmrSheet
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModStatus
@@ -74,6 +78,7 @@ import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.warningText
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -93,7 +98,7 @@ fun ModPage(id: String) {
     val update by amr.update.collectAsState()
     val applied by amr.applied.collectAsState()
     val mod = mods.firstOrNull { it.id == id }
-    var rename by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
 
     if (mod == null) {
@@ -117,7 +122,7 @@ fun ModPage(id: String) {
             subtitle = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() && it != info.name }.joinToString(" · "),
             onBack = { navigator.pop() },
             actions = {
-                TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_rename)) { rename = true }
+                TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_edit)) { editing = true }
                 TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), tint = AmrColors.Danger) { delete = true }
             },
         ) { padding, modifier ->
@@ -217,15 +222,13 @@ fun ModPage(id: String) {
             }
         }
     }
-    InputDialog(
-        show = rename,
-        title = stringResource(R.string.action_rename),
-        label = stringResource(R.string.mod_name),
-        initial = info.name,
-        onDismiss = { rename = false },
-        onConfirm = { name ->
-            amr.rename(id, name)
-            rename = false
+    EditSheet(
+        show = editing,
+        info = info,
+        onDismiss = { editing = false },
+        onSave = { name, description ->
+            amr.edit(id, name, description)
+            editing = false
         },
     )
     ConfirmDialog(
@@ -240,6 +243,37 @@ fun ModPage(id: String) {
             amr.delete(listOf(id))
         },
     )
+}
+
+/** A mod's name and description, as the user wants them shown; a sheet, since the description runs to many lines. */
+@Composable
+private fun EditSheet(show: Boolean, info: ModInfo, onDismiss: () -> Unit, onSave: (name: String, description: String) -> Unit) {
+    val name = rememberTextFieldState(info.name)
+    val description = rememberTextFieldState(info.description)
+    LaunchedEffect(show) {
+        if (show) {
+            name.edit { replace(0, length, info.name) }
+            description.edit { replace(0, length, info.description) }
+        }
+    }
+    AmrSheet(
+        show = show,
+        title = stringResource(R.string.mod_edit_title),
+        onDismissRequest = onDismiss,
+        confirm = stringResource(R.string.action_save),
+        confirmEnabled = name.text.isNotBlank(),
+        onConfirm = { onSave(name.text.toString(), description.text.toString()) },
+    ) {
+        Column(Modifier.padding(horizontal = AmrDimens.Page), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassTextField(state = name, label = stringResource(R.string.mod_name), lineLimits = TextFieldLineLimits.SingleLine, modifier = Modifier.fillMaxWidth())
+            GlassTextField(
+                state = description,
+                label = stringResource(R.string.mod_description),
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4, maxHeightInLines = 10),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }
 
 @Composable

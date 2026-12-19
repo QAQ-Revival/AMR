@@ -279,10 +279,11 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override fun bringToFront(id: String) = graph.operations.bringToFront(id)
 
-    override fun rename(id: String, name: String) {
+    override fun edit(id: String, name: String, description: String) {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        scope.launch { graph.library.update(id) { it.copy(name = trimmed) } }
+        scope.launch {
+            graph.library.update(id) { it.copy(name = trimmed.ifEmpty { it.name }, description = description.trim().take(4000)) }
+        }
     }
 
     override fun delete(ids: Collection<String>) {

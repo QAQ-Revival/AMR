@@ -105,7 +105,8 @@ interface AmrController {
     fun answerPassword(password: String?)
     fun setEnabled(ids: Collection<String>, enabled: Boolean)
     fun bringToFront(id: String)
-    fun rename(id: String, name: String)
+    /** Saves what the user typed as [id]'s name and description; a blank name keeps the old one. */
+    fun edit(id: String, name: String, description: String)
     fun delete(ids: Collection<String>)
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)
