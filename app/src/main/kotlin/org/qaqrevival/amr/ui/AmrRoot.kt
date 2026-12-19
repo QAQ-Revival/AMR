@@ -41,7 +41,8 @@ import org.qaqrevival.amr.ui.pages.LogsPage
 import org.qaqrevival.amr.ui.pages.ModPage
 import org.qaqrevival.amr.ui.pages.ModsPage
 import org.qaqrevival.amr.ui.pages.OperatorPage
-import org.qaqrevival.amr.ui.pages.OperatorsPage
+import org.qaqrevival.amr.ui.pages.CategoriesPage
+import org.qaqrevival.amr.ui.pages.SubjectPage
 import org.qaqrevival.amr.ui.pages.ScanFoldersPage
 import org.qaqrevival.amr.ui.pages.SettingsPage
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -50,7 +51,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
-import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Desktop
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -142,6 +143,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.Main> { MainPage(chrome) }
                         entry<Route.Operator>(swipeDismiss = swipe) { OperatorPage(it.id) }
                         entry<Route.Mod>(swipeDismiss = swipe) { ModPage(it.id) }
+                        entry<Route.Subject>(swipeDismiss = swipe) { SubjectPage(it.key) }
                         entry<Route.Viewer>(swipeDismiss = swipe) { ViewerPage(it.target) }
                         entry<Route.Applied>(swipeDismiss = swipe) { AppliedPage() }
                         entry<Route.Imports>(swipeDismiss = swipe) { ImportsPage() }
@@ -166,7 +168,7 @@ private fun MainPage(chrome: MainChrome) {
     val holder = rememberSaveableStateHolder()
     val items = listOf(
         GlassNavigationItem(symbol(MiuixIcons.Symbol.Desktop), stringResource(R.string.tab_home)),
-        GlassNavigationItem(symbol(MiuixIcons.Symbol.Contacts), stringResource(R.string.tab_operators)),
+        GlassNavigationItem(symbol(MiuixIcons.Symbol.GridView), stringResource(R.string.tab_categories)),
         GlassNavigationItem(symbol(MiuixIcons.Symbol.Backup), stringResource(R.string.tab_mods)),
         GlassNavigationItem(symbol(MiuixIcons.Symbol.Settings), stringResource(R.string.tab_settings)),
     )
@@ -182,7 +184,7 @@ private fun MainPage(chrome: MainChrome) {
                 holder.SaveableStateProvider(current) {
                     when (current) {
                         MainTab.HOME -> HomePage()
-                        MainTab.OPERATORS -> OperatorsPage()
+                        MainTab.OPERATORS -> CategoriesPage()
                         MainTab.MODS -> ModsPage()
                         else -> SettingsPage()
                     }

@@ -118,6 +118,15 @@ fun voiceLabel(folder: String): Int = when (folder) {
     else -> R.string.voice_custom
 }
 
+/** Amiya's forms share one operator entry, so their resource tabs need a form name. */
+@StringRes
+fun amiyaFormLabel(id: String?): Int? = when (id?.lowercase()) {
+    "char_002_amiya" -> R.string.viewer_amiya_caster
+    "char_1001_amiya2" -> R.string.profession_guard
+    "char_1037_amiya3" -> R.string.profession_medic
+    else -> null
+}
+
 /** Who or what a mod is for: its operators, or else the name of its bundle. */
 @Composable
 fun modSubject(info: ModInfo): String {

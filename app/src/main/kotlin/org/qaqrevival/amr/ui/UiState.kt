@@ -61,6 +61,10 @@ fun importBatches(mods: List<LibraryMod>): List<ImportBatch> =
 /** Mods grouped by the operators they belong to. */
 fun modsByOperator(mods: List<LibraryMod>): Map<String, List<LibraryMod>> {
     val map = HashMap<String, MutableList<LibraryMod>>()
-    for (mod in mods) for (id in mod.info.characters) map.getOrPut(id) { ArrayList() } += mod
+    for (mod in mods) for (id in mod.info.characters.distinct()) map.getOrPut(id) { ArrayList() } += mod
     return map
 }
+
+/** Select/deselect the visible list without losing selections made under another filter. */
+fun toggleVisibleSelection(selected: Set<String>, visible: Set<String>): Set<String> =
+    if (selected.containsAll(visible)) selected - visible else selected + visible

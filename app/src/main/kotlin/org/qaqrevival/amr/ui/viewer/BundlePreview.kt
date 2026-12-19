@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,10 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -46,11 +50,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
@@ -64,6 +73,8 @@ import org.qaqrevival.amr.ui.AmrController
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.symbol
 import org.qaqrevival.amr.ui.voiceLabel
+import org.qaqrevival.amr.ui.amiyaFormLabel
+import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.assets.FaceSet
 import org.qaqrevival.amr.unity.assets.ImageEntry
 import org.qaqrevival.amr.unity.assets.SpineEntry
@@ -79,6 +90,7 @@ import coil3.compose.AsyncImage
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Pause
 import top.yukonga.miuix.kmp.icon.symbol.Play
@@ -231,6 +243,30 @@ fun PagesCard(pages: List<PreviewPage>) {
     }
 }
 
+/**
+ * The game's own file at [logical], shown like a mod's content. Nothing is shown when the game
+ * cannot be reached or does not have the file.
+ */
+@Composable
+fun GamePreview(logical: String, title: String? = null) {
+    val amr = LocalAmr.current
+    DisposableEffect(logical) { onDispose { amr.media.stop() } }
+    val applied by amr.applied.collectAsState()
+    val files by produceState(emptyList(), logical, applied.bundles[logical.lowercase()]) {
+        value = runCatching { amr.viewerFiles(ViewerTarget.bundle(logical)) }.getOrDefault(emptyList())
+    }
+    val result = rememberViewerResult(files.firstOrNull()) ?: return
+    val viewer = result.getOrNull()
+    if (viewer == null) {
+        org.qaqrevival.amr.ui.Section(title) { PreviewReadError(result.exceptionOrNull()!!) }
+        return
+    }
+    val pages = rememberPages(viewer)
+    if (pages.isEmpty()) return
+    if (title != null) top.yukonga.miuix.kmp.basic.SmallTitle(title)
+    PagesCard(pages)
+}
+
 /** A picture that came with the mod. */
 @Composable
 private fun OwnPicture(mod: LibraryMod, name: String) {
@@ -258,23 +294,32 @@ fun outfitLabel(name: String): String {
     val skin = amr.skin(lower) ?: operatorId?.let { amr.operator(it) }?.skins?.firstOrNull { lower in it.aliases }
     return when {
         skin != null && skin.name.isNotEmpty() -> skin.name
-        skin != null || lower == operatorId -> stringResource(R.string.content_original)
+        skin != null || lower == operatorId -> defaultOutfitLabel(operatorId)
         operatorId != null -> lower.removePrefix(operatorId).trimStart('_').ifEmpty { stringResource(R.string.content_original) }
         else -> name
     }
 }
 
-/** A short name for a bundle of the game's, as a tab: 原皮, 皮肤, 动态 · 新春, 语音 · 中文. */
+@Composable
+private fun defaultOutfitLabel(id: String?): String = stringResource(amiyaFormLabel(id) ?: R.string.content_original)
+
+/** Short resource names; voice tabs use the language, with Amiya's form where needed. */
 @Composable
 fun fileTabLabel(file: ViewerFile): String {
-    val stem = file.title.substringAfterLast('/').substringBeforeLast('.')
+    val stem = LogicalPath.of(file.title).substringAfterLast('/').substringBeforeLast('.')
+    val operatorId = LogicalPath.characterIds(stem).firstOrNull()
     return when (file.type) {
-        ContentTypes.ORIGINAL -> stringResource(R.string.content_original)
+        ContentTypes.ORIGINAL -> defaultOutfitLabel(operatorId)
         ContentTypes.SKIN -> stringResource(R.string.content_skin)
         ContentTypes.DYNAMIC -> stringResource(R.string.viewer_dynamic_short) + " · " + outfitLabel(stem)
-        ContentTypes.VOICE -> stringResource(R.string.content_voice) + " · " + when {
-            "topolect" in stem.lowercase() -> stringResource(R.string.viewer_voice_dialect)
-            else -> ContentTypes.voiceFolder(file.title)?.let { stringResource(voiceLabel(it)) } ?: stem
+        ContentTypes.VOICE -> {
+            val language = when {
+                "topolect" in stem.lowercase() -> stringResource(R.string.viewer_voice_dialect)
+                else -> ContentTypes.voiceFolder(file.title)?.let { stringResource(voiceLabel(it)) } ?: stem
+            }
+            val form = amiyaFormLabel(operatorId)?.let { stringResource(it) }
+            val skin = if (form != null) LocalAmr.current.skin(stem)?.takeUnless { it.isDefault }?.name?.takeIf { it.isNotEmpty() } else null
+            listOfNotNull(form, language).joinToString(" ") + (skin?.let { " · $it" } ?: "")
         }
         ContentTypes.STORY -> stringResource(R.string.content_story) + " " + stem.substringAfterLast('_')
         ContentTypes.OTHER -> stem
@@ -676,7 +721,7 @@ private fun clock(seconds: Float): String {
 // ---- pages ---------------------------------------------------------------------------------------
 
 /** One tab of a preview: what it is called and what it shows. */
-class PreviewPage(val key: String, val label: String, val content: @Composable () -> Unit)
+class PreviewPage(val key: String, val label: String, val sources: Set<String> = emptySet(), val content: @Composable () -> Unit)
 
 private val OPERATOR = Regex("char_\\d+_[a-z0-9]+")
 
@@ -701,7 +746,7 @@ fun outfitKey(amr: AmrController, name: String): String {
 @Composable
 fun outfitName(key: String): String {
     val amr = LocalAmr.current
-    if (OPERATOR.matches(key)) return stringResource(R.string.content_original)
+    if (OPERATOR.matches(key)) return defaultOutfitLabel(key)
     return amr.skin(key)?.name?.takeIf { it.isNotEmpty() } ?: outfitLabel(key)
 }
 
@@ -857,22 +902,22 @@ fun rememberGamePages(files: List<ViewerFile>): List<PreviewPage>? {
     for (file in dynamics) byKey.getOrPut(outfitKey(amr, file.title.substringAfterLast('/').substringBeforeLast('.'))) { Outfit() }.dynamic += file
     val pages = ArrayList<PreviewPage>()
     val ordered = outfitOrder(amr, byKey.keys)
-    val defaults = ordered.filter { OPERATOR.matches(it) }
     for (key in ordered) {
         val outfit = byKey.getValue(key)
         val choices = outfit.art.flatMap { (viewer, images) -> outfitChoices(viewer, images, null, emptyList(), emptyList()) } +
             outfit.models.flatMap { (viewer, spines) -> outfitChoices(null, emptyList(), viewer, spines, emptyList()) } +
             outfitChoices(null, emptyList(), null, emptyList(), outfit.dynamic)
         if (choices.isEmpty()) continue
-        val label = outfitName(key) + if (defaults.size > 1 && key in defaults) " ${defaults.indexOf(key) + 1}" else ""
-        pages += PreviewPage("outfit:$key", label) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
+        val label = outfitName(key)
+        val sources = (outfit.art.keys.map { it.file.title } + outfit.models.keys.map { it.file.title } + outfit.dynamic.map { it.title }).toSet()
+        pages += PreviewPage("outfit:$key", label, sources) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
     }
     for ((file, result) in results) {
         val error = result?.exceptionOrNull() ?: continue
-        pages += PreviewPage(file.key, fileTabLabel(file)) { PreviewReadError(error) }
+        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title)) { PreviewReadError(error) }
     }
     for (file in files.filter { it.type != ContentTypes.ORIGINAL && it.type != ContentTypes.SKIN && it.type != ContentTypes.DYNAMIC }) {
-        pages += PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) }
+        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title)) { FileContent(file) }
     }
     return pages
 }
@@ -897,5 +942,119 @@ fun FileContent(file: ViewerFile) {
     }
     Column {
         for (page in pages) org.qaqrevival.amr.ui.Section(page.label) { page.content() }
+    }
+}
+
+// ---- game files changed by mods ------------------------------------------------------------------
+
+/** The mods laid over each of [logicals] in the game now, by game path; files in their original state are left out. */
+@Composable
+fun rememberModded(logicals: List<String>): Map<String, List<LibraryMod>> {
+    val amr = LocalAmr.current
+    val applied by amr.applied.collectAsState()
+    val mods by amr.mods.collectAsState()
+    return remember(applied, mods, logicals) {
+        val byId = mods.associateBy { it.id }
+        logicals.mapNotNull { logical ->
+            val record = applied.bundles[logical.lowercase()] ?: return@mapNotNull null
+            val list = record.layers.mapNotNull { byId[it.substringBefore(':')] }.distinct()
+            if (list.isEmpty()) null else logical to list
+        }.toMap()
+    }
+}
+
+/** Compact management entry in the page header; its badge counts distinct applied mods. */
+@Composable
+fun ModdedAction(modded: Map<String, List<LibraryMod>>, onManage: () -> Unit) {
+    val count = modded.values.flatten().distinctBy { it.id }.size
+    val conflict = modded.values.any { it.size > 1 }
+    val label = stringResource(if (conflict) R.string.modded_conflict_notice else R.string.modded_notice, count)
+    val tint = if (conflict) org.qaqrevival.amr.ui.AmrColors.Warning else MiuixTheme.colorScheme.onBackground
+    GlassIconButton(onClick = onManage, modifier = Modifier.semantics { contentDescription = label }) {
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            Icon(org.qaqrevival.amr.ui.AmrIcons.Logo, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+            Text(
+                count.toString(),
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                color = tint,
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                    .defaultMinSize(minWidth = 14.dp, minHeight = 14.dp).clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.surface).padding(horizontal = 2.dp).clearAndSetSemantics {},
+            )
+        }
+    }
+}
+
+/**
+ * The mods the game's copy of these files is made of, each with a switch. One mod per file: a
+ * switch turned on turns the others of that file off, and all off leaves the game's own. Nothing
+ * changes until save; closing drops the changes. A row opens its mod.
+ */
+@Composable
+fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, onDismiss: () -> Unit) {
+    val amr = LocalAmr.current
+    val navigator = org.qaqrevival.amr.ui.LocalNavigator.current
+    val mods by amr.mods.collectAsState()
+    // The switches start from the library, not the record of what was last written.
+    val groups = remember(modded, mods) { modded.mapValues { (_, layered) -> layered.map { m -> mods.firstOrNull { it.id == m.id } ?: m } } }
+    val draft = remember(show, groups) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>().apply { groups.values.flatten().forEach { put(it.id, it.enabled) } } }
+    val conflict = groups.values.any { it.size > 1 }
+    org.qaqrevival.amr.ui.AmrSheet(
+        show = show,
+        title = stringResource(if (conflict) R.string.modded_conflict else R.string.modded_title),
+        onDismissRequest = onDismiss,
+        confirm = stringResource(R.string.action_save),
+        onConfirm = {
+            val all = groups.values.flatten().distinctBy { it.id }
+            val changes = all.filter { draft[it.id] != it.enabled }.associate { it.id to (draft[it.id] == true) }
+            amr.setEnabled(changes)
+            onDismiss()
+        },
+    ) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            item("summary") {
+                Text(
+                    stringResource(R.string.modded_summary),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp),
+                )
+            }
+            items(groups.entries.toList(), key = { it.key }) { (logical, list) ->
+                if (groups.size > 1) org.qaqrevival.amr.ui.Footnote(logical, Modifier.padding(top = 6.dp))
+                Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
+                    list.forEach { mod ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable {
+                                    onDismiss()
+                                    navigator.push(org.qaqrevival.amr.ui.Route.Mod(mod.id))
+                                },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                org.qaqrevival.amr.ui.ModThumbnail(mod, Modifier.size(44.dp), corner = 10.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(mod.info.name, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(org.qaqrevival.amr.ui.modKind(mod.info), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            top.yukonga.miuix.kmp.basic.Switch(
+                                checked = draft[mod.id] == true,
+                                onCheckedChange = { on ->
+                                    if (on) groups.values.filter { group -> group.any { it.id == mod.id } }.flatten()
+                                        .forEach { other -> if (other.id != mod.id) draft[other.id] = false }
+                                    draft[mod.id] = on
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

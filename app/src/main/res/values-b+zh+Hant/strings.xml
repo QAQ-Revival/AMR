@@ -54,6 +54,7 @@
     <string name="filter_hidden">已隱藏</string>
     <string name="filter_issues">需處理</string>
     <string name="filter_all_professions">全部職業</string>
+    <string name="filter_profession">職業</string>
     <string name="filter_all_types">全部類型</string>
     <string name="profession_vanguard">先鋒</string>
     <string name="profession_guard">近衛</string>
@@ -448,6 +449,7 @@
     <string name="viewer_pick_hint">可選一個或多個 .ab 檔案，只讀取，不做改動。</string>
     <string name="viewer_loading">正在讀取…</string>
     <string name="viewer_failed">無法讀取</string>
+    <string name="viewer_amiya_caster">術士</string>
     <string name="viewer_no_files">沒有可預覽的檔案</string>
     <string name="viewer_nothing">這個檔案裡沒有可預覽的內容</string>
     <string name="viewer_models">小人</string>
@@ -520,4 +522,30 @@
     <string name="action_edit">編輯</string>
     <string name="mod_edit_title">編輯 MOD</string>
     <string name="action_save">儲存</string>
+    <string name="tab_categories">分類</string>
+    <string name="category_operators">幹員</string>
+    <string name="category_story">劇情立繪</string>
+    <string name="category_cg">劇情 CG</string>
+    <string name="category_audio">音樂音效</string>
+    <string name="category_interface">介面主題</string>
+    <string name="category_other">其他</string>
+    <string name="subject_npc">NPC %1$s</string>
+    <string name="subjects_subtitle">%1$d 個對象 · %2$d 個 MOD</string>
+    <string name="operators_category_subtitle">%1$d 名幹員 · %2$d 個 MOD</string>
+    <string name="subjects_search_empty">沒有符合的對象</string>
+    <string name="subjects_search_hint">搜尋對象</string>
+    <string name="subjects_empty">這個分類還沒有 MOD</string>
+    <string name="subject_filter_all">全部</string>
+    <string name="subject_filter_enabled">已啟用</string>
+    <string name="subject_filter_stacked">重複啟用</string>
+    <string name="subject_enabled">%1$d 個已啟用</string>
+    <string name="subject_stacked">%1$d 個同時啟用</string>
+    <string name="subject_stacked_hint">這個檔案同時啟用了 %1$d 個 MOD，會按順序疊加；只想要其中一個時，把其他的關掉。</string>
+    <string name="subject_mods">MOD</string>
+    <string name="modded_title">已被 MOD 替換</string>
+    <string name="modded_summary">遊戲裡現在是這些 MOD 改過的版本。同一個檔案只能開一個：打開一個會關掉其他的，全部關掉就是遊戲原版。點儲存後才會生效。</string>
+    <string name="modded_conflict">MOD 衝突</string>
+    <string name="modded_conflict_notice">MOD 衝突：%1$d 個 MOD 改了同一個檔案</string>
+    <string name="modded_notice">遊戲裡已被 %1$d 個 MOD 替換</string>
+    <string name="action_manage">管理</string>
 </resources>

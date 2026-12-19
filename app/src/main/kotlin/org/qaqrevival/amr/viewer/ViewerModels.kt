@@ -23,16 +23,19 @@ fun gameBundlePatterns(operatorIds: Set<String>): List<Regex> {
 }
 
 /**
- * What the viewer opens: a mod's files ([MOD]), the game's own files of one operator ([GAME]),
- * or files picked in the system picker ([PICKED]).
+ * What the viewer opens: a mod's files ([MOD]), the game's own files of one operator ([GAME]) or
+ * one file of the game's ([BUNDLE]), or files picked in the system picker ([PICKED]).
  */
 object ViewerTarget {
     const val MOD = "mod:"
     const val GAME = "game:"
     const val PICKED = "picked"
+    /** One file of the game's, by game path. */
+    const val BUNDLE = "bundle:"
 
     fun mod(id: String) = MOD + id
     fun game(operatorId: String) = GAME + operatorId
+    fun bundle(logical: String) = BUNDLE + logical
 }
 
 /** One bundle the viewer can open; [read] loads it when it is shown. */

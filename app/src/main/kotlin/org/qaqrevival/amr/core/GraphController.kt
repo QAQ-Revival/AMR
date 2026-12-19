@@ -187,6 +187,18 @@ class GraphController(private val graph: AppGraph) : AmrController {
             }
         }
         target.startsWith(ViewerTarget.GAME) -> gameFiles(target.removePrefix(ViewerTarget.GAME))
+        target.startsWith(ViewerTarget.BUNDLE) -> {
+            val session = graph.games.session()
+            val info = session.index.resolve(target.removePrefix(ViewerTarget.BUNDLE))
+            withContext(Dispatchers.IO) {
+                listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
+                    val logical = found.logical.lowercase()
+                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size) {
+                        withContext(Dispatchers.IO) { session.originals.read(found) ?: throw IOException(logical) }
+                    }
+                })
+            }
+        }
         else -> _picked.value
     }
 
@@ -263,8 +275,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun dismissFound() = graph.operations.clearFound()
     override fun answerPassword(password: String?) = graph.operations.answerPassword(password)
 
-    override fun setEnabled(ids: Collection<String>, enabled: Boolean) {
-        if (ids.isNotEmpty()) graph.operations.setEnabled(ids, enabled)
+    override fun setEnabled(changes: Map<String, Boolean>) {
+        if (changes.isNotEmpty()) graph.operations.setEnabled(changes)
     }
 
     override fun bringToFront(id: String) = graph.operations.bringToFront(id)

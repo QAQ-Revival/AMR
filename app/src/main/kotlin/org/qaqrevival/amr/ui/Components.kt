@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,6 +68,10 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.window.WindowListPopup
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -96,6 +101,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Ok
@@ -129,11 +135,15 @@ fun <T : Any> rememberLast(value: T?): T? {
 /** A search a page offers from its top bar: [results] lists what matches the typed query. */
 class PageSearch(val hint: String, val results: LazyListScope.(query: String) -> Unit)
 
+/** A button in the top bar that lists other views of the page (its [items], the current one selected) to change to. */
+class PageSwitch(val icon: VariableSymbol, val label: String, val items: List<DropdownItem>)
+
 /**
  * Page with a collapsing glass top bar. [body] gets the content padding and the modifier that
  * wires scrolling, overscroll and background sampling; apply both to the page's lazy container.
  *
  * @param main a tab page, which leaves room for the floating navigation bar.
+ * @param switch adds a button before the search that lists views of the page to change to.
  * @param search adds a search button that opens the glass search over the whole page.
  * @param menu adds a "more" button after [actions] that opens these entries as a glass menu.
  * @param pinned content kept below the title while the page scrolls.
@@ -147,6 +157,7 @@ fun PageScaffold(
     onBack: (() -> Unit)? = null,
     main: Boolean = false,
     extraBottom: Dp = 0.dp,
+    switch: PageSwitch? = null,
     search: PageSearch? = null,
     menu: List<DropdownItem> = emptyList(),
     actions: @Composable RowScope.() -> Unit = {},
@@ -160,6 +171,8 @@ fun PageScaffold(
     val barAlpha = rememberGlassSearchBarAlpha(searching)
     var menuOpen by remember { mutableStateOf(false) }
     val menuAnchor = rememberGlassPopupAnchor()
+    var switchOpen by remember { mutableStateOf(false) }
+    val switchAnchor = rememberGlassPopupAnchor()
     val moreIcon = symbol(MiuixIcons.Symbol.More)
     val moreLabel = stringResource(R.string.action_more)
     if (main) {
@@ -184,6 +197,14 @@ fun PageScaffold(
                     },
                     actions = {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (switch != null) {
+                                GlassIconButton(
+                                    onClick = { switchOpen = true },
+                                    modifier = Modifier.glassPopupAnchor(switchAnchor, GlassTopAppBarDefaults.ButtonSize / 2),
+                                ) {
+                                    Icon(symbol(switch.icon), contentDescription = switch.label, tint = MiuixTheme.colorScheme.onBackground, modifier = Modifier.glassPopupAnchorContent(switchAnchor))
+                                }
+                            }
                             if (search != null) TopBarButton(MiuixIcons.Symbol.Search, stringResource(R.string.action_search)) { searching = true }
                             actions()
                             if (menu.isNotEmpty()) {
@@ -196,7 +217,9 @@ fun PageScaffold(
                             }
                         }
                     },
-                    bottomContent = pinned,
+                    bottomContent = {
+                        CompositionLocalProvider(LocalPageBackdrop provides backdrop) { pinned() }
+                    },
                 )
             },
             floatingToolbar = { floating(backdrop) },
@@ -215,6 +238,17 @@ fun PageScaffold(
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .background(MiuixTheme.colorScheme.surface)
             CompositionLocalProvider(LocalPageBackdrop provides backdrop) { body(content, scrolling) }
+        }
+        if (switch != null) {
+            GlassIconDropdownMenu(
+                show = switchOpen,
+                onDismissRequest = { switchOpen = false },
+                anchor = switchAnchor,
+                anchorContent = { Icon(symbol(switch.icon), contentDescription = null, tint = MiuixTheme.colorScheme.onBackground) },
+                entries = listOf(DropdownEntry(switch.items)),
+                backdrop = backdrop,
+                collapseOnSelection = true,
+            )
         }
         if (menu.isNotEmpty()) {
             GlassIconDropdownMenu(
@@ -266,6 +300,49 @@ fun TopBarButton(
     }
 }
 
+private val TabHeight = 34.dp
+private val TabHeightNeutral = 32.dp
+
+/**
+ * A filter of its own after a row of tabs, set apart by a rule and drawn as a button rather than
+ * a tab: its icon, the current one of [options] and an arrow; tapping lists them all. It turns
+ * accented once something other than the first (which should mean "all") is picked.
+ */
+@Composable
+fun PageChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, icon: VariableSymbol, modifier: Modifier = Modifier, defaultLabel: String? = null) {
+    var open by remember { mutableStateOf(false) }
+    val scheme = MiuixTheme.colorScheme
+    val active = selected > 0
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.padding(end = 6.dp).width(1.dp).height(18.dp).background(scheme.dividerLine))
+        Box {
+            val color = if (active) scheme.primary else scheme.onSurfaceVariantSummary
+            Row(
+                Modifier.height(TabHeightNeutral).clip(RoundedCornerShape(10.dp))
+                    .background(if (active) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .clickable { open = true }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(symbol(icon), contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (!active && defaultLabel != null) defaultLabel else options.getOrElse(selected) { "" }, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = color, maxLines = 1)
+                Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = color, modifier = Modifier.padding(start = 2.dp).size(12.dp).rotate(90f))
+            }
+            WindowListPopup(show = open, alignment = PopupPositionProvider.Align.End, onDismissRequest = { open = false }) {
+                ListPopupColumn {
+                    options.forEachIndexed { i, option ->
+                        DropdownImpl(text = option, optionSize = options.size, isSelected = i == selected, index = i, onSelectedIndexChange = {
+                            onSelect(it)
+                            open = false
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Glass pill tabs across the page, for the filters a page pins under its title.
  *
@@ -281,8 +358,8 @@ fun PageTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
         backdrop = null,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = AmrDimens.Page),
-        height = if (neutral) GlassTabRowDefaults.NeutralHeight else GlassTabRowDefaults.Height,
-        tabGap = 8.dp,
+        height = if (neutral) TabHeightNeutral else TabHeight,
+        tabGap = 6.dp,
         minTabWidth = 56.dp,
         colors = if (neutral) GlassTabRowDefaults.neutralColors() else GlassTabRowDefaults.primaryColors(),
     )

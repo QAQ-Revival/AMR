@@ -55,6 +55,7 @@
     <string name="filter_hidden">Hidden</string>
     <string name="filter_issues">Needs attention</string>
     <string name="filter_all_professions">All classes</string>
+    <string name="filter_profession">Class</string>
     <string name="filter_all_types">All types</string>
     <string name="profession_vanguard">Vanguard</string>
     <string name="profession_guard">Guard</string>
@@ -474,6 +475,7 @@
     <string name="viewer_pick_hint">Pick one or more .ab files. They are only read, never changed.</string>
     <string name="viewer_loading">Reading…</string>
     <string name="viewer_failed">Could not read this</string>
+    <string name="viewer_amiya_caster">Caster</string>
     <string name="viewer_no_files">Nothing here to preview</string>
     <string name="viewer_nothing">This file holds nothing to preview</string>
     <string name="viewer_models">Models</string>
@@ -546,4 +548,30 @@
     <string name="action_edit">Edit</string>
     <string name="mod_edit_title">Edit mod</string>
     <string name="action_save">Save</string>
+    <string name="tab_categories">Categories</string>
+    <string name="category_operators">Operators</string>
+    <string name="category_story">Story portraits</string>
+    <string name="category_cg">Story CGs</string>
+    <string name="category_audio">Music &amp; sound</string>
+    <string name="category_interface">Interface</string>
+    <string name="category_other">Other</string>
+    <string name="subject_npc">NPC %1$s</string>
+    <string name="subjects_subtitle">%1$d files · %2$d mods</string>
+    <string name="operators_category_subtitle">%1$d operators · %2$d mods</string>
+    <string name="subjects_search_empty">No matching subjects</string>
+    <string name="subjects_search_hint">Search files</string>
+    <string name="subjects_empty">No mods of this kind yet</string>
+    <string name="subject_filter_all">All</string>
+    <string name="subject_filter_enabled">On</string>
+    <string name="subject_filter_stacked">Stacked</string>
+    <string name="subject_enabled">%1$d on</string>
+    <string name="subject_stacked">%1$d on at once</string>
+    <string name="subject_stacked_hint">%1$d mods are on for this file. They are laid over each other in order; if you want only one, switch the others off.</string>
+    <string name="subject_mods">Mods</string>
+    <string name="modded_title">Changed by mods</string>
+    <string name="modded_summary">What the game has now is this file as these mods made it. One mod per file: switching one on switches the others off, and with all off the game keeps its own. Nothing changes until you save.</string>
+    <string name="modded_conflict">Mod conflict</string>
+    <string name="modded_conflict_notice">Mod conflict: %1$d mods change the same file</string>
+    <string name="modded_notice">Changed by %1$d mods in the game</string>
+    <string name="action_manage">Manage</string>
 </resources>

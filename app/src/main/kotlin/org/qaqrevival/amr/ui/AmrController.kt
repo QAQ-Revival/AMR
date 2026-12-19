@@ -103,7 +103,8 @@ interface AmrController {
     fun keep(ids: Collection<String>)
     fun dismissFound()
     fun answerPassword(password: String?)
-    fun setEnabled(ids: Collection<String>, enabled: Boolean)
+    fun setEnabled(changes: Map<String, Boolean>)
+    fun setEnabled(ids: Collection<String>, enabled: Boolean) = setEnabled(ids.associateWith { enabled })
     fun bringToFront(id: String)
     /** Saves what the user typed as [id]'s name and description; a blank name keeps the old one. */
     fun edit(id: String, name: String, description: String)

@@ -124,6 +124,20 @@ class ModLibrary(val root: File, private val stateFile: File) {
         }
     }
 
+    /** Applies a saved set of switches together, with one state write and one library update. */
+    suspend fun setEnabled(changes: Map<String, Boolean>) = withContext(Dispatchers.IO) {
+        if (changes.isEmpty()) return@withContext
+        mutex.withLock {
+            val top = (states.values.maxOfOrNull { it.priority } ?: 0) + 1
+            for ((id, enabled) in changes) {
+                val state = states[id] ?: ModState()
+                states[id] = state.copy(enabled = enabled, priority = if (enabled && !state.enabled) top else state.priority)
+            }
+            writeStates()
+            publish(currentInfos())
+        }
+    }
+
     /** Puts [id] on top of the other enabled mods that touch the same bundles. */
     suspend fun raisePriority(id: String) {
         val top = (_mods.value.maxOfOrNull { it.state.priority } ?: 0) + 1

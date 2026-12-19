@@ -9,7 +9,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -23,15 +25,18 @@ import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.PageScaffold
-import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.viewer.FileContent
 import org.qaqrevival.amr.ui.viewer.ContentPager
 import org.qaqrevival.amr.ui.viewer.FullscreenHost
+import org.qaqrevival.amr.ui.viewer.ModdedAction
+import org.qaqrevival.amr.ui.viewer.ModdedSheet
 import org.qaqrevival.amr.ui.viewer.PreviewPage
 import org.qaqrevival.amr.ui.viewer.fileTabLabel
+import org.qaqrevival.amr.ui.viewer.PreviewTabs
 import org.qaqrevival.amr.ui.viewer.rememberGamePages
+import org.qaqrevival.amr.ui.viewer.rememberModded
 import org.qaqrevival.amr.viewer.ViewerFile
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -48,16 +53,38 @@ fun ViewerPage(target: String) {
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val picked by amr.picked.collectAsState()
-    val files by produceState<Result<List<ViewerFile>>?>(null, target, picked) {
+    val applied by amr.applied.collectAsState()
+    val revision = if (target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE)) applied.server to applied.bundles else null
+    val files by produceState<Result<List<ViewerFile>>?>(null, target, picked, revision) {
+        value = null
         value = runCatching { amr.viewerFiles(target) }
     }
     val list = files?.getOrNull().orEmpty()
+    // The game's files of an operator, or a file picked from the game's folder that is the copy
+    // this app wrote (same name and size): either way mods are laid over it in the game.
+    val sources = remember(list, applied, target) {
+        list.associate { file ->
+            val logical = when {
+                target == ViewerTarget.PICKED -> {
+                    val name = file.title.substringAfterLast('/')
+                    applied.bundles.values.firstOrNull { it.outputSize == file.size && it.physical.substringAfterLast('/').equals(name, ignoreCase = true) }?.logical
+                }
+                target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE) -> file.title
+                else -> null
+            }
+            file.key to logical
+        }
+    }
     val pages: List<PreviewPage>? = if (target.startsWith(ViewerTarget.GAME)) {
         rememberGamePages(list)
     } else {
-        list.map { file -> PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) } }
+        list.map { file -> PreviewPage(file.key, fileTabLabel(file), setOfNotNull(sources[file.key])) { FileContent(file) } }
     }
     val shown = pages.orEmpty()
+    val modded = rememberModded(sources.values.filterNotNull())
+    var moddedShown by remember(target) { mutableStateOf(false) }
+    // A picked file may be taken for the game's own; say so as soon as it opens.
+    LaunchedEffect(target, modded.isNotEmpty()) { if (target == ViewerTarget.PICKED && modded.isNotEmpty()) moddedShown = true }
     val pager = rememberPagerState(pageCount = { shown.size })
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { amr.media.stop() } }
@@ -75,12 +102,14 @@ fun ViewerPage(target: String) {
             subtitle = subtitle,
             onBack = { navigator.pop() },
             actions = {
+                if (modded.isNotEmpty()) ModdedAction(modded) { moddedShown = true }
                 if (target == ViewerTarget.PICKED) TopBarButton(MiuixIcons.Symbol.Folder, stringResource(R.string.viewer_pick)) { amr.pickViewerFiles() }
             },
             pinned = {
                 if (shown.size > 1) {
-                    PageTabs(
-                        shown.map { it.label },
+                    PreviewTabs(
+                        pages = shown,
+                        modded = modded,
                         selected = pager.currentPage,
                         onSelect = { scope.launch { pager.animateScrollToPage(it) } },
                         modifier = Modifier.padding(bottom = 8.dp),
@@ -113,5 +142,6 @@ fun ViewerPage(target: String) {
                 }
             }
         }
+        ModdedSheet(moddedShown, modded) { moddedShown = false }
     }
 }

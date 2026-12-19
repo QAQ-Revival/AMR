@@ -97,12 +97,9 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     // ---- switching -------------------------------------------------------------------------
 
-    fun setEnabled(ids: Collection<String>, enabled: Boolean) {
+    fun setEnabled(changes: Map<String, Boolean>) {
         scope.launch {
-            val top = (graph.library.mods.value.maxOfOrNull { it.state.priority } ?: 0) + 1
-            graph.library.setStates(ids.associateWith { id ->
-                { state: org.qaqrevival.amr.library.ModState -> state.copy(enabled = enabled, priority = if (enabled && !state.enabled) top else state.priority) }
-            })
+            graph.library.setEnabled(changes)
             requestApply()
         }
     }

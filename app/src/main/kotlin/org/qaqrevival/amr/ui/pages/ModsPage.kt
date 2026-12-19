@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -115,7 +116,10 @@ fun ModsPage() {
     var confirmDelete by remember { mutableStateOf(false) }
 
     val statuses = remember(mods, applied, update) { mods.associate { it.id to statusOf(it, applied, update) } }
-    val visible = remember(mods, filter, type, statuses) {
+    val types = remember(mods) { ContentTypes.ALL.filter { t -> mods.any { t in it.info.tags } } }
+    val currentType = type?.takeIf { it in types }
+    LaunchedEffect(types) { if (type !in types) type = null }
+    val visible = remember(mods, filter, currentType, statuses) {
         mods.filter { mod ->
             when (filter) {
                 ModFilter.ENABLED -> mod.enabled
@@ -123,7 +127,7 @@ fun ModsPage() {
                 ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || mod.info.warnings.isNotEmpty()
                 ModFilter.ALL -> true
             }
-        }.filter { type == null || type in it.info.tags }
+        }.filter { currentType == null || currentType in it.info.tags }
     }
     // Mods of one import share a name, so the list is laid out by import: a header, then who each mod is for.
     val rows = remember(visible, collapsed.toList()) {
@@ -139,7 +143,6 @@ fun ModsPage() {
             }
         }
     }
-    val types = remember(mods) { ContentTypes.ALL.filter { t -> mods.any { t in it.info.tags } } }
     val enabledCount = remember(mods) { mods.count { it.enabled } }
 
     fun stopSelecting() {
@@ -220,7 +223,7 @@ fun ModsPage() {
                     if (types.size > 1) {
                         PageTabs(
                             listOf(stringResource(R.string.filter_all_types)) + types.map { stringResource(ContentTypes.label(it)) },
-                            selected = types.indexOf(type) + 1,
+                            selected = types.indexOf(currentType) + 1,
                             onSelect = { type = types.getOrNull(it - 1) },
                             neutral = true,
                         )
@@ -232,10 +235,13 @@ fun ModsPage() {
             if (selecting) {
                 GlassFloatingToolbar(backdrop = backdrop) {
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val all = visible.isNotEmpty() && chosen.size >= visible.size
+                        val visibleIds = visible.mapTo(HashSet()) { it.id }
+                        val chosenIds = chosen.toSet()
+                        val all = visibleIds.isNotEmpty() && chosenIds.containsAll(visibleIds)
                         ToolbarAction(MiuixIcons.Symbol.SelectAll, stringResource(if (all) R.string.action_select_none else R.string.action_select_all), enabled = visible.isNotEmpty()) {
+                            val next = org.qaqrevival.amr.ui.toggleVisibleSelection(chosenIds, visibleIds)
                             selected.clear()
-                            if (!all) selected.addAll(visible.map { it.id })
+                            selected.addAll(next)
                         }
                         ToolbarAction(MiuixIcons.Symbol.Ok, stringResource(R.string.action_enable), enabled = chosen.isNotEmpty()) {
                             amr.setEnabled(chosen, true)

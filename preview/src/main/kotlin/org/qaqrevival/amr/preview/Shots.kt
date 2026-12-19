@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.preview
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
@@ -41,7 +42,7 @@ object Shots {
         private val scene: ImageComposeScene,
         val controller: FakeController,
         private val backInput: DirectNavigationEventInput,
-        private val save: (String) -> Unit,
+        private val save: (String, Long) -> Unit,
     ) {
         private var time = 0L
 
@@ -87,11 +88,24 @@ object Shots {
             scene.sendPointerEvent(eventType = type, position = Offset(x * SCALE, y * SCALE), timeMillis = time / 1_000_000, type = PointerType.Touch)
         }
 
-        suspend fun tap(x: Int, y: Int) {
+        suspend fun tap(x: Int, y: Int, settleAfter: Boolean = true) {
             mouse(PointerEventType.Move, x, y, false)
             mouse(PointerEventType.Press, x, y, true)
             frames(3)
             mouse(PointerEventType.Release, x, y, false)
+            if (settleAfter) settle()
+        }
+
+        /** One short drag, for horizontally scrolling controls. */
+        suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int, onStep: (Int) -> Unit = {}) {
+            touch(PointerEventType.Press, fromX, fromY)
+            frames(2)
+            for (step in 1..12) {
+                touch(PointerEventType.Move, fromX + (toX - fromX) * step / 12, fromY + (toY - fromY) * step / 12)
+                frames(1)
+                onStep(step)
+            }
+            touch(PointerEventType.Release, toX, toY)
             settle()
         }
 
@@ -162,8 +176,11 @@ object Shots {
 
         suspend fun snap(name: String) {
             settle()
-            save(name)
+            snapNow(name)
         }
+
+        /** Captures the current gesture/animation frame without settling or rewinding its clock. */
+        fun snapNow(name: String) = save(name, time)
     }
 
     private class Shot(
@@ -174,16 +191,76 @@ object Shots {
         /** Routes chosen from the sample library, e.g. the page of its first outfit mod. */
         val pick: ((FakeController) -> List<Route>)? = null,
         val prepare: (FakeController) -> Unit = {},
+        val content: (@Composable (FakeController) -> Unit)? = null,
         val script: suspend Stage.() -> Unit = {},
     )
 
+    private val pagerSample = PagerSample()
+    private val tabsFollowSample = TabsFollowSample()
+
+    private fun angelSample(controller: FakeController, dynamic: Boolean) {
+        val logical = if (dynamic) "arts/dynchars/char_1041_angel2_iteration#6.ab" else "skinpack/char_1041_angel2.ab"
+        val id = if (dynamic) "sample-angel-dynamic" else "sample-angel-skin"
+        controller.settings.value = controller.settings.value.copy(onlineImages = false)
+        controller.mods.value += org.qaqrevival.amr.library.LibraryMod(
+            org.qaqrevival.amr.library.ModInfo(
+                id, "寻翼之歌", characters = listOf("char_1041_angel2"), skins = listOf("char_1041_angel2@iteration#6"),
+                tags = listOf(if (dynamic) "dynamic" else "skin"),
+                files = listOf(org.qaqrevival.amr.library.ModFile(logical, logical = logical)),
+            ),
+            org.qaqrevival.amr.library.ModState(),
+        )
+    }
+
     private val shots = listOf(
+        Shot("preview-tab-follow", content = { tabsFollowSample.Content(it) }) {
+            scroll(220)
+            snap("preview-tab-follow-start")
+            repeat(3) { swipe(360, 280, 25, 280) }
+            tabsFollowSample.checkPage(3)
+            snap("preview-tab-follow-forward")
+            tabsFollowSample.selectFirst()
+            settle(250)
+            tabsFollowSample.checkPage(0)
+        },
+        Shot("preview-labels", content = { PreviewLabelsSample(it) }),
+        Shot("pager-height", content = { pagerSample.Content(it) }) {
+            pagerSample.checkHeight("start")
+            snapNow("pager-height-start")
+            swipe(360, 200, 25, 200) { step ->
+                if (step in listOf(3, 6, 9)) {
+                    pagerSample.checkHeight("drag-$step", intermediate = true)
+                    snapNow("pager-height-drag-$step")
+                }
+            }
+            pagerSample.checkHeight("drag-end")
+            snapNow("pager-height-short")
+            tap(52, 65, settleAfter = false)
+            delay(16)
+            frames(6)
+            pagerSample.checkHeight("tab-middle", intermediate = true)
+            snapNow("pager-height-tab-middle")
+            settle()
+            pagerSample.checkHeight("tab-end")
+        },
         Shot("home"),
         Shot("home-scrolled") { scroll(420) },
         Shot("home-fresh", Scenario.FRESH),
         Shot("home-updated", Scenario.UPDATED),
         Shot("home-busy", prepare = { it.progress.value = OperationProgress("应用 MOD", "skinpack/char_103_angel.ab", 2, 5) }),
         Shot("operators", tab = MainTab.OPERATORS),
+        Shot("categories-menu", tab = MainTab.OPERATORS) { tap(325, 26) },
+        Shot("categories-other-after-scroll", tab = MainTab.OPERATORS) {
+            tap(325, 26)
+            tap(250, 100)
+            scroll(300)
+            snap("categories-story-scrolled")
+            tap(325, 26)
+            tap(250, 280)
+        },
+        Shot("professions-menu", tab = MainTab.OPERATORS) { tap(350, 130) },
+        Shot("operators-filter-edge", tab = MainTab.OPERATORS) { swipe(245, 130, 40, 130) },
+        Shot("subject-stacked", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },
         Shot("operators-all", tab = MainTab.OPERATORS) { tap(128, 191) },
         Shot("operators-empty", Scenario.EMPTY, tab = MainTab.OPERATORS),
         Shot("operator", routes = listOf(Route.Operator("char_002_amiya"))),
@@ -241,12 +318,44 @@ object Shots {
         Shot("mods-absent", tab = MainTab.MODS, prepare = { it.makeAbsent(2) }) { tap(281, 142) },
         Shot("viewer-dynamic", routes = listOf(Route.Viewer("mod:sample:dynchars"))) { settle(3000) },
         Shot("viewer-skin", routes = listOf(Route.Viewer("mod:sample:skinpack"))) { settle(3000) },
+        Shot("angel-skin", routes = listOf(Route.Mod("sample-angel-skin")), prepare = { angelSample(it, false) }) { settle(1500) },
+        Shot("angel-dynamic", routes = listOf(Route.Mod("sample-angel-dynamic")), prepare = { angelSample(it, true) }) { settle(1500) },
         Shot("viewer-skin-scrolled", routes = listOf(Route.Viewer("mod:sample:skinpack"))) { settle(3000); scroll(600); settle(1500) },
         Shot("viewer-chararts", routes = listOf(Route.Viewer("mod:sample:chararts"))) { settle(3000) },
         Shot("viewer-voice", routes = listOf(Route.Viewer("mod:sample:voice"))) { settle(2000) },
         Shot("viewer-story", routes = listOf(Route.Viewer("mod:sample:avg"))) { settle(2500) },
         Shot("viewer-game", routes = listOf(Route.Viewer("game:char_002_amiya"))) { settle(2500) },
         Shot("viewer-picked", routes = listOf(Route.Viewer("picked"))),
+        Shot("viewer-mod-indicators", routes = listOf(Route.Viewer("picked")), prepare = { controller ->
+            val ids = controller.mods.value.take(2).map { it.id }
+            controller.mods.value = controller.mods.value.map { if (it.id in ids) it.copy(state = it.state.copy(enabled = true)) else it }
+            val record = controller.applied.value.bundles.values.first()
+            val modified = "skinpack/modded.ab"
+            val conflict = "arts/dynchars/conflict.ab"
+            controller.applied.value = controller.applied.value.copy(bundles = mapOf(
+                modified to record.copy(logical = modified, physical = "modded.ab", outputSize = 8, layers = listOf("${ids[0]}:a")),
+                conflict to record.copy(logical = conflict, physical = "conflict.ab", outputSize = 8, layers = ids.map { "$it:b" }),
+            ))
+            controller.picked.value = listOf("original.ab" to "original", "modded.ab" to "skin", "conflict.ab" to "dynamic").map { (name, type) ->
+                org.qaqrevival.amr.viewer.ViewerFile(name, name, type, 8) { ByteArray(0) }
+            }
+        }) {
+            settle(400)
+            back()
+            snap("viewer-mod-indicators-header")
+            tap(125, 114)
+        },
+        Shot("modded-long-list", routes = listOf(Route.Viewer("picked")), prepare = { controller ->
+            controller.mods.value = controller.mods.value.map { it.copy(state = it.state.copy(enabled = true)) }
+            controller.applied.value = SampleData.applied(controller.mods.value)
+            controller.picked.value = controller.applied.value.bundles.values.take(8).map { record ->
+                org.qaqrevival.amr.viewer.ViewerFile(record.logical, record.physical, "other", record.outputSize) { ByteArray(0) }
+            }
+        }) {
+            settle(500)
+            snap("modded-long-list-top")
+            scroll(1200)
+        },
         Shot("viewer-invalid", routes = listOf(Route.Viewer("picked")), prepare = {
             it.picked.value = listOf(org.qaqrevival.amr.viewer.ViewerFile("invalid", "invalid.ab", "other", 8) { "not an AB".toByteArray() })
         }) { settle(500) },
@@ -295,13 +404,14 @@ object Shots {
                     coroutineContext = Dispatchers.Swing,
                 ) {
                     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides backOwner) {
-                        AmrRoot(controller, startTab = shot.tab, startRoutes = shot.pick?.invoke(controller) ?: shot.routes)
+                        if (shot.content != null) shot.content.invoke(controller)
+                        else AmrRoot(controller, startTab = shot.tab, startRoutes = shot.pick?.invoke(controller) ?: shot.routes)
                     }
                 }
                 val suffix = (if (dark) "-dark" else "") + (if (english) "-en" else "") + (if (glass) "" else "-noglass")
-                val stage = Stage(scene, controller, backInput) { name ->
+                val stage = Stage(scene, controller, backInput) { name, frameTime ->
                     val file = File(out, "$name$suffix.png")
-                    file.writeBytes(scene.render(0).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                    file.writeBytes(scene.render(frameTime).encodeToData(EncodedImageFormat.PNG)!!.bytes)
                     written += file
                     println("wrote ${file.path}")
                 }

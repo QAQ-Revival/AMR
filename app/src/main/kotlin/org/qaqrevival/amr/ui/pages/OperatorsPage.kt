@@ -3,6 +3,8 @@ package org.qaqrevival.amr.ui.pages
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clipScrollableContainer
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +57,8 @@ import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageTabs
+import org.qaqrevival.amr.ui.PageChoice
+import org.qaqrevival.amr.ui.PageSwitch
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.modsByOperator
@@ -68,6 +72,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Contacts
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
+import top.yukonga.miuix.kmp.icon.symbol.Filter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
@@ -79,8 +84,9 @@ private enum class OperatorFilter(@StringRes val label: Int) {
     HIDDEN(R.string.filter_hidden),
 }
 
+/** @param switch the top bar button to change to another category. */
 @Composable
-fun OperatorsPage() {
+fun OperatorsPage(switch: PageSwitch? = null) {
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val operators by amr.operators.collectAsState()
@@ -115,6 +121,7 @@ fun OperatorsPage() {
         title = stringResource(R.string.tab_operators),
         subtitle = stringResource(R.string.operators_subtitle, operators.size, withMods),
         main = true,
+        switch = switch,
         search = PageSearch(stringResource(R.string.operators_search_hint)) { query ->
             val q = query.trim().lowercase()
             if (q.isEmpty()) return@PageSearch
@@ -126,13 +133,16 @@ fun OperatorsPage() {
             }
         },
         pinned = {
-            Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PageTabs(OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = OperatorFilter.entries[it] })
-                PageTabs(
+            // One row: the filters, then the profession as a menu at its end.
+            Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PageTabs(OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = OperatorFilter.entries[it] }, Modifier.weight(1f).clipScrollableContainer(Orientation.Horizontal))
+                PageChoice(
                     listOf(stringResource(R.string.filter_all_professions)) + Operator.PROFESSIONS.map { stringResource(professionLabel(it)) },
                     selected = Operator.PROFESSIONS.indexOf(profession) + 1,
                     onSelect = { profession = Operator.PROFESSIONS.getOrNull(it - 1) },
-                    neutral = true,
+                    icon = MiuixIcons.Symbol.Filter,
+                    modifier = Modifier.padding(start = 2.dp, end = 12.dp),
+                    defaultLabel = stringResource(R.string.filter_profession),
                 )
             }
         },

@@ -39,6 +39,7 @@ import org.qaqrevival.amr.work.PasswordRequest
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.viewer.ViewerFile
 import org.qaqrevival.amr.viewer.ViewerTarget
+import org.qaqrevival.amr.catalog.skinByName
 import java.io.File
 import java.util.Locale
 
@@ -65,7 +66,12 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     private val library = File(dataDir, "library")
     private val samples: List<LibraryMod> = if (scenario == Scenario.FRESH || scenario == Scenario.EMPTY) emptyList() else SampleData.mods(library)
     private val operatorIndex = org.qaqrevival.amr.catalog.indexOperators(SampleData.operators)
-    private val skinIndex = SampleData.operators.flatMap { it.skins }.associateBy { it.id }
+    private val skinIndex = buildMap {
+        for (skin in SampleData.operators.flatMap { it.skins }) {
+            put(skin.id.lowercase(), skin)
+            for (alias in skin.aliases) put(alias, skin)
+        }
+    }
 
     override val info = AppInfo("1.0.0", 1, "359dc41a2b7c", "QAQ-Revival/AMR", "16", 36)
 
@@ -144,7 +150,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     private var shizuku = ShizukuStatus(installed = true, running = true, granted = false, version = 13)
 
     override fun operator(id: String): Operator? = operatorIndex[id.lowercase()]
-    override fun skin(id: String): Skin? = skinIndex[id]
+    override fun skin(id: String): Skin? = skinIndex.skinByName(id)
     override fun preview(modId: String, name: String): File = File(library, "$modId/previews/$name")
     override fun shizukuStatus(): ShizukuStatus = shizuku
 
@@ -169,7 +175,13 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
                 val tags = mods.value.firstOrNull { it.id == target.removePrefix(ViewerTarget.MOD) }?.info?.tags.orEmpty()
                 all.filter { it.type in tags }
             }
-            target.startsWith(ViewerTarget.GAME) -> target.removePrefix(ViewerTarget.GAME).removePrefix("char_").let { key -> all.filter { key in it.key } }
+            target.startsWith(ViewerTarget.GAME) -> {
+                val id = target.removePrefix(ViewerTarget.GAME)
+                val patterns = org.qaqrevival.amr.viewer.gameBundlePatterns(operator(id)?.resourceIds ?: setOf(id))
+                all.filter { file -> patterns.any { it.matches(file.title) } }
+                    .sortedWith(compareBy({ file -> patterns.indexOfFirst { it.matches(file.title) } }, { it.title }))
+            }
+            target.startsWith(ViewerTarget.BUNDLE) -> target.removePrefix(ViewerTarget.BUNDLE).substringAfterLast('/').substringBeforeLast('.').let { stem -> all.filter { stem in it.key } }
             else -> picked.value
         }
     }
@@ -264,11 +276,10 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         }
     }
 
-    override fun setEnabled(ids: Collection<String>, enabled: Boolean) {
-        if (ids.isEmpty()) return
-        val set = ids.toSet()
-        mods.update { list -> list.map { if (it.id in set) it.copy(state = it.state.copy(enabled = enabled)) else it } }
-        operate("应用 MOD", 3, if (enabled) "替换 ${ids.size} 个文件" else "还原 ${ids.size} 个文件")
+    override fun setEnabled(changes: Map<String, Boolean>) {
+        if (changes.isEmpty()) return
+        mods.update { list -> list.map { mod -> changes[mod.id]?.let { mod.copy(state = mod.state.copy(enabled = it)) } ?: mod } }
+        operate("应用 MOD", 3, "更新 ${changes.size} 个 MOD") { applied.value = SampleData.applied(mods.value) }
     }
 
     override fun bringToFront(id: String) {
