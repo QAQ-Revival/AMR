@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="import"
+        android:shortcutShortLabel="@string/shortcut_import">
+        <intent
+            android:action="org.qaqrevival.amr.action.IMPORT"
+            android:targetClass="org.qaqrevival.amr.MainActivity"
+            android:targetPackage="org.qaqrevival.amr" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="repair"
+        android:shortcutShortLabel="@string/shortcut_repair">
+        <intent
+            android:action="org.qaqrevival.amr.action.REPAIR"
+            android:targetClass="org.qaqrevival.amr.MainActivity"
+            android:targetPackage="org.qaqrevival.amr" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="launch"
+        android:shortcutShortLabel="@string/shortcut_launch">
+        <intent
+            android:action="org.qaqrevival.amr.action.LAUNCH"
+            android:targetClass="org.qaqrevival.amr.MainActivity"
+            android:targetPackage="org.qaqrevival.amr" />
+    </shortcut>
+</shortcuts>

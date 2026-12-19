@@ -1,0 +1,104 @@
+package org.qaqrevival.amr.game
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.core.SettingsRepository
+import org.qaqrevival.amr.engine.GameSession
+import org.qaqrevival.amr.privileged.AccessManager
+import org.qaqrevival.amr.privileged.AccessMode
+import org.qaqrevival.amr.privileged.RemoteFs
+import org.qaqrevival.amr.unity.ark.ResourceManifest
+import java.io.IOException
+
+data class GameStatus(
+    val installed: List<InstalledGame> = emptyList(),
+    val server: GameServer? = null,
+    val versionId: String? = null,
+    val bundleCount: Int = 0,
+    val running: Boolean = false,
+    val error: String? = null,
+) {
+    val game: InstalledGame? get() = installed.firstOrNull { it.server == server }
+}
+
+class GameRepository(
+    private val context: Context,
+    private val settings: SettingsRepository,
+    private val access: AccessManager,
+) {
+    private val _status = MutableStateFlow(GameStatus())
+    val status: StateFlow<GameStatus> = _status.asStateFlow()
+
+    private var cachedIndex: Triple<GameServer, Long, GameIndex>? = null
+    private var cachedManifest: Pair<String, ResourceManifest>? = null
+
+    fun selectedServer(): GameServer {
+        val installed = _status.value.installed.ifEmpty { GameInstalls.find(context) }
+        return settings.current.server?.let(GameServer::of)
+            ?: installed.firstOrNull()?.server
+            ?: GameServer.OFFICIAL
+    }
+
+    fun preferredMode(): AccessMode = settings.current.accessMode
+        ?: if (AccessManager.rootLikelyAvailable()) AccessMode.ROOT else AccessMode.SHIZUKU
+
+    fun refreshInstalled() {
+        val installed = GameInstalls.find(context)
+        _status.update { it.copy(installed = installed, server = selectedServer()) }
+    }
+
+    suspend fun remote(askPermission: Boolean = true): RemoteFs = RemoteFs(access.connect(preferredMode(), askPermission))
+
+    /** Opens the selected client; fails with a readable message. */
+    suspend fun session(askPermission: Boolean = true): GameSession = withContext(Dispatchers.IO) {
+        refreshInstalled()
+        val server = selectedServer()
+        val installed = GameInstalls.find(context, server)
+            ?: throw IOException(context.getString(R.string.error_not_installed, context.getString(server.label)))
+        val fs = remote(askPermission)
+        val paths = GamePaths(server)
+        val stat = fs.stat(paths.hotUpdateList)
+            ?: throw IOException(context.getString(R.string.error_no_resource_list))
+        val index = cachedIndex?.takeIf { it.first == server && it.second == stat.modified }?.third
+            ?: GameIndex.parse(fs.readBytes(paths.hotUpdateList).toString(Charsets.UTF_8)).also {
+                cachedIndex = Triple(server, stat.modified, it)
+            }
+        val running = runCatching { fs.isRunning(server.packageName) }.getOrDefault(false)
+        _status.update { it.copy(server = server, versionId = index.versionId, bundleCount = index.size, running = running, error = null) }
+        GameSession(server, installed, fs, index)
+    }
+
+    /** Asset paths per bundle from the game's `.idx`; used to follow bundles that moved. */
+    suspend fun manifest(session: GameSession): ResourceManifest? = withContext(Dispatchers.IO) {
+        val name = session.index.manifestName ?: return@withContext null
+        cachedManifest?.takeIf { it.first == name }?.let { return@withContext it.second }
+        runCatching {
+            ResourceManifest.parse(session.fs.readBytes(session.paths.bundle(name))).also { cachedManifest = name to it }
+        }.getOrNull()
+    }
+
+    /**
+     * Re-reads the installed clients and, when access is already available (or has never been
+     * tried), the resource version. A refused root or Shizuku request is not repeated here; the
+     * user retries from the access page.
+     */
+    suspend fun refresh() {
+        refreshInstalled()
+        val state = access.state.value
+        if (state is org.qaqrevival.amr.privileged.AccessState.Unavailable || state is org.qaqrevival.amr.privileged.AccessState.NeedsPermission) {
+            _status.update { it.copy(error = (state as? org.qaqrevival.amr.privileged.AccessState.Unavailable)?.reason ?: context.getString(R.string.access_needs_shizuku_permission)) }
+            return
+        }
+        runCatching { session(askPermission = false) }.onFailure { error ->
+            _status.update { it.copy(error = error.message) }
+        }
+    }
+
+    fun clearError() = _status.update { it.copy(error = null) }
+}

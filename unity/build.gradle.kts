@@ -1,0 +1,29 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_21)
+    }
+}
+
+dependencies {
+    implementation(libs.xz)
+    testImplementation(libs.junit)
+}
+
+tasks.test {
+    // Point at an Arknights bundle directory to run the real-data checks, e.g.
+    // ./gradlew :unity:test -Pamr.bundles="D:/Games/Arknights/Arknights_Data/StreamingAssets/AB/Windows"
+    providers.gradleProperty("amr.bundles").orNull?.let { systemProperty("amr.bundles", it) }
+    providers.gradleProperty("amr.dump").orNull?.let { systemProperty("amr.dump", it) }
+    maxHeapSize = "2g"
+}

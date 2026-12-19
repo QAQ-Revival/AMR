@@ -1,0 +1,341 @@
+package org.qaqrevival.amr.work
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.core.AppGraph
+import org.qaqrevival.amr.engine.GameSession
+import org.qaqrevival.amr.engine.Progress
+import org.qaqrevival.amr.engine.SyncReport
+import org.qaqrevival.amr.engine.UpdateReport
+import org.qaqrevival.amr.game.GameInstalls
+import org.qaqrevival.amr.library.ImportSource
+import org.qaqrevival.amr.privileged.RemoteEntry
+
+data class OperationResult(
+    val title: String,
+    val message: String,
+    val success: Boolean,
+    val details: List<String> = emptyList(),
+)
+
+data class PasswordRequest(val sessionId: String, val archive: String, val wrong: Boolean)
+
+/**
+ * Runs every operation that touches files, one at a time, and reports progress to the UI
+ * and to the foreground service.
+ */
+class OperationRunner(private val context: Context, private val graph: AppGraph, private val scope: CoroutineScope) {
+    private val mutex = Mutex()
+    private val _progress = MutableStateFlow<OperationProgress?>(null)
+    val progress: StateFlow<OperationProgress?> = _progress.asStateFlow()
+
+    private val _results = MutableSharedFlow<OperationResult>(extraBufferCapacity = 8)
+    val results: SharedFlow<OperationResult> = _results.asSharedFlow()
+
+    private val _update = MutableStateFlow<UpdateReport?>(null)
+    val update: StateFlow<UpdateReport?> = _update.asStateFlow()
+
+    private val _password = MutableStateFlow<PasswordRequest?>(null)
+    val password: StateFlow<PasswordRequest?> = _password.asStateFlow()
+
+    private val _found = MutableStateFlow<List<RemoteEntry>?>(null)
+    val found: StateFlow<List<RemoteEntry>?> = _found.asStateFlow()
+
+    private val applyRequests = Channel<Unit>(Channel.CONFLATED)
+    private val rememberedPasswords = LinkedHashSet<String>()
+
+    init {
+        scope.launch {
+            for (request in applyRequests) {
+                delay(350)
+                apply()
+            }
+        }
+    }
+
+    val busy: Boolean get() = _progress.value != null
+
+    private fun t(id: Int, vararg args: Any): String = context.getString(id, *args)
+    private fun q(id: Int, count: Int): String = context.resources.getQuantityString(id, count, count)
+
+    private fun startService() {
+        runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, OperationService::class.java))
+        }
+    }
+
+    private suspend fun <T> exclusive(title: String, block: suspend (Progress) -> T): T = mutex.withLock {
+        _progress.value = OperationProgress(title)
+        startService()
+        try {
+            block(Progress { step, done, total -> _progress.value = OperationProgress(title, step, done, total) })
+        } finally {
+            _progress.value = null
+        }
+    }
+
+    private fun emit(result: OperationResult) {
+        _results.tryEmit(result)
+        if (!AppVisibility.visible) Notifications.result(context, result.title, result.message)
+        if (result.success) graph.log.info(t(R.string.item_detail, result.title, result.message)) else graph.log.warn(t(R.string.item_detail, result.title, result.message))
+    }
+
+    private fun failure(title: String, error: Throwable) {
+        graph.log.error(title, error)
+        _results.tryEmit(OperationResult(title, error.message ?: error.javaClass.simpleName, false))
+        if (!AppVisibility.visible) Notifications.result(context, title, error.message ?: t(R.string.result_failed))
+    }
+
+    // ---- switching -------------------------------------------------------------------------
+
+    fun setEnabled(ids: Collection<String>, enabled: Boolean) {
+        scope.launch {
+            val top = (graph.library.mods.value.maxOfOrNull { it.state.priority } ?: 0) + 1
+            graph.library.setStates(ids.associateWith { id ->
+                { state: org.qaqrevival.amr.library.ModState -> state.copy(enabled = enabled, priority = if (enabled && !state.enabled) top else state.priority) }
+            })
+            requestApply()
+        }
+    }
+
+    /** Lets [id] win over other enabled mods on shared objects. */
+    fun bringToFront(id: String) {
+        scope.launch {
+            graph.library.raisePriority(id)
+            if (graph.library.get(id)?.enabled == true) requestApply()
+        }
+    }
+
+    fun requestApply() {
+        applyRequests.trySend(Unit)
+    }
+
+    private suspend fun prepare(session: GameSession) {
+        if (session.fs.isRunning(session.server.packageName)) {
+            if (graph.settings.current.stopGameBeforeApply) {
+                session.fs.forceStop(session.server.packageName)
+                delay(600)
+            } else {
+                throw IllegalStateException(t(R.string.error_game_running))
+            }
+        }
+    }
+
+    private suspend fun apply() {
+        val title = t(R.string.op_apply)
+        runCatching {
+            exclusive(title) { progress ->
+                val session = graph.games.session()
+                prepare(session)
+                val report = graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress)
+                _update.value = graph.engine.check(session, graph.library.enabledInOrder())
+                report
+            }
+        }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
+    }
+
+    private fun summary(title: String, report: SyncReport): OperationResult {
+        val parts = buildList {
+            if (report.written.isNotEmpty()) add(q(R.plurals.sync_written, report.written.size))
+            if (report.restored.isNotEmpty()) add(q(R.plurals.sync_restored, report.restored.size))
+            if (report.written.isEmpty() && report.restored.isEmpty()) add(t(R.string.sync_nothing))
+            if (report.conflicts.isNotEmpty()) add(q(R.plurals.sync_conflicts, report.conflicts.size))
+            if (report.errors.isNotEmpty()) add(q(R.plurals.sync_errors, report.errors.size))
+        }
+        return OperationResult(title, parts.joinToString(t(R.string.list_separator)), report.ok, report.errors + report.conflicts + report.skipped)
+    }
+
+    // ---- updates & repair ------------------------------------------------------------------
+
+    fun checkForUpdates() {
+        scope.launch {
+            runCatching {
+                val session = graph.games.session(askPermission = false)
+                graph.engine.check(session, graph.library.enabledInOrder())
+            }.onSuccess { _update.value = it }
+        }
+    }
+
+    fun repair() {
+        scope.launch {
+            val title = t(R.string.op_repair)
+            runCatching { exclusive(title) { repairNow(it) } }
+                .onSuccess { emit(summary(title, it)) }
+                .onFailure { failure(title, it) }
+        }
+    }
+
+    /** Re-lays every enabled mod over the current game files. Used by the UI and the background worker. */
+    suspend fun repairNow(progress: Progress): SyncReport {
+        val session = graph.games.session(askPermission = false)
+        prepare(session)
+        val enabled = graph.library.enabledInOrder()
+        val before = graph.engine.check(session, enabled)
+        val force = before.overwritten.map { it.lowercase() }.toSet()
+        val report = graph.engine.sync(session, enabled, force, progress)
+        _update.value = graph.engine.check(session, enabled)
+        Notifications.cancel(context, Notifications.ID_UPDATE)
+        return report
+    }
+
+    /** Called by the worker: run [repairNow] under the shared lock. */
+    suspend fun repairExclusive(progress: (OperationProgress) -> Unit): SyncReport = mutex.withLock {
+        val title = t(R.string.op_repair)
+        _progress.value = OperationProgress(title)
+        try {
+            repairNow { step, done, total ->
+                val p = OperationProgress(title, step, done, total)
+                _progress.value = p
+                progress(p)
+            }
+        } finally {
+            _progress.value = null
+        }
+    }
+
+    fun restoreAll() {
+        scope.launch {
+            val title = t(R.string.op_restore_all)
+            runCatching {
+                exclusive(title) { progress ->
+                    val session = graph.games.session()
+                    prepare(session)
+                    val ids = graph.library.mods.value.filter { it.enabled }.map { it.id }
+                    graph.library.setStates(ids.associateWith { { s: org.qaqrevival.amr.library.ModState -> s.copy(enabled = false) } })
+                    graph.engine.restoreAll(session, progress)
+                }
+            }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
+        }
+    }
+
+    // ---- library ---------------------------------------------------------------------------
+
+    fun delete(ids: Collection<String>) {
+        scope.launch {
+            val title = t(R.string.op_delete)
+            val wasEnabled = graph.library.mods.value.any { it.id in ids && it.enabled }
+            runCatching {
+                if (wasEnabled) {
+                    graph.library.setStates(ids.associateWith { { s: org.qaqrevival.amr.library.ModState -> s.copy(enabled = false) } })
+                    exclusive(title) { progress ->
+                        val session = graph.games.session()
+                        prepare(session)
+                        graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress)
+                    }
+                }
+                graph.library.delete(ids)
+            }.onSuccess { emit(OperationResult(title, q(R.plurals.deleted_mods, ids.size), true)) }
+                .onFailure { failure(title, it) }
+        }
+    }
+
+    fun import(sources: List<ImportSource>) = runImport(sources, null, emptyList())
+
+    fun answerPassword(password: String?) {
+        val request = _password.value ?: return
+        _password.value = null
+        if (password.isNullOrEmpty()) {
+            graph.importer.discard(request.sessionId)
+            return
+        }
+        rememberedPasswords += password
+        runImport(emptyList(), request.sessionId, rememberedPasswords.toList())
+    }
+
+    private fun runImport(sources: List<ImportSource>, session: String?, passwords: List<String>) {
+        scope.launch {
+            val title = t(R.string.op_import)
+            runCatching {
+                exclusive(title) { progress ->
+                    val needsRemote = sources.any { it is ImportSource.Remote }
+                    val game = runCatching { graph.games.session(askPermission = needsRemote) }.getOrNull()
+                    val remote = game?.fs ?: if (needsRemote) graph.games.remote() else null
+                    graph.importer.import(sources, remote, game, passwords + rememberedPasswords, session, progress)
+                }
+            }.onSuccess { outcome ->
+                if (outcome.passwordFor != null && outcome.sessionId != null) {
+                    _password.value = PasswordRequest(outcome.sessionId, outcome.passwordFor, outcome.wrongPassword)
+                    return@onSuccess
+                }
+                val message = buildList {
+                    if (outcome.imported.isNotEmpty()) add(q(R.plurals.import_imported, outcome.imported.size))
+                    if (outcome.duplicates.isNotEmpty()) add(q(R.plurals.import_duplicates, outcome.duplicates.size))
+                    if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
+                }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
+                emit(OperationResult(title, message, outcome.imported.isNotEmpty(), outcome.failures + outcome.duplicates))
+            }.onFailure { failure(title, it) }
+        }
+    }
+
+    /** Lists archives and bundles in the configured download folders. */
+    fun scanDownloads() {
+        scope.launch {
+            val title = t(R.string.op_scan)
+            runCatching {
+                exclusive(title) { progress ->
+                    val fs = graph.games.remote()
+                    val user = android.os.Process.myUid() / 100_000
+                    val folders = graph.settings.current.scanFolders.toList()
+                    val known = graph.library.mods.value.map { it.info.source }.toSet()
+                    val results = ArrayList<RemoteEntry>()
+                    folders.forEachIndexed { i, folder ->
+                        progress.update(folder, i, folders.size)
+                        runCatching {
+                            results += fs.find("/storage/emulated/$user/$folder", listOf(".zip", ".7z", ".rar", ".ab"), maxDepth = 3, limit = 500)
+                        }
+                    }
+                    results.distinctBy { it.path }.filter { it.name !in known }.sortedByDescending { it.modified }
+                }
+            }.onSuccess { list ->
+                _found.value = list
+                if (list.isEmpty()) emit(OperationResult(title, t(R.string.scan_nothing), true))
+            }.onFailure { failure(title, it) }
+        }
+    }
+
+    fun clearFound() {
+        _found.value = null
+    }
+
+    fun launchGame() {
+        scope.launch {
+            val server = graph.games.selectedServer()
+            val intent = GameInstalls.launchIntent(context, server)
+            if (intent == null) {
+                _results.tryEmit(OperationResult(t(R.string.op_launch), t(R.string.error_not_installed, t(server.label)), false))
+                return@launch
+            }
+            // Make sure the mods are in place first when access is available without prompting.
+            val report = runCatching {
+                val session = graph.games.session(askPermission = false)
+                graph.engine.check(session, graph.library.enabledInOrder())
+            }.getOrNull()
+            if (report != null) {
+                _update.value = report
+                if (report.needsRepair && graph.settings.current.autoRepair) {
+                    runCatching { exclusive(t(R.string.op_repair)) { repairNow(it) } }
+                }
+            }
+            context.startActivity(intent)
+        }
+    }
+}
+
+/** Tracks whether an activity is in front, so results go to a notification otherwise. */
+object AppVisibility {
+    @Volatile var visible: Boolean = false
+}

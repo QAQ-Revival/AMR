@@ -1,0 +1,147 @@
+package org.qaqrevival.amr.game
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import org.qaqrevival.amr.privileged.GameFs
+import org.qaqrevival.amr.unity.ark.LogicalPath
+import java.io.IOException
+import java.util.zip.ZipFile
+
+/** One bundle listed by `hot_update_list.json`. */
+data class AbInfo(val name: String, val md5: String, val size: Long) {
+    val logical: String get() = LogicalPath.of(name)
+}
+
+/** What the game says it has: the resource version and every bundle with its checksum. */
+class GameIndex(
+    val versionId: String,
+    val manifestName: String?,
+    private val byLogical: Map<String, AbInfo>,
+) {
+    val size: Int get() = byLogical.size
+    val all: Collection<AbInfo> get() = byLogical.values
+
+    private val byFileName: Map<String, List<AbInfo>> by lazy {
+        byLogical.values.groupBy { it.logical.substringAfterLast('/').lowercase() }
+    }
+
+    fun resolve(logical: String): AbInfo? = byLogical[LogicalPath.of(logical).lowercase()]
+
+    fun withFileName(fileName: String): List<AbInfo> = byFileName[LogicalPath.of(fileName).lowercase()].orEmpty()
+
+    /** Best match for a mod file at [relativePath], using the longest matching trailing folders. */
+    fun match(relativePath: String): AbInfo? {
+        val normalized = LogicalPath.of(relativePath).lowercase()
+        resolve(normalized)?.let { return it }
+        val candidates = withFileName(normalized.substringAfterLast('/'))
+        if (candidates.size == 1) return candidates.single()
+        if (candidates.isEmpty()) return null
+        val segments = normalized.split('/')
+        val scored = candidates.map { info ->
+            val other = info.logical.lowercase().split('/')
+            var common = 0
+            while (common < minOf(segments.size, other.size) && segments[segments.size - 1 - common] == other[other.size - 1 - common]) common++
+            info to common
+        }.sortedByDescending { it.second }
+        return if (scored.size > 1 && scored[0].second == scored[1].second) null else scored.first().first
+    }
+
+    companion object {
+        val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        fun parse(text: String): GameIndex {
+            val root = json.parseToJsonElement(text).jsonObject
+            val version = root["versionId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val manifest = root["manifestName"]?.jsonPrimitive?.contentOrNull
+            val entries = HashMap<String, AbInfo>()
+            root["abInfos"]?.jsonArray?.forEach { element ->
+                val item = element as? JsonObject ?: return@forEach
+                val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                if (!name.endsWith(".ab", ignoreCase = true)) return@forEach
+                val info = AbInfo(
+                    name,
+                    item["md5"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    item["abSize"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
+                entries[info.logical.lowercase()] = info
+            }
+            return GameIndex(version, manifest, entries)
+        }
+    }
+}
+
+/**
+ * Keeps `hot_update_list.json` and `persistent_res_list.json` consistent with replaced bundles,
+ * so the client does not treat them as damaged. Only `md5` and `abSize` of exact entries change;
+ * every other field is kept as it was.
+ */
+object CheckLists {
+    fun patch(fs: GameFs, paths: GamePaths, changes: Map<String, Pair<String, Long>>): Int {
+        if (changes.isEmpty()) return 0
+        var patched = 0
+        for (file in listOf(paths.hotUpdateList, paths.persistentResList)) {
+            if (!fs.exists(file)) continue
+            val text = fs.readBytes(file).toString(Charsets.UTF_8)
+            val (updated, count) = patchText(text, changes)
+            if (count > 0) {
+                fs.writeBytes(file, updated.toByteArray(Charsets.UTF_8))
+                patched += count
+            }
+        }
+        return patched
+    }
+
+    /** [changes] maps physical bundle names (relative to Bundles/) to md5 and size. */
+    fun patchText(text: String, changes: Map<String, Pair<String, Long>>): Pair<String, Int> {
+        val root = GameIndex.json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Malformed resource list")
+        var count = 0
+        val rewritten = buildMap<String, JsonElement> {
+            for ((key, value) in root) {
+                if (key == "abInfos" && value is JsonArray) {
+                    put(key, JsonArray(value.map { element ->
+                        val item = element as? JsonObject ?: return@map element
+                        val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@map element
+                        val change = changes[name] ?: return@map element
+                        count++
+                        JsonObject(item.toMutableMap().apply {
+                            put("md5", JsonPrimitive(change.first))
+                            put("abSize", JsonPrimitive(change.second))
+                        })
+                    }))
+                } else {
+                    put(key, value)
+                }
+            }
+        }
+        return JsonObject(rewritten).toString() to count
+    }
+}
+
+/** Reads original bundles: the downloaded copy first, then the one shipped in the APK. */
+class OriginalSource(private val fs: GameFs, private val paths: GamePaths, private val apkPath: String?) {
+    fun persistentPath(info: AbInfo): String = paths.bundle(info.name)
+
+    fun read(info: AbInfo): ByteArray? {
+        val path = persistentPath(info)
+        if (fs.exists(path)) return fs.readBytes(path)
+        return readFromApk(info.name)
+    }
+
+    fun readFromApk(physical: String): ByteArray? {
+        val apk = apkPath ?: return null
+        return runCatching {
+            ZipFile(apk).use { zip ->
+                val entry = zip.getEntry(paths.apkBundlePrefix + physical) ?: return@use null
+                zip.getInputStream(entry).use { it.readBytes() }
+            }
+        }.getOrNull()
+    }
+}

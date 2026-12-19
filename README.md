@@ -1,0 +1,36 @@
+# AMR
+
+明日方舟专用的 Android Mod 管理器。
+
+## 功能
+
+- 通过 Root 或 Shizuku 读写游戏资源
+- 导入 zip、7z、rar、文件夹或 `.ab`，自动识别干员、服装和内容类型
+- 一键开关 MOD，多个 MOD 可叠加在同一资源包上
+- 游戏更新后自动修复：以新版资源包为底重新应用 MOD，更新新增的内容会保留
+- 用 MOD 自带的图片做预览；没有图片时直接解码资源包里的贴图
+- 中英文界面，支持实况通知、预测性返回和快捷设置磁贴
+
+## 下载与要求
+
+在 [Releases](../../releases) 下载 APK。
+
+- Android 12 及以上
+- 已安装 Root 或 Shizuku
+- 支持官服、B 服、国际服、日服、韩服和繁中服
+
+## 构建
+
+```shell
+./gradlew :app:assembleRelease
+```
+
+签名配置从 `local.properties` 或环境变量读取，共四项：`AMR_KEYSTORE_PATH`、`AMR_KEYSTORE_PASSWORD`、`AMR_KEY_ALIAS`、`AMR_KEY_PASSWORD`。
+
+发版时修改 `app/build.gradle.kts` 中的 `versionName`，然后推送 `vX.Y.Z` 标签。GitHub Actions 会构建、签名并发布。
+
+## 声明
+
+AMR 是社区工具，与鹰角网络无关，不提供任何游戏资源。修改游戏文件有风险，后果请自行承担。
+
+[MIT](LICENSE)

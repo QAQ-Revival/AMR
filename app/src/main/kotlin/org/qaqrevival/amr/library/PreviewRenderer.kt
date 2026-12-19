@@ -1,0 +1,222 @@
+package org.qaqrevival.amr.library
+
+import android.graphics.Bitmap
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES30
+import org.qaqrevival.amr.unity.assets.ClassId
+import org.qaqrevival.amr.unity.assets.TextureData
+import org.qaqrevival.amr.unity.assets.TextureFormat
+import org.qaqrevival.amr.unity.assets.Textures
+import org.qaqrevival.amr.unity.assets.resourceMap
+import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.serialized.SerializedFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+
+/**
+ * Renders previews of textures inside bundles. Uncompressed and DXT textures are decoded in
+ * software; ETC and ASTC (what Android builds use) go through the GPU, which every device
+ * since OpenGL ES 3.0 can decode.
+ */
+object PreviewRenderer {
+    private const val MAX_SIDE = 1280
+
+    /** Picks the most illustration-like textures of [bundle] and renders up to [limit] of them. */
+    fun render(bundle: BundleFile, limit: Int = 2): List<Bitmap> {
+        val resources = bundle.resourceMap()
+        val results = ArrayList<Bitmap>()
+        for (node in bundle.serializedNodes) {
+            val sf = runCatching { SerializedFile.read(node.data) }.getOrNull() ?: continue
+            val textures = sf.objects.filter { it.classId == ClassId.TEXTURE_2D }
+                .mapNotNull { runCatching { Textures.extract(sf, it.pathId, resources) }.getOrNull() }
+            val alphaByBase = textures.filter { it.isAlphaTexture }.associateBy { it.baseName.lowercase() }
+            val candidates = textures.filter { !it.isAlphaTexture && it.width >= 128 && it.height >= 128 }
+                .sortedWith(compareByDescending<TextureData> { score(it.name) }.thenByDescending { it.width.toLong() * it.height })
+            for (texture in candidates) {
+                if (results.size >= limit) return results
+                val color = decode(texture) ?: continue
+                val alpha = alphaByBase[texture.name.lowercase()]?.let { decode(it) }
+                results += if (alpha != null) combine(color, alpha) else color
+            }
+        }
+        return results
+    }
+
+    private fun score(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            n.startsWith("char_") || n.startsWith("illust_") -> 3
+            n.startsWith("dyn_") || n.startsWith("avg_") || n.startsWith("bg_") -> 2
+            n.startsWith("build_") || n.startsWith("front_") || n.startsWith("back_") -> 0
+            else -> 1
+        }
+    }
+
+    fun decode(texture: TextureData): Bitmap? {
+        Textures.decodeSoftware(texture)?.let { pixels ->
+            val bitmap = Bitmap.createBitmap(pixels, texture.width, texture.height, Bitmap.Config.ARGB_8888)
+            return downscale(bitmap)
+        }
+        val internal = glFormat(texture.format) ?: return null
+        val size = Textures.compressedSize(texture.format, texture.width, texture.height) ?: return null
+        if (texture.data.size < size) return null
+        return runCatching { GpuDecoder.decode(internal, texture.width, texture.height, texture.data, size) }.getOrNull()
+    }
+
+    private fun glFormat(format: Int): Int? = when (format) {
+        TextureFormat.ETC_RGB4, TextureFormat.ETC2_RGB -> 0x9274
+        TextureFormat.ETC2_RGBA1 -> 0x9276
+        TextureFormat.ETC2_RGBA8 -> 0x9278
+        else -> when (TextureFormat.astcBlock(format)) {
+            4 -> 0x93B0
+            5 -> 0x93B2
+            6 -> 0x93B4
+            8 -> 0x93B7
+            10 -> 0x93BB
+            12 -> 0x93BD
+            else -> null
+        }
+    }
+
+    private fun downscale(bitmap: Bitmap): Bitmap {
+        val side = maxOf(bitmap.width, bitmap.height)
+        if (side <= MAX_SIDE) return bitmap
+        val scale = MAX_SIDE.toFloat() / side
+        val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        if (scaled !== bitmap) bitmap.recycle()
+        return scaled
+    }
+
+    /** Arknights keeps alpha in a separate texture's red channel. */
+    private fun combine(color: Bitmap, alpha: Bitmap): Bitmap {
+        val w = color.width
+        val h = color.height
+        val a = if (alpha.width != w || alpha.height != h) Bitmap.createScaledBitmap(alpha, w, h, true) else alpha
+        val c = IntArray(w * h)
+        val m = IntArray(w * h)
+        color.getPixels(c, 0, w, 0, 0, w, h)
+        a.getPixels(m, 0, w, 0, 0, w, h)
+        for (i in c.indices) c[i] = (((m[i] shr 16) and 0xFF) shl 24) or (c[i] and 0xFFFFFF)
+        return Bitmap.createBitmap(c, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private object GpuDecoder {
+        private const val VERTEX = """#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }"""
+        private const val FRAGMENT = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+in vec2 vUv;
+out vec4 color;
+void main() { color = texture(uTex, vUv); }"""
+
+        @Synchronized
+        fun decode(internalFormat: Int, width: Int, height: Int, data: ByteArray, size: Int): Bitmap? {
+            val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            val version = IntArray(2)
+            if (!EGL14.eglInitialize(display, version, 0, version, 1)) return null
+            val attributes = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, 0x40, // EGL_OPENGL_ES3_BIT_KHR
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_NONE,
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val count = IntArray(1)
+            if (!EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, count, 0) || count[0] == 0) return null
+            val context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+            val surface = EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+            try {
+                if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return null
+                val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(width, height))
+                val outW = (width * scale).toInt().coerceAtLeast(1)
+                val outH = (height * scale).toInt().coerceAtLeast(1)
+
+                val ids = IntArray(2)
+                GLES30.glGenTextures(2, ids, 0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+                GLES30.glCompressedTexImage2D(GLES30.GL_TEXTURE_2D, 0, internalFormat, width, height, 0, size, ByteBuffer.wrap(data, 0, size))
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return null
+
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[1])
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, outW, outH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+                val fbo = IntArray(1)
+                GLES30.glGenFramebuffers(1, fbo, 0)
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
+                GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, ids[1], 0)
+                if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) return null
+
+                val program = program() ?: return null
+                GLES30.glUseProgram(program)
+                GLES30.glViewport(0, 0, outW, outH)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+                GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uTex"), 0)
+                val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    .put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)).apply { position(0) }
+                val location = GLES30.glGetAttribLocation(program, "aPos")
+                GLES30.glEnableVertexAttribArray(location)
+                GLES30.glVertexAttribPointer(location, 2, GLES30.GL_FLOAT, false, 0, quad)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+
+                val pixels = ByteBuffer.allocateDirect(outW * outH * 4).order(ByteOrder.nativeOrder())
+                GLES30.glReadPixels(0, 0, outW, outH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return null
+                GLES30.glDeleteFramebuffers(1, fbo, 0)
+                GLES30.glDeleteTextures(2, ids, 0)
+                GLES30.glDeleteProgram(program)
+
+                // Unity rows are bottom-up and glReadPixels returns bottom-up: the first row read is the
+                // last row of the picture.
+                val out = IntArray(outW * outH)
+                pixels.position(0)
+                for (y in 0 until outH) {
+                    val row = outH - 1 - y
+                    for (x in 0 until outW) {
+                        val r = pixels.get().toInt() and 0xFF
+                        val g = pixels.get().toInt() and 0xFF
+                        val b = pixels.get().toInt() and 0xFF
+                        val a = pixels.get().toInt() and 0xFF
+                        out[row * outW + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+                return Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
+            } finally {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                EGL14.eglDestroySurface(display, surface)
+                EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
+            }
+        }
+
+        private fun program(): Int? {
+            fun shader(type: Int, source: String): Int {
+                val id = GLES30.glCreateShader(type)
+                GLES30.glShaderSource(id, source)
+                GLES30.glCompileShader(id)
+                val status = IntArray(1)
+                GLES30.glGetShaderiv(id, GLES30.GL_COMPILE_STATUS, status, 0)
+                return if (status[0] == 0) 0 else id
+            }
+            val vs = shader(GLES30.GL_VERTEX_SHADER, VERTEX)
+            val fs = shader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT)
+            if (vs == 0 || fs == 0) return null
+            val id = GLES30.glCreateProgram()
+            GLES30.glAttachShader(id, vs)
+            GLES30.glAttachShader(id, fs)
+            GLES30.glLinkProgram(id)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
+            GLES30.glDeleteShader(vs)
+            GLES30.glDeleteShader(fs)
+            return if (status[0] == 0) null else id
+        }
+    }
+}
