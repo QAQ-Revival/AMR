@@ -91,7 +91,11 @@ object BundleMerger {
         return DeltaResult(result, replaced, added, identical, true)
     }
 
-    fun merge(base: BundleFile, layers: List<MergeLayer>, compression: Int = CompressionType.LZ4): MergeResult {
+    /**
+     * @param consume empties the layers' bundles once their data has been taken over, so a large
+     *   mod is not held beside the output while that is written. The layers are useless afterwards.
+     */
+    fun merge(base: BundleFile, layers: List<MergeLayer>, compression: Int = CompressionType.LZ4, consume: Boolean = false): MergeResult {
         val baseResources = base.resourceMap()
         val reports = ArrayList<LayerReport>()
         val owners = HashMap<Pair<String, Long>, MutableList<String>>()
@@ -161,6 +165,9 @@ object BundleMerger {
                 if (existing != null) existing.data = data else outNodes += BundleNode(name, 0, data)
             }
         }
+        // The output holds its own data now; what pointed into the layers is dropped before the write, the heaviest step.
+        targets.values.forEach { it.overrides.clear() }
+        if (consume) layers.forEach { it.bundle.nodes.clear() }
         val output = BundleFile(base.formatVersion, base.playerVersion, base.engineVersion, base.flags, outNodes, compression)
         val bytes = output.write(compression)
         verify(bytes, base, targets.values.toList())
@@ -169,7 +176,8 @@ object BundleMerger {
 
     /** Re-reads the output and checks every untouched object survived byte for byte. */
     private fun verify(bytes: ByteArray, base: BundleFile, targets: List<Target>) {
-        val reread = BundleFile.read(bytes)
+        // Only the serialized files are compared; resources stay packed.
+        val reread = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }
         for (target in targets) {
             val node = reread.node(target.node.path) ?: throw UnityFormatException("Merged bundle lost ${target.node.path}")
             val sf = SerializedFile.read(node.data)
@@ -259,8 +267,11 @@ object BundleMerger {
         return md.digest()
     }
 
+    /** A run of bytes inside a resource file, pointed at rather than copied: a voice bundle's audio runs to a hundred megabytes. */
+    private class Slice(val data: ByteArray, val offset: Int, val size: Int)
+
     /** Pending stream payload of an object, written when resources are rebuilt. */
-    private class Streams(val payloads: List<ByteArray?>)
+    private class Streams(val payloads: List<Slice?>)
 
     private class Override(val tree: TypeTree, val value: MutableMap<String, Any?>, val streams: Streams?)
 
@@ -303,19 +314,24 @@ object BundleMerger {
                 return emptyMap()
             }
             val compact = streamObjects.all { sf.typeOf(it)?.typeTree != null }
-            val buffers = LinkedHashMap<String, java.io.ByteArrayOutputStream>()
+            // Each resource file is laid out first and filled once its size is known: a buffer that
+            // grows piece by piece would hold the data two or three times over while it does.
+            class Layout(var size: Long = 0, val parts: ArrayList<Pair<Long, Slice>> = ArrayList())
+            val layouts = LinkedHashMap<String, Layout>()
             if (!compact) {
                 for ((name, data) in baseResources) {
-                    buffers.getOrPut(name) { java.io.ByteArrayOutputStream(data.size + 1024) }.write(data)
+                    layouts.getOrPut(name) { Layout() }.apply {
+                        parts += size to Slice(data, 0, data.size)
+                        size += data.size
+                    }
                 }
             }
-            fun place(ext: String, payload: ByteArray): Pair<String, Long> {
+            fun place(ext: String, payload: Slice): Pair<String, Long> {
                 val name = resourceName(ext)
-                val buffer = buffers.getOrPut(name) { java.io.ByteArrayOutputStream(payload.size + 1024) }
-                val pad = (STREAM_ALIGNMENT - buffer.size() % STREAM_ALIGNMENT) % STREAM_ALIGNMENT
-                repeat(pad) { buffer.write(0) }
-                val offset = buffer.size().toLong()
-                buffer.write(payload)
+                val layout = layouts.getOrPut(name) { Layout() }
+                val offset = (layout.size + STREAM_ALIGNMENT - 1) / STREAM_ALIGNMENT * STREAM_ALIGNMENT
+                layout.parts += offset to payload
+                layout.size = offset + payload.size
                 return name to offset
             }
             for (obj in streamObjects) {
@@ -342,8 +358,7 @@ object BundleMerger {
                     if (ref.size <= 0) continue
                     val source = baseResources[ref.nodeName] ?: continue
                     if (ref.offset + ref.size > source.size) throw UnityFormatException("Stream outside ${ref.nodeName}")
-                    val payload = source.copyOfRange(ref.offset.toInt(), (ref.offset + ref.size).toInt())
-                    val (name, offset) = place(extensionOf(ref.nodeName), payload)
+                    val (name, offset) = place(extensionOf(ref.nodeName), Slice(source, ref.offset.toInt(), ref.size.toInt()))
                     ref.offset = offset
                     ref.path = "archive:/$cabName/$name"
                 }
@@ -359,7 +374,12 @@ object BundleMerger {
                 // Keep every original resource file, emptied if nothing points into it any more.
                 for (name in baseResources.keys) result[name] = ByteArray(0)
             }
-            for ((name, buffer) in buffers) result[name] = buffer.toByteArray()
+            for ((name, layout) in layouts) {
+                if (layout.size > Int.MAX_VALUE - 64) throw UnityFormatException("Resource file $name too large")
+                val data = ByteArray(layout.size.toInt())
+                for ((offset, part) in layout.parts) System.arraycopy(part.data, part.offset, data, offset.toInt(), part.size)
+                result[name] = data
+            }
             return result
         }
 
@@ -470,7 +490,7 @@ object BundleMerger {
                 return false
             }
             if (externalsDiffer) TypeTreeValues.remapPointers(sourceTree.root, value) { f, p -> mapFile(f) to p }
-            var payloads: List<ByteArray?> = emptyList()
+            var payloads: List<Slice?> = emptyList()
             if (hasStreams) {
                 payloads = StreamRefs.find(sourceTree.root, value).map { ref ->
                     if (ref.size <= 0) {
@@ -479,7 +499,7 @@ object BundleMerger {
                         val data = modResources[ref.nodeName]
                             ?: throw UnityFormatException("Mod stream file ${ref.nodeName} is missing")
                         if (ref.offset < 0 || ref.offset + ref.size > data.size) throw UnityFormatException("Mod stream outside ${ref.nodeName}")
-                        data.copyOfRange(ref.offset.toInt(), (ref.offset + ref.size).toInt())
+                        Slice(data, ref.offset.toInt(), ref.size.toInt())
                     }
                 }
             }

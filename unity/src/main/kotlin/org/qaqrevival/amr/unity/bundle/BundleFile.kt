@@ -43,33 +43,37 @@ class BundleFile(
         }
         val total = nodes.sumOf { it.data.size.toLong() }
         if (total > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle too large")
-        val stream = ByteArray(total.toInt())
-        var cursor = 0
         val directory = ArrayList<Triple<Long, Long, BundleNode>>()
+        var cursor = 0L
         for (node in nodes) {
-            System.arraycopy(node.data, 0, stream, cursor, node.data.size)
-            directory += Triple(cursor.toLong(), node.data.size.toLong(), node)
+            directory += Triple(cursor, node.data.size.toLong(), node)
             cursor += node.data.size
         }
 
+        // Blocks are cut straight from the nodes, one block's worth at a time: joining the nodes
+        // first would hold a large bundle (a voice mod runs to a hundred megabytes) twice.
         data class Block(val uncompressed: Int, val payload: ByteArray, val flags: Int)
         val blocks = ArrayList<Block>()
-        var offset = 0
-        while (offset < stream.size || blocks.isEmpty()) {
-            val length = minOf(blockSize, stream.size - offset)
-            if (compression == CompressionType.NONE || length == 0) {
-                blocks += Block(length, stream.copyOfRange(offset, offset + length), 0)
-            } else {
-                val packed = Lz4.compress(stream, offset, length)
-                blocks += if (packed.size < length) {
-                    Block(length, packed, compression)
-                } else {
-                    Block(length, stream.copyOfRange(offset, offset + length), 0)
-                }
-            }
-            offset += length
-            if (length == 0) break
+        val buffer = ByteArray(blockSize)
+        var filled = 0
+        fun flush() {
+            if (filled == 0) return
+            val packed = if (compression == CompressionType.NONE) null else Lz4.compress(buffer, 0, filled)
+            blocks += if (packed != null && packed.size < filled) Block(filled, packed, compression) else Block(filled, buffer.copyOf(filled), 0)
+            filled = 0
         }
+        for (node in nodes) {
+            var at = 0
+            while (at < node.data.size) {
+                val count = minOf(blockSize - filled, node.data.size - at)
+                System.arraycopy(node.data, at, buffer, filled, count)
+                filled += count
+                at += count
+                if (filled == blockSize) flush()
+            }
+        }
+        flush()
+        if (blocks.isEmpty()) blocks += Block(0, ByteArray(0), 0)
 
         val info = ByteWriter(256 + nodes.size * 64, bigEndian = true)
         info.zeros(16)
@@ -95,22 +99,32 @@ class BundleFile(
         var headerFlags = infoCompression or FLAG_COMBINED
         if (padAtStart) headerFlags = headerFlags or FLAG_PADDING_AT_START
 
-        val out = ByteWriter(64 + infoPacked.size + blocks.sumOf { it.payload.size } + 32, bigEndian = true)
-        out.cstring(SIGNATURE)
-        out.i32(formatVersion)
-        out.cstring(playerVersion)
-        out.cstring(engineVersion)
-        val sizeAt = out.size
-        out.i64(0)
-        out.u32(infoPacked.size.toLong())
-        out.u32(infoRaw.size.toLong())
-        out.i32(headerFlags)
-        if (formatVersion >= 7) out.align(16)
-        out.bytes(infoPacked)
-        if (padAtStart) out.align(16)
-        for (block in blocks) out.bytes(block.payload)
-        out.patchI64(sizeAt, out.size.toLong())
-        return out.toByteArray()
+        val head = ByteWriter(128 + infoPacked.size, bigEndian = true)
+        head.cstring(SIGNATURE)
+        head.i32(formatVersion)
+        head.cstring(playerVersion)
+        head.cstring(engineVersion)
+        val sizeAt = head.size
+        head.i64(0)
+        head.u32(infoPacked.size.toLong())
+        head.u32(infoRaw.size.toLong())
+        head.i32(headerFlags)
+        if (formatVersion >= 7) head.align(16)
+        head.bytes(infoPacked)
+        if (padAtStart) head.align(16)
+        // The output is allocated once at its final size.
+        val size = head.size.toLong() + blocks.sumOf { it.payload.size.toLong() }
+        if (size > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle too large")
+        head.patchI64(sizeAt, size)
+        val out = ByteArray(size.toInt())
+        val prefix = head.toByteArray()
+        System.arraycopy(prefix, 0, out, 0, prefix.size)
+        var at = prefix.size
+        for (block in blocks) {
+            System.arraycopy(block.payload, 0, out, at, block.payload.size)
+            at += block.payload.size
+        }
+        return out
     }
 
     companion object {
@@ -136,6 +150,13 @@ class BundleFile(
             }
         }
 
+        /**
+         * Where the archive ends inside [bytes]: at the size its header declares. Files met in the
+         * wild carry more after that (a mod saved over a longer file), and an archive that keeps
+         * its directory "at the end" keeps it at the declared end, where Unity looks for it.
+         */
+        private fun endOf(bytes: ByteArray, declared: Long): Int = if (declared in 1..bytes.size.toLong()) declared.toInt() else bytes.size
+
         /** Reads only the directory (node names), without decompressing data blocks. */
         fun readNodeNames(bytes: ByteArray): List<String> {
             val reader = ByteReader(bytes, bigEndian = true)
@@ -143,12 +164,12 @@ class BundleFile(
             val format = reader.i32()
             reader.cstring(64)
             reader.cstring(64)
-            reader.i64()
+            val declared = reader.i64()
             val infoCompressedSize = reader.i32()
             val infoSize = reader.i32()
             val flags = reader.i32()
             if (format >= 7) reader.align(16)
-            val infoOffset = if (flags and FLAG_INFO_AT_END != 0) bytes.size - infoCompressedSize else reader.position
+            val infoOffset = if (flags and FLAG_INFO_AT_END != 0) endOf(bytes, declared) - infoCompressedSize else reader.position
             val info = Codecs.decompress(flags and 0x3F, bytes, infoOffset, infoCompressedSize, infoSize)
             val infoReader = ByteReader(info, bigEndian = true)
             infoReader.skip(16)
@@ -161,14 +182,18 @@ class BundleFile(
             }
         }
 
-        fun read(bytes: ByteArray): BundleFile {
+        /**
+         * @param skip nodes to leave empty, by path and flags: a check that only needs the
+         *   serialized files of a large bundle does not have to unpack its resources.
+         */
+        fun read(bytes: ByteArray, skip: ((path: String, flags: Int) -> Boolean)? = null): BundleFile {
             val reader = ByteReader(bytes, bigEndian = true)
             val signature = reader.cstring(16)
             if (signature != SIGNATURE) throw UnityFormatException("Not a UnityFS bundle ($signature)")
             val format = reader.i32()
             val player = reader.cstring(64)
             val engine = reader.cstring(64)
-            reader.i64() // declared size
+            val declared = reader.i64()
             val infoCompressedSize = reader.i32()
             val infoSize = reader.i32()
             val flags = reader.i32()
@@ -180,7 +205,7 @@ class BundleFile(
             val infoBytes: ByteArray
             val infoOffset: Int
             if (flags and FLAG_INFO_AT_END != 0) {
-                infoOffset = bytes.size - infoCompressedSize
+                infoOffset = endOf(bytes, declared) - infoCompressedSize
                 infoBytes = bytes
             } else {
                 infoOffset = reader.position
@@ -210,28 +235,41 @@ class BundleFile(
 
             val total = uncompressedSizes.sumOf { it.toLong() and 0xFFFFFFFFL }
             if (total > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle data too large ($total)")
-            val stream = ByteArray(total.toInt())
-            var out = 0
+            val nodes = entries.map { entry ->
+                if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > total) {
+                    throw UnityFormatException("Node ${entry.path} outside data")
+                }
+                BundleNode(entry.path, entry.flags, if (skip?.invoke(entry.path, entry.flags) == true) ByteArray(0) else ByteArray(entry.size.toInt()))
+            }.toMutableList()
+            // Every block goes straight into the nodes it belongs to; the data is never held as one stream beside them.
+            var out = 0L
             for (i in 0 until blockCount) {
                 val packed = compressedSizes[i]
                 val size = uncompressedSizes[i]
-                if (packed < 0 || reader.position + packed > bytes.size) throw UnityFormatException("Truncated block $i")
-                val type = blockFlags[i] and 0x3F
-                if (type == CompressionType.NONE) {
-                    System.arraycopy(bytes, reader.position, stream, out, size)
-                } else {
-                    val block = Codecs.decompress(type, bytes, reader.position, packed, size)
-                    System.arraycopy(block, 0, stream, out, size)
+                if (packed < 0 || size < 0 || reader.position + packed > bytes.size) throw UnityFormatException("Truncated block $i")
+                val end = out + size
+                val wanted = entries.indices.filter { nodes[it].data.isNotEmpty() && entries[it].offset < end && entries[it].offset + entries[it].size > out }
+                if (wanted.isNotEmpty()) {
+                    val type = blockFlags[i] and 0x3F
+                    val block: ByteArray
+                    val start: Int
+                    if (type == CompressionType.NONE) {
+                        if (reader.position + size > bytes.size) throw UnityFormatException("Truncated block $i")
+                        block = bytes
+                        start = reader.position
+                    } else {
+                        block = Codecs.decompress(type, bytes, reader.position, packed, size)
+                        start = 0
+                    }
+                    for (k in wanted) {
+                        val from = maxOf(entries[k].offset, out)
+                        val to = minOf(entries[k].offset + entries[k].size, end)
+                        System.arraycopy(block, start + (from - out).toInt(), nodes[k].data, (from - entries[k].offset).toInt(), (to - from).toInt())
+                    }
                 }
                 reader.skip(packed)
-                out += size
+                out = end
             }
-            val nodes = entries.map { entry ->
-                if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > stream.size) {
-                    throw UnityFormatException("Node ${entry.path} outside data")
-                }
-                BundleNode(entry.path, entry.flags, stream.copyOfRange(entry.offset.toInt(), (entry.offset + entry.size).toInt()))
-            }.toMutableList()
             val dataCompression = if (blockCount > 0) blockFlags[0] and 0x3F else CompressionType.NONE
             return BundleFile(format, player, engine, flags, nodes, dataCompression)
         }
