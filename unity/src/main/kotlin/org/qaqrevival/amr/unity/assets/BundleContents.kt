@@ -1,0 +1,511 @@
+package org.qaqrevival.amr.unity.assets
+
+import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.unity.serialized.UnityString
+import org.qaqrevival.amr.unity.serialized.int
+import org.qaqrevival.amr.unity.serialized.list
+import org.qaqrevival.amr.unity.serialized.long
+import org.qaqrevival.amr.unity.serialized.map
+import org.qaqrevival.amr.unity.serialized.string
+
+/** An object of the bundle: which serialized file and its path id. */
+data class ObjectRef(val file: Int, val pathId: Long)
+
+/**
+ * A picture and the texture holding its alpha, when Arknights split it off. [premultiplied]: the
+ * colours are already multiplied by alpha, as Spine exports them for the game's shaders; such a
+ * picture must not be multiplied again, or every edge turns dark.
+ */
+data class TexturePair(val color: ObjectRef, val alpha: ObjectRef?, val premultiplied: Boolean = false)
+
+enum class SpineRole { DYNAMIC, ENTRANCE, PORTRAIT, FRONT, BACK, BASE, OTHER }
+
+class SpineEntry(
+    /** Skeleton name, e.g. `char_002_amiya_epoque#4` or `build_char_002_amiya_epoque#4`. */
+    val name: String,
+    val role: SpineRole,
+    val skel: ObjectRef,
+    val atlas: ObjectRef,
+    /** One per atlas page, in page order. */
+    val pages: List<TexturePair?>,
+    /** The animation the game starts with, when the bundle says. */
+    val defaultAnimation: String?,
+    /**
+     * What the game's camera shows of animated artwork, in skeleton units with y pointing down:
+     * minX, minY, maxX, maxY. Parts waiting outside it to come in are left out of the frame.
+     */
+    val view: FloatArray? = null,
+) {
+    /** The outfit/form: render prefixes are removed and `sp_` becomes the pictures' `_sp` suffix. */
+    val subject: String
+        get() {
+            val special = name.startsWith("sp_", true)
+            val base = (if (special) name.drop(3) else name).removePrefix("build_")
+                .removePrefix("dyn_illust_").removePrefix("dyn_entrance_").removePrefix("dyn_portrait_")
+                .let { if (it.endsWith("_start", true)) it.dropLast(6) else it }
+            return if (special && !base.endsWith("_sp", true)) base + "_sp" else base
+        }
+}
+
+class ImageEntry(
+    val name: String,
+    val texture: TexturePair,
+    val width: Int,
+    val height: Int,
+    /** x, y from the top, width, height inside the texture, for sprites cut from a sheet. */
+    val crop: IntArray?,
+    /** Artwork, as opposed to small effect and helper textures. */
+    val primary: Boolean,
+)
+
+class AudioEntry(
+    val name: String,
+    val ref: ObjectRef,
+    val seconds: Float,
+    val channels: Int,
+    val frequency: Int,
+)
+
+/** A story character: one body picture and the faces that are laid over it. */
+class FaceSet(
+    /** Which of the bundle's portraits this is (`1`, `2`), from the `$n` its sprites end in. */
+    val label: String,
+    val body: ImageEntry,
+    /** The expressions in the game's order. */
+    val faces: List<Face>,
+    /** Where a face goes on the body, in body pixels from the top left. */
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+)
+
+/**
+ * One expression: a face laid over the body, or, when [wholeBody], a picture of the whole
+ * character shown in place of the body.
+ */
+class Face(val image: ImageEntry, val wholeBody: Boolean, val label: String = image.name.substringBefore('$'))
+
+class TextEntry(val name: String, val ref: ObjectRef, val size: Int)
+
+/**
+ * What a bundle holds for a viewer: Spine skeletons with their atlas pages, pictures, sounds,
+ * story faces and other text. Nothing is decoded here; the accessors pull single objects out
+ * when they are shown.
+ */
+class BundleContents private constructor(
+    private val files: List<SerializedFile>,
+    private val resources: Map<String, ByteArray>,
+    val assetBundleName: String?,
+    val spines: List<SpineEntry>,
+    val images: List<ImageEntry>,
+    val sounds: List<AudioEntry>,
+    val faces: List<FaceSet>,
+    val texts: List<TextEntry>,
+) {
+    val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
+
+    fun textBytes(ref: ObjectRef): ByteArray? {
+        val sf = files.getOrNull(ref.file) ?: return null
+        val info = sf.objectByPathId(ref.pathId) ?: return null
+        val v = runCatching { ParsedObject(sf, info).value }.getOrNull() ?: return null
+        return when (val script = v["m_Script"]) {
+            is UnityString -> script.bytes
+            is ByteArray -> script
+            is String -> script.toByteArray(Charsets.UTF_8)
+            else -> null
+        }
+    }
+
+    fun texture(ref: ObjectRef): TextureData? {
+        val sf = files.getOrNull(ref.file) ?: return null
+        return runCatching { Textures.extract(sf, ref.pathId, resources) }.getOrNull()
+    }
+
+    /** The clip's encoded data: an FSB5 bank for Unity's own clips. */
+    fun audioData(ref: ObjectRef): ByteArray? {
+        val sf = files.getOrNull(ref.file) ?: return null
+        val info = sf.objectByPathId(ref.pathId) ?: return null
+        val parsed = runCatching { ParsedObject(sf, info) }.getOrNull() ?: return null
+        val v = runCatching { parsed.value }.getOrNull() ?: return null
+        (v["m_AudioData"] as? ByteArray)?.takeIf { it.isNotEmpty() }?.let { return it }
+        val resource = v.map("m_Resource") ?: return null
+        val source = resource.string("m_Source").substringAfterLast('/')
+        val offset = resource.long("m_Offset")
+        val size = resource.long("m_Size")
+        val data = resources[source] ?: return null
+        if (size <= 0 || offset < 0 || offset + size > data.size) return null
+        return data.copyOfRange(offset.toInt(), (offset + size).toInt())
+    }
+
+    companion object {
+        private val ALPHA_NAME = Regex("""(\[alpha]|\[alphe]|_alpha)$""", RegexOption.IGNORE_CASE)
+
+        private class Tex(val ref: ObjectRef, val name: String, val width: Int, val height: Int)
+        /** @param straight the material's shader takes straight alpha (`_StraightAlphaInput` set). */
+        private class Mat(val name: String, val main: ObjectRef?, val alpha: ObjectRef?, val straight: Boolean)
+        private class Sprite(val ref: ObjectRef, val name: String, val texture: ObjectRef?, val alpha: ObjectRef?, val rect: FloatArray, val fullRect: FloatArray)
+        private class SkelAsset(val ref: ObjectRef, val name: String, val skel: ObjectRef?, val atlases: List<ObjectRef>, val scale: Float)
+        /**
+         * The camera of animated artwork: [size] is half its height in world units; it renders into
+         * a texture of [textureWidth]×[textureHeight] pixels, which the game shows [displaySize] pixels
+         * wide, moved by [offsetX], [offsetY], on a screen of 1920×1080.
+         */
+        private class Camera(
+            val size: Float, val textureWidth: Float, val textureHeight: Float,
+            val displaySize: Float, val offsetX: Float, val offsetY: Float, val skeleton: ObjectRef,
+        )
+        private class AtlasAsset(val atlas: ObjectRef?, val materials: List<ObjectRef>)
+
+        fun read(bundle: BundleFile): BundleContents {
+            val files = bundle.serializedNodes.mapNotNull { runCatching { SerializedFile.read(it.data) }.getOrNull() }
+            val textures = LinkedHashMap<ObjectRef, Tex>()
+            val materials = HashMap<ObjectRef, Mat>()
+            val gameObjects = HashMap<ObjectRef, String>()
+            val textAssets = LinkedHashMap<ObjectRef, Pair<String, Int>>()
+            val sprites = ArrayList<Sprite>()
+            val sounds = ArrayList<AudioEntry>()
+            val skelAssets = LinkedHashMap<ObjectRef, SkelAsset>()
+            val atlasAssets = HashMap<ObjectRef, AtlasAsset>()
+            // skeleton data asset → (game object, starting animation) of a component that shows it
+            val shownBy = HashMap<ObjectRef, Pair<ObjectRef?, String?>>()
+            // skeleton data asset → the component showing it, which a camera points at
+            val componentOf = HashMap<ObjectRef, ObjectRef>()
+            val cameras = ArrayList<Camera>()
+            val goComponents = HashMap<ObjectRef, List<ObjectRef>>()
+            val faceGroups = ArrayList<Map<String, Any?>>()
+            val faceGroupFile = ArrayList<Int>()
+            var abName: String? = null
+
+            for ((fi, sf) in files.withIndex()) {
+                fun ref(pptr: Map<String, Any?>?): ObjectRef? {
+                    if (pptr == null) return null
+                    val path = pptr.long("m_PathID")
+                    if (path == 0L || pptr.int("m_FileID") != 0) return null
+                    return ObjectRef(fi, path)
+                }
+                if (abName == null) abName = AssetBundleInfo.read(sf)?.name
+                for (info in sf.objects) {
+                    val classId = info.classId
+                    if (classId !in INTERESTING) continue
+                    val parsed = ParsedObject(sf, info)
+                    if (parsed.tree == null) continue
+                    val v = runCatching { parsed.value }.getOrNull() ?: continue
+                    val self = ObjectRef(fi, info.pathId)
+                    when (classId) {
+                        ClassId.TEXTURE_2D -> textures[self] = Tex(self, v.string("m_Name"), v.int("m_Width"), v.int("m_Height"))
+                        ClassId.MATERIAL -> {
+                            val envs = v.map("m_SavedProperties")?.list("m_TexEnvs").orEmpty()
+                            var main: ObjectRef? = null
+                            var alpha: ObjectRef? = null
+                            for (item in envs) {
+                                @Suppress("UNCHECKED_CAST")
+                                val pair = item as? Map<String, Any?> ?: continue
+                                val key = pair.string("first")
+                                val tex = ref(pair.map("second")?.map("m_Texture"))
+                                when (key) {
+                                    "_MainTex" -> main = tex
+                                    "_AlphaTex" -> alpha = tex
+                                }
+                            }
+                            val straight = v.map("m_SavedProperties")?.list("m_Floats").orEmpty().any { item ->
+                                @Suppress("UNCHECKED_CAST")
+                                val pair = item as? Map<String, Any?>
+                                pair?.string("first") == "_StraightAlphaInput" && ((pair["second"] as? Number)?.toFloat() ?: 0f) > 0.5f
+                            }
+                            materials[self] = Mat(v.string("m_Name"), main, alpha, straight)
+                        }
+                        ClassId.GAME_OBJECT -> {
+                            gameObjects[self] = v.string("m_Name")
+                            goComponents[self] = v.list("m_Component").orEmpty().mapNotNull {
+                                @Suppress("UNCHECKED_CAST")
+                                ref((it as? Map<String, Any?>)?.map("component"))
+                            }
+                        }
+                        ClassId.TEXT_ASSET -> {
+                            val size = when (val s = v["m_Script"]) {
+                                is UnityString -> s.bytes.size
+                                is ByteArray -> s.size
+                                else -> 0
+                            }
+                            textAssets[self] = v.string("m_Name") to size
+                        }
+                        ClassId.SPRITE -> {
+                            val rd = v.map("m_RD")
+                            val tr = rd?.map("textureRect")
+                            val r = v.map("m_Rect")
+                            sprites += Sprite(
+                                self, v.string("m_Name"), ref(rd?.map("texture")), ref(rd?.map("alphaTexture")),
+                                floatArrayOf(tr.f("x"), tr.f("y"), tr.f("width"), tr.f("height")),
+                                floatArrayOf(r.f("x"), r.f("y"), r.f("width"), r.f("height")),
+                            )
+                        }
+                        ClassId.AUDIO_CLIP -> sounds += AudioEntry(
+                            v.string("m_Name"), self, v.f("m_Length"), v.int("m_Channels"), v.int("m_Frequency"),
+                        )
+                        ClassId.MONO_BEHAVIOUR -> when {
+                            v.containsKey("skeletonJSON") -> skelAssets[self] = SkelAsset(
+                                self, v.string("m_Name"), ref(v.map("skeletonJSON")),
+                                v.list("atlasAssets").orEmpty().mapNotNull { @Suppress("UNCHECKED_CAST") ref(it as? Map<String, Any?>) },
+                                v.f("scale").takeIf { it > 0f } ?: 0.01f,
+                            )
+                            v.containsKey("atlasFile") && v.containsKey("materials") -> atlasAssets[self] = AtlasAsset(
+                                ref(v.map("atlasFile")),
+                                v.list("materials").orEmpty().mapNotNull { @Suppress("UNCHECKED_CAST") ref(it as? Map<String, Any?>) },
+                            )
+                            v.containsKey("skeletonDataAsset") -> ref(v.map("skeletonDataAsset"))?.let { asset ->
+                                val animation = v.string("_animationName").ifEmpty { null }
+                                // The first component wins; later ones (copies on helper objects) keep it.
+                                if (asset !in shownBy) {
+                                    shownBy[asset] = ref(v.map("m_GameObject")) to animation
+                                    componentOf[asset] = self
+                                }
+                            }
+                            v.containsKey("_cameraSize") -> ref(v.map("_skeleton"))?.let { skeleton ->
+                                val max = v.map("_maxSize")
+                                @Suppress("UNCHECKED_CAST")
+                                val adjust = v.list("_adjustes")?.firstOrNull() as? Map<String, Any?>
+                                val w = max.f("x").takeIf { it > 0f } ?: 2048f
+                                val h = max.f("y").takeIf { it > 0f } ?: 2048f
+                                cameras += Camera(
+                                    v.f("_cameraSize"), w, h,
+                                    adjust?.map("size").f("x").takeIf { it > 0f } ?: w,
+                                    adjust?.map("offset").f("x"), adjust?.map("offset").f("y"), skeleton,
+                                )
+                            }
+                            v.containsKey("spriteGroups") -> v.list("spriteGroups").orEmpty().forEach {
+                                @Suppress("UNCHECKED_CAST")
+                                (it as? Map<String, Any?>)?.let { group -> faceGroups += group; faceGroupFile += fi }
+                            }
+                            // Older portraits store their one group directly on the component.
+                            v.containsKey("sprites") && v.containsKey("FacePos") && v.containsKey("FaceSize") -> {
+                                faceGroups += v
+                                faceGroupFile += fi
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Spine ----------------------------------------------------------------------
+            val spineTextures = HashSet<ObjectRef>()
+            val usedTexts = HashSet<ObjectRef>()
+            val spines = ArrayList<SpineEntry>()
+            for (asset in skelAssets.values) {
+                val skel = asset.skel?.takeIf { it in textAssets } ?: continue
+                val atlasAsset = asset.atlases.firstNotNullOfOrNull { atlasAssets[it] } ?: continue
+                val atlas = atlasAsset.atlas?.takeIf { it in textAssets } ?: continue
+                val pages = atlasAsset.materials.map { m ->
+                    val mat = materials[m] ?: return@map null
+                    val main = mat.main ?: return@map null
+                    // Skeleton shaders take premultiplied colours unless told otherwise.
+                    TexturePair(main, mat.alpha, premultiplied = !mat.straight)
+                }
+                pages.forEach { p -> p?.let { spineTextures += it.color; it.alpha?.let(spineTextures::add) } }
+                usedTexts += skel
+                usedTexts += atlas
+                val name = asset.name.removeSuffix("_SkeletonData").ifEmpty { textAssets[skel]!!.first.substringBeforeLast('.') }
+                val (holder, animation) = shownBy[asset.ref] ?: (null to null)
+                val camera = componentOf[asset.ref]?.let { c -> cameras.firstOrNull { it.skeleton == c } }
+                val view = if (camera != null && holder != null) viewOf(files, camera, asset.scale, goComponents[holder].orEmpty()) else null
+                spines += SpineEntry(name, roleOf(name, holder?.let { gameObjects[it] }), skel, atlas, pages, animation, view)
+            }
+            // Bundles without Spine components (or made by tools that drop them): pair by name.
+            val skelTexts = textAssets.filter { (ref, t) -> ref !in usedTexts && t.first.endsWith(".skel", true) }
+            val atlasTexts = textAssets.filter { (ref, t) -> ref !in usedTexts && t.first.endsWith(".atlas", true) }
+            val freeAtlases = atlasTexts.keys.toMutableList()
+            for ((skelRef, t) in skelTexts) {
+                val base = t.first.substringBeforeLast('.')
+                val atlasRef = freeAtlases.firstOrNull { atlasTexts[it]!!.first.substringBeforeLast('.') == base } ?: continue
+                freeAtlases -= atlasRef
+                // Page textures are matched later, by the page names in the atlas text.
+                spines += SpineEntry(base, roleOf(base, null), skelRef, atlasRef, emptyList(), null)
+                usedTexts += skelRef
+                usedTexts += atlasRef
+            }
+
+            // ---- pictures -------------------------------------------------------------------
+            val alphaOf = HashMap<ObjectRef, ObjectRef>()
+            val isAlpha = HashSet<ObjectRef>()
+            val illustration = HashSet<ObjectRef>()
+            for (mat in materials.values) {
+                val main = mat.main ?: continue
+                mat.alpha?.let { alphaOf[main] = it; isAlpha += it }
+                if (mat.name.startsWith("illust_", true)) illustration += main
+            }
+            // A portrait can share one face mask named just `alpha`; only the group links it.
+            val spriteByRef = sprites.associateBy { it.ref }
+            for ((gi, group) in faceGroups.withIndex()) {
+                val fi = faceGroupFile[gi]
+                for (item in group.list("sprites").orEmpty()) {
+                    @Suppress("UNCHECKED_CAST")
+                    val member = item as? Map<String, Any?> ?: continue
+                    val sprite = member.map("sprite") ?: continue
+                    val alpha = member.map("alphaTex") ?: continue
+                    if (sprite.int("m_FileID") != 0 || alpha.int("m_FileID") != 0 || alpha.long("m_PathID") == 0L) continue
+                    val main = spriteByRef[ObjectRef(fi, sprite.long("m_PathID"))]?.texture ?: continue
+                    val mask = ObjectRef(fi, alpha.long("m_PathID"))
+                    if (mask !in textures) continue
+                    alphaOf[main] = mask
+                    isAlpha += mask
+                }
+            }
+            val byName = textures.values.groupBy { it.name.lowercase() }
+            for (tex in textures.values) {
+                if (tex.ref in alphaOf || tex.ref in isAlpha) continue
+                val named = byName[tex.name.lowercase() + "[alpha]"] ?: byName[tex.name.lowercase() + "_alpha"] ?: continue
+                val alpha = named.firstOrNull { it.width == tex.width && it.height == tex.height } ?: named.first()
+                alphaOf[tex.ref] = alpha.ref
+                isAlpha += alpha.ref
+            }
+            for (tex in textures.values) if (ALPHA_NAME.containsMatchIn(tex.name)) isAlpha += tex.ref
+
+            val spriteSheets = sprites.groupBy { it.texture }
+            val animated = spines.any { it.role == SpineRole.DYNAMIC || it.role == SpineRole.ENTRANCE || it.role == SpineRole.PORTRAIT }
+            val images = ArrayList<ImageEntry>()
+            val spriteImage = HashMap<ObjectRef, ImageEntry>()
+            for (tex in textures.values) {
+                if (tex.ref in spineTextures || tex.ref in isAlpha) continue
+                val pair = TexturePair(tex.ref, alphaOf[tex.ref])
+                val onSheet = spriteSheets[tex.ref].orEmpty()
+                // Next to animated artwork the other textures are its particle effects.
+                val primary = tex.ref in illustration || (!animated && (maxOf(tex.width, tex.height) >= 512 || onSheet.isNotEmpty()))
+                if (onSheet.size > 1) {
+                    for (s in onSheet) {
+                        val w = s.rect[2].toInt().coerceAtLeast(1)
+                        val h = s.rect[3].toInt().coerceAtLeast(1)
+                        val top = (tex.height - s.rect[1] - s.rect[3]).toInt().coerceAtLeast(0)
+                        val alpha = s.alpha ?: pair.alpha
+                        val image = ImageEntry(s.name, TexturePair(tex.ref, alpha), w, h, intArrayOf(s.rect[0].toInt(), top, w, h), true)
+                        spriteImage[s.ref] = image
+                        images += image
+                    }
+                } else {
+                    val sprite = onSheet.firstOrNull()
+                    val image = ImageEntry(sprite?.name ?: tex.name, TexturePair(tex.ref, sprite?.alpha ?: pair.alpha), tex.width, tex.height, null, primary)
+                    sprite?.let { spriteImage[it.ref] = image }
+                    images += image
+                }
+            }
+            // `…b` is a smaller copy of an illustration that is also there in full.
+            val names = images.map { it.name.lowercase() }.toSet()
+            images.removeAll { it.crop == null && it.name.endsWith("b", true) && it.name.dropLast(1).lowercase() in names }
+
+            // ---- story faces ----------------------------------------------------------------
+            val faces = ArrayList<FaceSet>()
+            val inFaces = HashSet<ImageEntry>()
+            for ((gi, group) in faceGroups.withIndex()) {
+                val fi = faceGroupFile[gi]
+                val pos = group.map("facePos") ?: group.map("FacePos")
+                val size = group.map("faceSize") ?: group.map("FaceSize")
+                val overlays = size.f("x") > 0f && size.f("y") > 0f
+                val members = group.list("sprites").orEmpty().mapNotNull { item ->
+                    @Suppress("UNCHECKED_CAST")
+                    val m = item as? Map<String, Any?> ?: return@mapNotNull null
+                    val pptr = m.map("sprite") ?: return@mapNotNull null
+                    if (pptr.int("m_FileID") != 0) return@mapNotNull null
+                    spriteImage[ObjectRef(fi, pptr.long("m_PathID"))]?.let { image ->
+                        val name = image.name.substringBefore('$')
+                        val label = if (!overlays && name.startsWith("avg_")) name.substringAfterLast('_') else name
+                        Face(image, !overlays || m.int("isWholeBody") != 0, label)
+                    }
+                }
+                if (members.size < 2) continue
+                // The body is the sprite named after the portrait (`avg_4014_lunacu_1$1`); expressions are
+                // numbered, and some of them are whole pictures of the same size as the body.
+                val parts = members.filter { !it.wholeBody }
+                val body = parts.firstOrNull { it.label.toIntOrNull() == null }
+                    ?: parts.maxByOrNull { it.image.width.toLong() * it.image.height }
+                    ?: members.first()
+                val label = body.image.name.substringAfter('$', "").ifEmpty { (gi + 1).toString() }
+                // With no face region every sprite is a complete expression, including the first.
+                val expressions = (if (parts.isEmpty()) members else members.filter { it !== body })
+                    .sortedBy { it.label.toIntOrNull() ?: Int.MAX_VALUE }
+                faces += FaceSet(label, body.image, expressions, pos.f("x"), pos.f("y"), size.f("x"), size.f("y"))
+                inFaces += members.map { it.image }
+            }
+            images.removeAll { it in inFaces }
+            images.sortWith(compareByDescending<ImageEntry> { it.primary }.thenByDescending { it.width.toLong() * it.height })
+
+            val texts = textAssets.filter { it.key !in usedTexts }.map { (ref, t) -> TextEntry(t.first, ref, t.second) }
+            val contents = BundleContents(files, bundle.resourceMap(), abName, spines, images, sounds.sortedBy { it.name }, faces, texts)
+            return if (spines.any { it.pages.isEmpty() }) contents.withNamedPages(textures.values.map { Triple(it.ref, it.name, it.width to it.height) }, alphaOf) else contents
+        }
+
+        /** Fills in page textures of skeletons found by name, from the page names and sizes in their atlas text. */
+        private fun BundleContents.withNamedPages(textures: List<Triple<ObjectRef, String, Pair<Int, Int>>>, alphaOf: Map<ObjectRef, ObjectRef>): BundleContents {
+            val taken = HashSet<ObjectRef>()
+            val filled = spines.map { spine ->
+                if (spine.pages.isNotEmpty()) return@map spine
+                val text = textBytes(spine.atlas)?.toString(Charsets.UTF_8) ?: return@map spine
+                val atlas = runCatching { org.qaqrevival.amr.unity.spine.SpineAtlas.parse(text) }.getOrNull() ?: return@map spine
+                val pages = atlas.pages.map { page ->
+                    val base = page.name.substringBeforeLast('.')
+                    val match = textures.filter { it.second.equals(base, true) && it.first !in taken }
+                    val pick = match.firstOrNull { it.third == page.width to page.height } ?: match.firstOrNull()
+                    pick?.let { taken += it.first; TexturePair(it.first, alphaOf[it.first], premultiplied = true) }
+                }
+                SpineEntry(spine.name, spine.role, spine.skel, spine.atlas, pages, spine.defaultAnimation, spine.view)
+            }
+            val pageRefs = filled.flatMap { s -> s.pages.flatMap { listOfNotNull(it?.color, it?.alpha) } }.toSet()
+            return BundleContents(files, resources, assetBundleName, filled, images.filter { it.texture.color !in pageRefs }, sounds, faces, texts)
+        }
+
+        /**
+         * The camera of animated artwork looks at the origin of the object above the skeleton's;
+         * [camera] gives half its height in world units, [scale] world units per skeleton unit.
+         */
+        private fun viewOf(files: List<SerializedFile>, camera: Camera, scale: Float, components: List<ObjectRef>): FloatArray? {
+            if (camera.size <= 0f || scale <= 0f) return null
+            var x = 0f
+            var y = 0f
+            for (c in components) {
+                val sf = files.getOrNull(c.file) ?: continue
+                val info = sf.objectByPathId(c.pathId) ?: continue
+                if (info.classId != ClassId.TRANSFORM) continue
+                val position = runCatching { ParsedObject(sf, info).value.map("m_LocalPosition") }.getOrNull() ?: continue
+                x = position.f("x")
+                y = position.f("y")
+                break
+            }
+            // Skeleton units per pixel of the rendered texture.
+            val unit = camera.size * 2 / scale / camera.textureHeight
+            // The part of the texture a 1920×1080 screen shows, in texture pixels from its centre (y up).
+            val shown = camera.displaySize / camera.textureWidth
+            val halfW = minOf(SCREEN_W / shown, camera.textureWidth) / 2
+            val halfH = minOf(SCREEN_H / shown, camera.textureHeight) / 2
+            val px = (-camera.offsetX / shown).coerceIn(-camera.textureWidth / 2 + halfW, camera.textureWidth / 2 - halfW)
+            val py = (-camera.offsetY / shown).coerceIn(-camera.textureHeight / 2 + halfH, camera.textureHeight / 2 - halfH)
+            // The camera looks at the skeleton from -x, -y; kept with y pointing down.
+            val cx = -x / scale + px * unit
+            val cy = y / scale - py * unit
+            return floatArrayOf(cx - halfW * unit, cy - halfH * unit, cx + halfW * unit, cy + halfH * unit)
+        }
+
+        private fun roleOf(name: String, holder: String?): SpineRole {
+            val n = name.lowercase().removePrefix("sp_")
+            val h = holder?.lowercase().orEmpty().removePrefix("sp_")
+            return when {
+                // The entrance can share the artwork's skeleton name; its object says what it is.
+                n.startsWith("dyn_entrance_") || h.startsWith("dyn_entrance_") || (n.startsWith("dyn_") && n.endsWith("_start")) -> SpineRole.ENTRANCE
+                n.startsWith("dyn_portrait_") -> SpineRole.PORTRAIT
+                n.startsWith("dyn_illust_") || n.startsWith("dyn_") -> SpineRole.DYNAMIC
+                n.startsWith("build_") -> SpineRole.BASE
+                holder.equals("Back", true) -> SpineRole.BACK
+                holder.equals("Front", true) -> SpineRole.FRONT
+                else -> SpineRole.OTHER
+            }
+        }
+
+        private fun Map<String, Any?>?.f(key: String): Float = (this?.get(key) as? Number)?.toFloat() ?: 0f
+
+        private const val SCREEN_W = 1920f
+        private const val SCREEN_H = 1080f
+
+        private val INTERESTING = setOf(
+            ClassId.TEXTURE_2D, ClassId.MATERIAL, ClassId.GAME_OBJECT, ClassId.TEXT_ASSET, ClassId.SPRITE,
+            ClassId.AUDIO_CLIP, ClassId.MONO_BEHAVIOUR,
+        )
+    }
+}

@@ -1,0 +1,894 @@
+package org.qaqrevival.amr.ui.viewer
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.core.formatBytes
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.ui.ActionTone
+import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.InlineAction
+import org.qaqrevival.amr.ui.AmrController
+import org.qaqrevival.amr.ui.LocalAmr
+import org.qaqrevival.amr.ui.symbol
+import org.qaqrevival.amr.ui.voiceLabel
+import org.qaqrevival.amr.unity.assets.FaceSet
+import org.qaqrevival.amr.unity.assets.ImageEntry
+import org.qaqrevival.amr.unity.assets.SpineEntry
+import org.qaqrevival.amr.unity.assets.SpineRole
+import org.qaqrevival.amr.unity.spine.SkeletonBinary
+import org.qaqrevival.amr.viewer.BundleViewer
+import org.qaqrevival.amr.viewer.LoadedSpine
+import org.qaqrevival.amr.viewer.animationNames
+import org.qaqrevival.amr.viewer.SoundItem
+import org.qaqrevival.amr.viewer.ViewerFile
+import org.qaqrevival.amr.viewer.ViewerTarget
+import coil3.compose.AsyncImage
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Pause
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.max
+import kotlin.math.min
+
+/** What a bundle can be looked at as; each kind is one tab. */
+enum class PreviewTab { PICTURES, DYNAMIC, MODELS, ARTWORK, STORY, SOUNDS, TEXTURES, TEXTS }
+
+private val ANIMATED = setOf(SpineRole.DYNAMIC, SpineRole.ENTRANCE, SpineRole.PORTRAIT)
+
+/** The tabs [viewer] has content for, in the order they are shown. */
+fun tabsOf(viewer: BundleViewer): List<PreviewTab> {
+    val c = viewer.contents
+    // Outfits lead with their artwork, the models after it.
+    val artworkFirst = viewer.file.type == ContentTypes.ORIGINAL || viewer.file.type == ContentTypes.SKIN
+    return buildList {
+        if (artworkFirst && c.images.any { it.primary }) add(PreviewTab.ARTWORK)
+        if (c.spines.any { it.role in ANIMATED }) add(PreviewTab.DYNAMIC)
+        if (c.spines.any { it.role !in ANIMATED }) add(PreviewTab.MODELS)
+        if (!artworkFirst && c.images.any { it.primary }) add(PreviewTab.ARTWORK)
+        if (c.faces.isNotEmpty()) add(PreviewTab.STORY)
+        if (viewer.sounds.isNotEmpty()) add(PreviewTab.SOUNDS)
+        if (c.images.any { !it.primary }) add(PreviewTab.TEXTURES)
+        if (c.texts.isNotEmpty()) add(PreviewTab.TEXTS)
+    }
+}
+
+@Composable
+fun tabLabel(tab: PreviewTab, type: String): String = when (tab) {
+    PreviewTab.PICTURES -> stringResource(R.string.viewer_tab_pictures)
+    PreviewTab.DYNAMIC -> stringResource(R.string.content_dynamic)
+    PreviewTab.MODELS -> stringResource(R.string.viewer_models)
+    PreviewTab.ARTWORK -> stringResource(if (type == ContentTypes.ORIGINAL || type == ContentTypes.SKIN) R.string.viewer_illustrations else R.string.viewer_pictures)
+    PreviewTab.STORY -> stringResource(R.string.content_story)
+    PreviewTab.SOUNDS -> stringResource(if (type == ContentTypes.VOICE) R.string.content_voice else R.string.viewer_audio)
+    PreviewTab.TEXTURES -> stringResource(R.string.viewer_textures_short)
+    PreviewTab.TEXTS -> stringResource(R.string.viewer_texts)
+}
+
+/** One kind of content of [viewer]. */
+@Composable
+fun TabContent(viewer: BundleViewer, tab: PreviewTab) {
+    val c = viewer.contents
+    when (tab) {
+        PreviewTab.DYNAMIC -> SpinePanel(viewer, c.spines.filter { it.role in ANIMATED })
+        PreviewTab.MODELS -> SpinePanel(viewer, c.spines.filter { it.role !in ANIMATED })
+        PreviewTab.ARTWORK -> ArtworkPanel(viewer, c.images.filter { it.primary })
+        PreviewTab.STORY -> StoryPanel(viewer, c.faces)
+        PreviewTab.SOUNDS -> Column(Modifier.padding(vertical = 4.dp)) { viewer.sounds.forEach { SoundRow(viewer, it) } }
+        PreviewTab.TEXTURES -> TextureGrid(viewer, c.images.filter { !it.primary })
+        PreviewTab.TEXTS -> Column(Modifier.padding(vertical = 6.dp)) {
+            c.texts.forEach {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp)) {
+                    Text(it.name, style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(formatBytes(it.size.toLong()), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            }
+        }
+        PreviewTab.PICTURES -> Unit
+    }
+}
+
+/** Selection pills in one line that scrolls sideways; the tabs of a preview. */
+@Composable
+fun <T> TabRow(items: List<T>, selected: T?, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items.forEach { item ->
+            InlineAction(label(item), { onSelect(item) }, tone = if (item == selected) ActionTone.Primary else ActionTone.Neutral)
+        }
+    }
+}
+
+@Composable
+private fun <T> ChipRow(items: List<T>, selected: T?, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
+    FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { item ->
+            InlineAction(label(item), { onSelect(item) }, tone = if (item == selected) ActionTone.Primary else ActionTone.Neutral)
+        }
+    }
+}
+
+// ---- the preview at the top of a mod's page ------------------------------------------------------
+
+/**
+ * A mod's content, played and shown where its page starts: one tab per kind (animated artwork,
+ * models, artwork, story portraits, sounds…), turned by tapping or swiping. The pictures that came
+ * with the mod are a tab of their own; until the bundle is read the saved preview stands in.
+ */
+@Composable
+fun ModPreview(mod: LibraryMod, placeholder: @Composable () -> Unit) {
+    val amr = LocalAmr.current
+    val files by produceState<Result<List<ViewerFile>>?>(null, mod.id, mod.info.files.map { it.path to it.kind }) {
+        value = null
+        value = runCatching { amr.viewerFiles(ViewerTarget.mod(mod.id)) }
+    }
+    DisposableEffect(mod.id) { onDispose { amr.media.stop() } }
+    val own = remember(mod.info.previews) { mod.info.previews.filter { !it.startsWith("render") } }
+    val pictures = if (own.isEmpty()) emptyList() else listOf(
+        PreviewPage("pictures", stringResource(R.string.viewer_tab_pictures)) {
+            Column(Modifier.padding(vertical = 6.dp)) { own.forEach { OwnPicture(mod, it) } }
+        },
+    )
+    val list = files?.getOrNull().orEmpty()
+    if (list.size > 1) {
+        PagesCard(list.map { file -> PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) } } + pictures)
+        return
+    }
+    val result = rememberViewerResult(list.firstOrNull())
+    val error = files?.exceptionOrNull() ?: result?.exceptionOrNull()
+    if (error != null) {
+        org.qaqrevival.amr.ui.Section { PreviewReadError(error) }
+        placeholder()
+        return
+    }
+    val opened = result?.getOrNull()
+    if (opened == null) {
+        placeholder()
+        return
+    }
+    val pages = rememberPages(opened) + pictures
+    if (pages.isEmpty()) {
+        placeholder()
+        return
+    }
+    PagesCard(pages)
+}
+
+/** [pages] in one card: tabs to tap above, swiped through below. */
+@Composable
+fun PagesCard(pages: List<PreviewPage>) {
+    val amr = LocalAmr.current
+    val pager = rememberPagerState(pageCount = { pages.size })
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pager.currentPage) { amr.media.stop() }
+    Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
+        if (pages.size > 1) {
+            Spacer(Modifier.height(6.dp))
+            TabRow(pages.indices.toList(), pager.currentPage, { pages[it].label }) { index ->
+                scope.launch { pager.animateScrollToPage(index) }
+            }
+        }
+        ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }) { page ->
+            pages[page].content()
+        }
+    }
+}
+
+/** A picture that came with the mod. */
+@Composable
+private fun OwnPicture(mod: LibraryMod, name: String) {
+    val amr = LocalAmr.current
+    val open = LocalFullscreen.current
+    val zoom = remember(name) { ZoomState() }
+    val model = remember(mod.id, name) { amr.preview(mod.id, name) }
+    Box(
+        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .zoomable(zoom) { open { m -> AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit, modifier = m) } },
+    ) {
+        AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().zoomed(zoom))
+    }
+}
+
+// ---- labels --------------------------------------------------------------------------------------
+
+/** The outfit a bundle or skeleton name (`char_2014_nian_nian#4`) stands for, from the catalog. */
+@Composable
+fun outfitLabel(name: String): String {
+    val amr = LocalAmr.current
+    val lower = name.lowercase()
+    val operatorId = Regex("char_\\d+_[a-z0-9]+").find(lower)?.value
+    val skin = amr.skin(lower) ?: operatorId?.let { amr.operator(it) }?.skins?.firstOrNull { lower in it.aliases }
+    return when {
+        skin != null && skin.name.isNotEmpty() -> skin.name
+        skin != null || lower == operatorId -> stringResource(R.string.content_original)
+        operatorId != null -> lower.removePrefix(operatorId).trimStart('_').ifEmpty { stringResource(R.string.content_original) }
+        else -> name
+    }
+}
+
+/** A short name for a bundle of the game's, as a tab: 原皮, 皮肤, 动态 · 新春, 语音 · 中文. */
+@Composable
+fun fileTabLabel(file: ViewerFile): String {
+    val stem = file.title.substringAfterLast('/').substringBeforeLast('.')
+    return when (file.type) {
+        ContentTypes.ORIGINAL -> stringResource(R.string.content_original)
+        ContentTypes.SKIN -> stringResource(R.string.content_skin)
+        ContentTypes.DYNAMIC -> stringResource(R.string.viewer_dynamic_short) + " · " + outfitLabel(stem)
+        ContentTypes.VOICE -> stringResource(R.string.content_voice) + " · " + when {
+            "topolect" in stem.lowercase() -> stringResource(R.string.viewer_voice_dialect)
+            else -> ContentTypes.voiceFolder(file.title)?.let { stringResource(voiceLabel(it)) } ?: stem
+        }
+        ContentTypes.STORY -> stringResource(R.string.content_story) + " " + stem.substringAfterLast('_')
+        ContentTypes.OTHER -> stem
+        else -> stringResource(ContentTypes.label(file.type)) + " · " + stem
+    }
+}
+
+@Composable
+private fun roleLabel(role: SpineRole): String = stringResource(
+    when (role) {
+        SpineRole.FRONT -> R.string.viewer_role_front
+        SpineRole.BACK -> R.string.viewer_role_back
+        SpineRole.BASE -> R.string.viewer_role_base
+        SpineRole.DYNAMIC -> R.string.content_dynamic
+        SpineRole.ENTRANCE -> R.string.viewer_role_entrance
+        SpineRole.PORTRAIT -> R.string.viewer_role_portrait
+        SpineRole.OTHER -> R.string.viewer_role_other
+    },
+)
+
+// ---- Spine ---------------------------------------------------------------------------------------
+
+/** Keep variants of the same outfit distinguishable without exposing their asset suffixes. */
+private fun numberedLabels(labels: List<String>): List<String> = labels.mapIndexed { i, label ->
+    if (labels.count { it == label } > 1) "$label ${labels.take(i + 1).count { it == label }}" else label
+}
+
+@Composable
+private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
+    val subjects = remember(entries) { entries.map { it.subject }.distinct().sortedBy { it.endsWith("_sp", true) } }
+    var subject by rememberSaveable(viewer.file.key, entries.size) { mutableStateOf(subjects.first()) }
+    val current = subject.takeIf { it in subjects } ?: subjects.first()
+    val labels = numberedLabels(subjects.map { outfitLabel(it) })
+    val roles = remember(entries, current) { entries.filter { it.subject == current }.sortedBy { it.role.ordinal } }
+    var roleIndex by rememberSaveable(viewer.file.key, current) { mutableIntStateOf(0) }
+    val entry = roles.getOrNull(roleIndex) ?: roles.first()
+    Column(Modifier.padding(vertical = 8.dp)) {
+        if (subjects.size > 1) ChipRow(subjects, current, { labels[subjects.indexOf(it)] }) { subject = it }
+        if (roles.size > 1) ChipRow(roles.indices.toList(), roles.indexOf(entry), { roleLabel(roles[it].role) }) { roleIndex = it }
+        SpineView(viewer, entry)
+    }
+}
+
+/** One skeleton playing, with a pause button, a progress bar and its animations to pick from. */
+@Composable
+fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
+    val amr = LocalAmr.current
+    val fullscreen = LocalFullscreen.current
+    val loaded by produceState<Result<LoadedSpine>?>(null, entry) {
+        value = null
+        value = viewer.loadSpine(entry)
+    }
+    val playback = loaded?.getOrNull()?.let { rememberSpinePlayback(it) }
+    val zoom = remember(entry) { ZoomState() }
+    Column {
+        val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.5f
+        val ratio = entry.view?.let { v -> ((v[2] - v[0]) / (v[3] - v[1])).coerceIn(0.6f, 1.8f) } ?: if (entry.role == SpineRole.DYNAMIC) 0.85f else 1.1f
+        Box(
+            Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().heightIn(max = height).aspectRatio(ratio)
+                .clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            val result = loaded
+            when {
+                result == null -> Text(stringResource(R.string.viewer_loading), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                playback == null -> {
+                    val error = result.exceptionOrNull()
+                    val message = if (error is SkeletonBinary.UnsupportedVersion) stringResource(R.string.viewer_spine_version, error.version)
+                    else stringResource(R.string.viewer_spine_failed, error?.message ?: "")
+                    Text(message, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(16.dp))
+                }
+                else -> {
+                    Box(
+                        Modifier.fillMaxSize().zoomable(zoom) {
+                            fullscreen.open({ SpineControls(playback, overlay = true) }) { m -> SpineStage(playback, amr.media, m, fill = 0.85f) }
+                        },
+                    ) {
+                        SpineStage(playback, amr.media, Modifier.fillMaxSize().zoomed(zoom))
+                    }
+                }
+            }
+        }
+        if (playback != null) SpineControls(playback, overlay = false)
+    }
+}
+
+@Composable
+private fun PlayButton(playback: SpinePlayback, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(36.dp).clip(CircleShape).background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)).clickable { playback.toggle() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            symbol(if (playback.playing) MiuixIcons.Symbol.Pause else MiuixIcons.Symbol.Play),
+            contentDescription = stringResource(if (playback.playing) R.string.viewer_pause else R.string.viewer_play),
+            tint = MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/**
+ * Where the animation is, to drag through (which holds it there), and the animations to switch to.
+ * The play button belongs to this row both on the page and in the fullscreen panel.
+ * Static poses have no timed controls.
+ */
+@Composable
+private fun SpineControls(playback: SpinePlayback, overlay: Boolean) {
+    val panel = if (overlay) {
+        Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
+            .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.94f)).padding(vertical = 8.dp)
+    } else {
+        Modifier
+    }
+    Column(panel, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val duration = playback.duration
+        if (duration > 0f) {
+            Row(Modifier.padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlayButton(playback)
+                Spacer(Modifier.width(10.dp))
+                ScrubBar(
+                    fraction = playback.time / duration,
+                    onScrub = { playback.seek(it * duration) },
+                    onStart = { playback.pause() },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "%.2f / %.2fs".format(playback.time, duration),
+                    style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        val names = remember(playback.spine) { animationNames(playback.spine) }
+        if (names.size > 1) ChipRow(names, playback.animation, { it }) { playback.play(it) }
+    }
+}
+
+// ---- pictures ------------------------------------------------------------------------------------
+
+@Composable
+private fun rememberImage(viewer: BundleViewer, entry: ImageEntry, maxSide: Int = 2048): ImageBitmap? {
+    val image by produceState<ImageBitmap?>(null, entry) { value = viewer.loadImage(entry, maxSide) }
+    return image
+}
+
+@Composable
+private fun ImageRow(viewer: BundleViewer, entry: ImageEntry) {
+    val image = rememberImage(viewer, entry)
+    val open = LocalFullscreen.current
+    val zoom = remember(entry) { ZoomState() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        val ratio = if (entry.height > 0) (entry.width.toFloat() / entry.height).coerceIn(0.5f, 2.5f) else 1f
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+                .zoomable(zoom) { image?.let { bitmap -> open { m -> Image(bitmap, null, contentScale = ContentScale.Fit, modifier = m) } } },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (image != null) Image(image, contentDescription = entry.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().zoomed(zoom))
+        }
+        Text(
+            "${entry.name} · ${entry.width}×${entry.height}",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** The stage an operator's default artwork is for, from its name: `_1` default, `_1+` elite 1, `_2` elite 2. */
+private val STAGE = Regex("^(?:illust_)?char_\\d+_[a-z0-9]+_(1\\+|1|2)$")
+
+private fun stageOf(name: String): Int? = when (STAGE.find(name.lowercase())?.groupValues?.get(1)) {
+    "1" -> 0
+    "1+" -> 1
+    "2" -> 2
+    else -> null
+}
+
+/** 默认 / 精一 / 精二 for default artwork, the outfit's name for an outfit's. */
+@Composable
+private fun artworkLabel(name: String): String = when (stageOf(name)) {
+    0 -> stringResource(R.string.viewer_stage_default)
+    1 -> stringResource(R.string.viewer_stage_elite1)
+    2 -> stringResource(R.string.viewer_stage_elite2)
+    else -> outfitLabel(name.removePrefix("illust_"))
+}
+
+/**
+ * Artwork one picture at a time, picked by stage or outfit, so a bundle of several does not
+ * stretch the page; a sheet of many sprites is shown as a grid instead.
+ */
+@Composable
+private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
+    if (images.size == 1) {
+        Column(Modifier.padding(vertical = 6.dp)) { ImageRow(viewer, images.single()) }
+        return
+    }
+    if (images.size > 12) {
+        TextureGrid(viewer, images)
+        return
+    }
+    // 默认 / 精一 / 精二 only mean something in a default-look pack; story bundles use the same names.
+    val stages = viewer.file.type == ContentTypes.ORIGINAL
+    val ordered = remember(images) { images.sortedWith(compareBy({ (if (stages) stageOf(it.name) else null) ?: 3 }, { it.name.lowercase() })) }
+    val labels = ordered.map { if (stages) artworkLabel(it.name) else if (viewer.file.type == ContentTypes.SKIN) outfitLabel(it.name) else it.name.substringBefore('$') }
+    // Two pictures of one outfit get numbered rather than sharing a name.
+    val shown = numberedLabels(labels)
+    var index by rememberSaveable(viewer.file.key) { mutableIntStateOf(0) }
+    val current = index.coerceIn(0, ordered.size - 1)
+    Column(Modifier.padding(vertical = 8.dp)) {
+        ChipRow(ordered.indices.toList(), current, { shown[it] }) { index = it }
+        ImageRow(viewer, ordered[current])
+    }
+}
+
+@Composable
+private fun TextureGrid(viewer: BundleViewer, entries: List<ImageEntry>) {
+    val open = LocalFullscreen.current
+    FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        entries.forEach { entry ->
+            val image = rememberImage(viewer, entry, 512)
+            Column(Modifier.width(96.dp)) {
+                Box(
+                    Modifier.size(96.dp).clip(RoundedCornerShape(10.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+                        .clickable(enabled = image != null) { image?.let { bitmap -> open { m -> Image(bitmap, null, contentScale = ContentScale.Fit, modifier = m) } } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (image != null) Image(image, contentDescription = entry.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(4.dp))
+                }
+                Text(entry.name, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+    }
+}
+
+/** A story portrait: the body with [face] laid over it, or a whole-body picture instead. */
+@Composable
+private fun Portrait(set: FaceSet, body: ImageBitmap?, face: ImageBitmap?, wholeBody: Boolean, modifier: Modifier) {
+    Canvas(modifier) {
+        val b = (if (wholeBody) face else body) ?: return@Canvas
+        val scale = min(size.width / set.body.width, size.height / set.body.height)
+        val w = set.body.width * scale
+        val h = set.body.height * scale
+        val left = (size.width - w) / 2
+        val top = (size.height - h) / 2
+        drawImage(b, srcOffset = IntOffset.Zero, srcSize = IntSize(b.width, b.height), dstOffset = IntOffset(left.toInt(), top.toInt()), dstSize = IntSize(w.toInt(), h.toInt()))
+        if (!wholeBody && face != null && set.width > 0 && set.height > 0) {
+            drawImage(
+                face,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(face.width, face.height),
+                dstOffset = IntOffset((left + set.x * scale).toInt(), (top + set.y * scale).toInt()),
+                dstSize = IntSize((set.width * scale).toInt().coerceAtLeast(1), (set.height * scale).toInt().coerceAtLeast(1)),
+            )
+        }
+    }
+}
+
+/** A bundle's story portraits: which one (`1`, `2`) when there are several, then its expressions. */
+@Composable
+private fun StoryPanel(viewer: BundleViewer, sets: List<FaceSet>) {
+    var index by rememberSaveable(viewer.file.key) { mutableIntStateOf(0) }
+    val current = index.coerceIn(0, sets.size - 1)
+    Column(Modifier.padding(vertical = 8.dp)) {
+        if (sets.size > 1) ChipRow(sets.indices.toList(), current, { sets[it].label }) { index = it }
+        FacePanel(viewer, sets[current])
+    }
+}
+
+@Composable
+private fun FacePanel(viewer: BundleViewer, set: FaceSet) {
+    val body = rememberImage(viewer, set.body)
+    val open = LocalFullscreen.current
+    var faceIndex by rememberSaveable(set.body.name) { mutableIntStateOf(0) }
+    val selected = set.faces.getOrNull(faceIndex)
+    // Whole-body pictures are as large as the body; faces are small patches.
+    val face by produceState<ImageBitmap?>(null, selected) { value = selected?.let { viewer.loadImage(it.image, if (it.wholeBody) 2048 else 1024) } }
+    val wholeBody = selected?.wholeBody == true
+    val zoom = remember(set) { ZoomState() }
+    Column {
+        val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.55f
+        Box(
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .zoomable(zoom) { val f = face; open { m -> Portrait(set, body, f, wholeBody, m) } },
+        ) {
+            Portrait(set, body, face, wholeBody, Modifier.fillMaxSize().zoomed(zoom))
+        }
+        if (set.faces.size > 1) {
+            Spacer(Modifier.height(4.dp))
+            ChipRow(set.faces.indices.toList(), faceIndex, { set.faces[it].label }) { faceIndex = it }
+        }
+    }
+}
+
+// ---- sounds --------------------------------------------------------------------------------------
+
+/**
+ * One sound: its name, its length and a play button; while it plays the length shows how far it
+ * got, with a bar under it to drag through.
+ */
+@Composable
+private fun SoundRow(viewer: BundleViewer, item: SoundItem) {
+    val amr = LocalAmr.current
+    val playing by amr.media.playing.collectAsState()
+    val paused by amr.media.paused.collectAsState()
+    val key = viewer.file.key + "/" + item.key
+    val active = playing == key
+    val scope = rememberCoroutineScope()
+    var failed by remember(item) { mutableStateOf(false) }
+    var position by remember(item) { mutableFloatStateOf(0f) }
+    if (active) {
+        LaunchedEffect(key) {
+            while (true) {
+                position = amr.media.position()
+                delay(100)
+            }
+        }
+    }
+    val title = voiceLineTitle(item.name)?.takeIf { viewer.file.type == ContentTypes.VOICE }?.let { stringResource(it) }
+    val toggle = {
+        when {
+            !active -> {
+                position = 0f
+                scope.launch {
+                    val parts = viewer.decode(item)
+                    if (parts == null) failed = true else amr.media.play(key, parts, item.loops)
+                }
+            }
+            paused -> amr.media.resume()
+            else -> amr.media.pause()
+        }
+        Unit
+    }
+    val running = active && !paused
+    Column(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title ?: item.name,
+                    style = MiuixTheme.textStyles.body2,
+                    fontWeight = FontWeight.Medium,
+                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val detail = buildList {
+                    // Clips are named by line (CN_001) whatever the language; the number is what tells them apart.
+                    if (title != null) add("#" + item.name.substringAfterLast('_'))
+                    if (item.parts.size > 1) add(stringResource(R.string.viewer_intro_loop)) else if (item.loops) add(stringResource(R.string.viewer_loop))
+                    if (failed) add(stringResource(R.string.viewer_sound_unsupported))
+                }
+                if (detail.isNotEmpty()) {
+                    Text(detail.joinToString(" · "), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                if (active) clock(min(position, item.seconds)) + "/" + clock(item.seconds) else clock(item.seconds),
+                style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)).clickable(onClick = toggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    symbol(if (running) MiuixIcons.Symbol.Pause else MiuixIcons.Symbol.Play),
+                    contentDescription = stringResource(if (running) R.string.viewer_pause else R.string.viewer_play),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (active && item.seconds > 0f) {
+            ScrubBar(
+                fraction = min(position / item.seconds, 1f),
+                onScrub = {
+                    position = it * item.seconds
+                    amr.media.seek(position)
+                },
+                modifier = Modifier.padding(end = 4.dp),
+            )
+        }
+    }
+}
+
+/** 0:07 as 00:07, the way players show it. */
+private fun clock(seconds: Float): String {
+    val total = max(0, seconds.toInt())
+    return "%02d:%02d".format(total / 60, total % 60)
+}
+
+// ---- pages ---------------------------------------------------------------------------------------
+
+/** One tab of a preview: what it is called and what it shows. */
+class PreviewPage(val key: String, val label: String, val content: @Composable () -> Unit)
+
+private val OPERATOR = Regex("char_\\d+_[a-z0-9]+")
+
+/**
+ * The outfit a picture, skeleton or bundle name belongs to: the operator's id for the default
+ * look (any stage), the outfit's id otherwise; the name itself when the catalog does not know it.
+ */
+fun outfitKey(amr: AmrController, name: String): String {
+    val lower = name.lowercase().removePrefix("illust_").removePrefix("build_")
+        .removePrefix("dyn_illust_").removePrefix("dyn_entrance_").removePrefix("dyn_portrait_")
+    val operatorId = OPERATOR.find(lower)?.value ?: return lower
+    if (lower == operatorId || stageOf(lower) != null) return operatorId
+    val skin = amr.skin(lower) ?: amr.operator(operatorId)?.skins?.firstOrNull { lower in it.aliases }
+    return when {
+        skin == null -> lower
+        skin.isDefault -> operatorId
+        else -> skin.id.lowercase()
+    }
+}
+
+/** 原皮 for an operator's default look, else the outfit's name. */
+@Composable
+fun outfitName(key: String): String {
+    val amr = LocalAmr.current
+    if (OPERATOR.matches(key)) return stringResource(R.string.content_original)
+    return amr.skin(key)?.name?.takeIf { it.isNotEmpty() } ?: outfitLabel(key)
+}
+
+/** Default look first, then outfits in the catalog's order. */
+private fun outfitOrder(amr: AmrController, keys: Collection<String>): List<String> {
+    fun rank(key: String): Int {
+        if (OPERATOR.matches(key)) return -1
+        val operator = OPERATOR.find(key)?.value?.let { amr.operator(it) } ?: return Int.MAX_VALUE
+        return operator.skins.indexOfFirst { it.id.lowercase() == key }.takeIf { it >= 0 } ?: Int.MAX_VALUE
+    }
+    return keys.sortedWith(compareBy({ rank(it) }, { it }))
+}
+
+private class Choice(val label: String, val content: @Composable () -> Unit)
+
+/** One outfit: its artwork and each of its models (and animated artwork), one at a time. */
+@Composable
+private fun OutfitPanel(key: String, choices: List<Choice>) {
+    var index by rememberSaveable(key) { mutableIntStateOf(0) }
+    val current = index.coerceIn(0, (choices.size - 1).coerceAtLeast(0))
+    Column(Modifier.padding(vertical = 8.dp)) {
+        if (choices.size > 1) ChipRow(choices.indices.toList(), current, { choices[it].label }) { index = it }
+        choices.getOrNull(current)?.content?.invoke()
+    }
+}
+
+/** 立绘, then 战斗·正面 / 战斗·背面 / 基建, then the animated artwork of [dynamic] bundles. */
+@Composable
+private fun outfitChoices(art: BundleViewer?, images: List<ImageEntry>, models: BundleViewer?, spines: List<SpineEntry>, dynamic: List<ViewerFile>): List<Choice> {
+    val list = ArrayList<Choice>()
+    if (art != null && images.isNotEmpty()) list += Choice(stringResource(R.string.viewer_illustrations)) { ArtworkPanel(art, images) }
+    if (models != null) {
+        for (entry in spines.sortedBy { it.role.ordinal }) list += Choice(roleLabel(entry.role)) { SpineView(models, entry) }
+    }
+    dynamic.forEachIndexed { i, file ->
+        val label = stringResource(R.string.content_dynamic) + if (dynamic.size > 1) " ${i + 1}" else ""
+        list += Choice(label) { DynamicFile(file) }
+    }
+    return list
+}
+
+/** Animated artwork in a bundle of its own, read when it is picked. */
+@Composable
+private fun DynamicFile(file: ViewerFile) {
+    val result = rememberViewerResult(file)
+    val viewer = result?.getOrNull()
+    when {
+        result?.isFailure == true -> PreviewReadError(result.exceptionOrNull()!!)
+        viewer == null -> Text(stringResource(R.string.viewer_loading), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(16.dp))
+        else -> {
+            val entries = viewer.contents.spines.filter { it.role in ANIMATED }
+            if (entries.isEmpty()) Text(stringResource(R.string.viewer_nothing), style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(16.dp))
+            else SpinePanel(viewer, entries)
+        }
+    }
+}
+
+/** Opens [file] once it is shown; null while it is read. */
+@Composable
+fun rememberViewerResult(file: ViewerFile?): Result<BundleViewer>? {
+    val amr = LocalAmr.current
+    val viewer by produceState<Result<BundleViewer>?>(null, file) {
+        value = null
+        value = file?.let { runCatching { BundleViewer.open(it, amr.media) } }
+    }
+    return viewer
+}
+
+/** Opens [file] once it is shown; callers that display loading/errors use [rememberViewerResult]. */
+@Composable
+fun rememberViewer(file: ViewerFile?): BundleViewer? = rememberViewerResult(file)?.getOrNull()
+
+@Composable
+private fun PreviewReadError(error: Throwable) {
+    org.qaqrevival.amr.ui.EmptyState(stringResource(R.string.viewer_failed), summary = error.message)
+}
+
+/**
+ * The tabs of one bundle, by what it is: an outfit pack gets one tab per outfit, animated artwork
+ * one per skeleton (the artwork, its entrance, its portrait), a default look its artwork and models;
+ * sounds, story portraits and other textures follow as tabs of their own.
+ */
+@Composable
+fun rememberPages(viewer: BundleViewer): List<PreviewPage> {
+    val amr = LocalAmr.current
+    val c = viewer.contents
+    val type = viewer.file.type
+    val artwork = c.images.filter { it.primary }
+    val models = c.spines.filter { it.role !in ANIMATED }
+    val animated = c.spines.filter { it.role in ANIMATED }
+    val pages = ArrayList<PreviewPage>()
+    val rest = tabsOf(viewer).filter { it != PreviewTab.ARTWORK && it != PreviewTab.MODELS && it != PreviewTab.DYNAMIC }
+    when {
+        type == ContentTypes.SKIN && (artwork.isNotEmpty() || models.isNotEmpty()) -> {
+            val imageKeys = artwork.associateWith { outfitKey(amr, it.name) }
+            val spineKeys = models.associateWith { outfitKey(amr, it.subject) }
+            for (key in outfitOrder(amr, (imageKeys.values + spineKeys.values).toSet())) {
+                val images = artwork.filter { imageKeys[it] == key }
+                val spines = models.filter { spineKeys[it] == key }
+                val choices = outfitChoices(viewer, images, viewer, spines, emptyList())
+                pages += PreviewPage("outfit:$key", outfitName(key)) { OutfitPanel(viewer.file.key + key, choices) }
+            }
+            if (animated.isNotEmpty()) pages += PreviewPage("dynamic", tabLabel(PreviewTab.DYNAMIC, type)) { SpinePanel(viewer, animated) }
+        }
+        animated.isNotEmpty() && artwork.isEmpty() && models.isEmpty() -> {
+            // Animated artwork is one outfit: its tabs are the artwork, its entrance and its portrait.
+            for (role in animated.map { it.role }.distinct().sortedBy { it.ordinal }) {
+                val entries = animated.filter { it.role == role }
+                pages += PreviewPage("role:$role", roleLabel(role)) {
+                    Column(Modifier.padding(vertical = 8.dp)) {
+                        if (entries.size == 1) SpineView(viewer, entries.single()) else SpinePanel(viewer, entries)
+                    }
+                }
+            }
+        }
+        else -> for (tab in tabsOf(viewer).filter { it == PreviewTab.ARTWORK || it == PreviewTab.MODELS || it == PreviewTab.DYNAMIC }) {
+            pages += PreviewPage(tab.name, tabLabel(tab, type)) { TabContent(viewer, tab) }
+        }
+    }
+    for (tab in rest) pages += PreviewPage(tab.name, tabLabel(tab, type)) { TabContent(viewer, tab) }
+    return pages
+}
+
+/**
+ * The game's files of one operator as tabs: one per outfit, gathering its artwork and models from
+ * the default-look and outfit packs and its animated artwork; then each voice language and story
+ * portrait on its own. Null until the packs that name the outfits are read.
+ */
+@Composable
+fun rememberGamePages(files: List<ViewerFile>): List<PreviewPage>? {
+    val amr = LocalAmr.current
+    val chararts = files.firstOrNull { it.type == ContentTypes.ORIGINAL }
+    val skinpack = files.firstOrNull { it.type == ContentTypes.SKIN }
+    val dynamics = files.filter { it.type == ContentTypes.DYNAMIC }
+    val baseResult = rememberViewerResult(chararts)
+    val outfitsResult = rememberViewerResult(skinpack)
+    if ((chararts != null && baseResult == null) || (skinpack != null && outfitsResult == null)) return null
+    // A pack that cannot be read is left out.
+    val base = baseResult?.getOrNull()
+    val outfits = outfitsResult?.getOrNull()
+
+    class Outfit(var art: BundleViewer? = null, val images: MutableList<ImageEntry> = ArrayList(), var models: BundleViewer? = null, val spines: MutableList<SpineEntry> = ArrayList(), val dynamic: MutableList<ViewerFile> = ArrayList())
+    val byKey = LinkedHashMap<String, Outfit>()
+    for (viewer in listOfNotNull(base, outfits)) {
+        for (image in viewer.contents.images.filter { it.primary }) {
+            val outfit = byKey.getOrPut(outfitKey(amr, image.name)) { Outfit() }
+            outfit.art = viewer
+            outfit.images += image
+        }
+        for (spine in viewer.contents.spines.filter { it.role !in ANIMATED }) {
+            val outfit = byKey.getOrPut(outfitKey(amr, spine.subject)) { Outfit() }
+            outfit.models = viewer
+            outfit.spines += spine
+        }
+    }
+    for (file in dynamics) byKey.getOrPut(outfitKey(amr, file.title.substringAfterLast('/').substringBeforeLast('.'))) { Outfit() }.dynamic += file
+    val pages = ArrayList<PreviewPage>()
+    for (key in outfitOrder(amr, byKey.keys)) {
+        val outfit = byKey.getValue(key)
+        val choices = outfitChoices(outfit.art, outfit.images, outfit.models, outfit.spines, outfit.dynamic)
+        if (choices.isEmpty()) continue
+        pages += PreviewPage("outfit:$key", outfitName(key)) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
+    }
+    for (file in files.filter { it.type != ContentTypes.ORIGINAL && it.type != ContentTypes.SKIN && it.type != ContentTypes.DYNAMIC }) {
+        pages += PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) }
+    }
+    return pages
+}
+
+/** Everything a bundle holds, its tabs as sections one under another. */
+@Composable
+fun FileContent(file: ViewerFile) {
+    val result = rememberViewerResult(file)
+    if (result?.isFailure == true) {
+        PreviewReadError(result.exceptionOrNull()!!)
+        return
+    }
+    val viewer = result?.getOrNull()
+    if (viewer == null) {
+        Text(stringResource(R.string.viewer_loading), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
+        return
+    }
+    val pages = rememberPages(viewer)
+    if (pages.isEmpty()) {
+        Text(stringResource(R.string.viewer_nothing), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
+        return
+    }
+    Column {
+        for (page in pages) org.qaqrevival.amr.ui.Section(page.label) { page.content() }
+    }
+}

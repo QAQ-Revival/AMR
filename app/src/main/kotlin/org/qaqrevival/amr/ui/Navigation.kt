@@ -13,6 +13,8 @@ sealed interface Route : NavKey {
     @Serializable data object Main : Route
     @Serializable data class Operator(val id: String) : Route
     @Serializable data class Mod(val id: String) : Route
+    /** @param target a [org.qaqrevival.amr.viewer.ViewerTarget]. */
+    @Serializable data class Viewer(val target: String) : Route
     @Serializable data object Applied : Route
     @Serializable data object Imports : Route
     @Serializable data object Logs : Route

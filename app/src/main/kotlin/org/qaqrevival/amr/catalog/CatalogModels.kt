@@ -27,6 +27,12 @@ data class Skin(
         }.toSet()
 }
 
+/** Special forms use `_sp` on pictures and `sp_` on skeleton assets; exact catalog names win. */
+fun <T> Map<String, T>.skinByName(name: String): T? {
+    val lower = name.lowercase()
+    return this[lower] ?: this[lower.removePrefix("sp_").removeSuffix("_sp")]
+}
+
 @Serializable
 data class Operator(
     val id: String,

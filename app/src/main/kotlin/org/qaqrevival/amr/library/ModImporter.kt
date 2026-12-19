@@ -66,6 +66,7 @@ class ModImporter(
     private val catalog: CharacterCatalog,
     private val engine: org.qaqrevival.amr.engine.ApplyEngine,
     private val log: OperationLog,
+    private val media: org.qaqrevival.amr.viewer.ViewerMedia,
 ) {
     private fun t(id: Int, vararg args: Any): String = context.getString(id, *args)
 
@@ -535,6 +536,7 @@ class ModImporter(
                 warnings = warnings.toList(),
                 fingerprint = fingerprint,
                 batch = unit.batch,
+                previewVersion = PREVIEW_VERSION,
             )
             library.save(info)
             return info
@@ -562,8 +564,8 @@ class ModImporter(
         dir.mkdirs()
         val names = ArrayList<String>()
         runCatching {
-            PreviewRenderer.render(bundle, limit).forEachIndexed { i, bitmap ->
-                val out = File(dir, "render$i.webp")
+            PreviewRenderer.render(bundle, limit, media).forEachIndexed { i, bitmap ->
+                val out = File(dir, "render${PREVIEW_VERSION}_$i.webp")
                 out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
                 bitmap.recycle()
                 names += out.name
@@ -628,6 +630,7 @@ class ModImporter(
                         warnings = old.warnings.filter { it.file.isEmpty() || it.file == name },
                         fingerprint = Hashes.sha256("${file.logical ?: file.origin}|${file.sha1}"),
                         batch = old.batch.ifEmpty { old.id },
+                        previewVersion = if (sharePictures) old.previewVersion else PREVIEW_VERSION,
                     )
                     // A moved bundle is on record at once, so a run that is cut short loses nothing.
                     if (id != old.id) {
@@ -672,7 +675,54 @@ class ModImporter(
         target
     }.getOrNull()
 
+    /** Mods whose pictures older versions rendered from atlas pages, which [redrawPreviews] draws again. */
+    fun previewsToRedraw(): List<ModInfo> {
+        val redraw = setOf(ContentTypes.DYNAMIC, ContentTypes.CHIBI, ContentTypes.ENEMY)
+        return library.mods.value.map { it.info }.filter { info ->
+            info.previewVersion < PREVIEW_VERSION && (info.previews.isEmpty() || info.tags.any { it in redraw }) &&
+                info.previews.all { it.startsWith("render") } &&
+                info.files.any { it.kind == FileKind.BUNDLE && it.size <= REDRAW_LIMIT }
+        }
+    }
+
+    /**
+     * Draws the pictures of [mods] again with the current renderer: a still of animated artwork
+     * or a model instead of its atlas page. Pictures that came with a mod are never touched; a
+     * mod whose bundle cannot be read keeps what it had.
+     */
+    suspend fun redrawPreviews(mods: List<ModInfo>, progress: Progress) = withContext(Dispatchers.IO) {
+        mods.forEachIndexed { i, info ->
+            progress.update(info.name, i, mods.size)
+            val file = info.files.firstOrNull { it.kind == FileKind.BUNDLE } ?: return@forEachIndexed
+            val source = library.fileOf(info.id, file)
+            val pictures = if (source.isFile) {
+                runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            if (library.get(info.id) == null) return@forEachIndexed
+            val names = if (pictures.isEmpty()) info.previews else {
+                val dir = File(library.dir(info.id), "previews")
+                dir.listFiles()?.filter { it.name.startsWith("render") }?.forEach { it.delete() }
+                dir.mkdirs()
+                pictures.mapIndexed { n, bitmap ->
+                    // A new name each time, so no cached copy of the old picture is shown.
+                    val out = File(dir, "render${PREVIEW_VERSION}_$n.webp")
+                    out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
+                    bitmap.recycle()
+                    out.name
+                }
+            }
+            library.update(info.id) { it.copy(previews = names, previewVersion = PREVIEW_VERSION) }
+        }
+        progress.update("", mods.size, mods.size)
+    }
+
     companion object {
+        /** Bumped when rendered pictures change enough to redraw old ones. */
+        const val PREVIEW_VERSION = 3
+        private const val REDRAW_LIMIT = 96L * 1024 * 1024
+
         /** Up to this many bundles share the pictures and notes beside them, and get a second rendered preview. */
         private const val SHARED_LIMIT = 4
 

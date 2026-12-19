@@ -46,13 +46,20 @@ import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.FileKind
+import org.qaqrevival.amr.viewer.ViewerFile
+import org.qaqrevival.amr.viewer.ViewerMedia
+import org.qaqrevival.amr.viewer.ViewerTarget
 import java.io.File
+import java.io.IOException
 
 /** The screens' view of [AppGraph]. */
 class GraphController(private val graph: AppGraph) : AmrController {
     /** What only an activity can do; set while one exists. */
     interface Host {
         fun pickImport(folder: Boolean)
+        fun pickViewerFiles()
         fun requestNotifications()
     }
 
@@ -137,6 +144,81 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun skin(id: String): Skin? = graph.catalog.skin(id)?.second
     override fun preview(modId: String, name: String): File = graph.library.previewOf(modId, name)
     override fun shizukuStatus(): ShizukuStatus = graph.access.shizukuStatus()
+
+    // ---- viewer --------------------------------------------------------------------------------
+
+    override val media: ViewerMedia get() = graph.media
+    private val _picked = MutableStateFlow<List<ViewerFile>>(emptyList())
+    override val picked: StateFlow<List<ViewerFile>> = _picked.asStateFlow()
+
+    override fun pickViewerFiles() {
+        host?.pickViewerFiles()
+    }
+
+    /** Files chosen in the picker; they are read from the provider when shown, never copied. */
+    fun onViewerFilesPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _picked.value = uris.map { uri ->
+            var name = uri.lastPathSegment?.substringAfterLast('/') ?: "bundle"
+            var size = 0L
+            runCatching {
+                app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        c.getString(0)?.let { name = it }
+                        size = c.getLong(1)
+                    }
+                }
+            }
+            ViewerFile(uri.toString(), name, ContentTypes.OTHER, size) {
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException(name)
+                }
+            }
+        }
+    }
+
+    override suspend fun viewerFiles(target: String): List<ViewerFile> = when {
+        target.startsWith(ViewerTarget.MOD) -> {
+            val id = target.removePrefix(ViewerTarget.MOD)
+            graph.library.get(id)?.info?.files.orEmpty().filter { it.kind == FileKind.BUNDLE }.map { file ->
+                ViewerFile("$id/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical), file.size) {
+                    withContext(Dispatchers.IO) { graph.library.fileOf(id, file).readBytes() }
+                }
+            }
+        }
+        target.startsWith(ViewerTarget.GAME) -> gameFiles(target.removePrefix(ViewerTarget.GAME))
+        else -> _picked.value
+    }
+
+    /** The game's bundles of one operator, in the order the viewer lists them. */
+    private suspend fun gameFiles(operatorId: String): List<ViewerFile> {
+        val session = graph.games.session()
+        val id = Regex.escape(operatorId.lowercase())
+        val story = Regex.escape(operatorId.lowercase().removePrefix("char_"))
+        // `charpack/` holds only the battle prefab; its models are in `chararts/` and `skinpack/`.
+        val patterns = listOf(
+            Regex("chararts/$id\\.ab"),
+            Regex("skinpack/$id\\.ab"),
+            Regex("arts/dynchars/$id(_.*)?\\.ab"),
+            Regex("avg/characters/avg_$story(_.*)?\\.ab"),
+            Regex("audio/.*/voice_cn/$id(_.*)?\\.ab"),
+            Regex("audio/.*/voice/$id(_.*)?\\.ab"),
+            Regex("audio/.*/voice[^/]*/$id(_.*)?\\.ab"),
+        )
+        val infos = withContext(Dispatchers.IO) {
+            session.index.all.mapNotNull { info ->
+                val logical = info.logical.lowercase()
+                val rank = patterns.indexOfFirst { it.matches(logical) }
+                // Listed is not the same as present: a voice language never downloaded is missing.
+                if (rank < 0 || !session.originals.has(info)) null else Triple(rank, logical, info)
+            }.sortedWith(compareBy({ it.first }, { it.second }))
+        }
+        return infos.map { (_, logical, info) ->
+            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size) {
+                withContext(Dispatchers.IO) { session.originals.read(info) ?: throw IOException(logical) }
+            }
+        }
+    }
 
     override fun refresh() {
         scope.launch {
@@ -249,6 +331,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun setTheme(mode: ThemeMode) { scope.launch { graph.settings.setTheme(mode) } }
     override fun setGlass(value: Boolean) { scope.launch { graph.settings.setGlass(value) } }
     override fun setOnlineImages(value: Boolean) { scope.launch { graph.settings.setOnlineImages(value) } }
+    override fun setRepeatAnimations(value: Boolean) { scope.launch { graph.settings.setRepeatAnimations(value) } }
     override fun setScanFolders(folders: Set<String>) { scope.launch { graph.settings.setScanFolders(folders) } }
 
     override fun setLanguage(language: AppLanguage) {

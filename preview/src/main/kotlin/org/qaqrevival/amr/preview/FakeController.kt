@@ -36,6 +36,9 @@ import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.viewer.ViewerFile
+import org.qaqrevival.amr.viewer.ViewerTarget
 import java.io.File
 import java.util.Locale
 
@@ -144,6 +147,36 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override fun skin(id: String): Skin? = skinIndex[id]
     override fun preview(modId: String, name: String): File = File(library, "$modId/previews/$name")
     override fun shizukuStatus(): ShizukuStatus = shizuku
+
+    // ---- viewer: bundles from `-Pamr.samples`, named by game path with `__` for `/` --------------
+
+    override val media = DesktopViewerMedia(System.getProperty("amr.textures")?.let(::File))
+    override val picked = MutableStateFlow<List<ViewerFile>>(emptyList())
+
+    private fun sampleFiles(): List<ViewerFile> {
+        val dir = System.getProperty("amr.samples")?.let(::File)?.takeIf { it.isDirectory } ?: return emptyList()
+        return dir.listFiles().orEmpty().filter { it.name.endsWith(".ab") }.sortedBy { it.name }.map { f ->
+            val logical = f.name.replace("__", "/")
+            ViewerFile(f.name, logical, ContentTypes.classify(logical), f.length()) { f.readBytes() }
+        }
+    }
+
+    override suspend fun viewerFiles(target: String): List<ViewerFile> {
+        val all = sampleFiles()
+        return when {
+            target.startsWith(ViewerTarget.MOD + "sample:") -> target.substringAfter("sample:").let { key -> all.filter { key in it.key } }
+            target.startsWith(ViewerTarget.MOD) -> {
+                val tags = mods.value.firstOrNull { it.id == target.removePrefix(ViewerTarget.MOD) }?.info?.tags.orEmpty()
+                all.filter { it.type in tags }
+            }
+            target.startsWith(ViewerTarget.GAME) -> target.removePrefix(ViewerTarget.GAME).removePrefix("char_").let { key -> all.filter { key in it.key } }
+            else -> picked.value
+        }
+    }
+
+    override fun pickViewerFiles() {
+        picked.value = sampleFiles()
+    }
 
     /** Runs a pretend operation of [steps] steps, then [finish]. */
     private fun operate(title: String, steps: Int, message: String, detailed: Boolean = false, finish: () -> Unit = {}) {
@@ -292,6 +325,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override fun setTheme(mode: ThemeMode) = settings.update { it.copy(themeMode = mode) }
     override fun setGlass(value: Boolean) = settings.update { it.copy(glassEffects = value) }
     override fun setOnlineImages(value: Boolean) = settings.update { it.copy(onlineImages = value) }
+    override fun setRepeatAnimations(value: Boolean) = settings.update { it.copy(repeatAnimations = value) }
     override fun setScanFolders(folders: Set<String>) = settings.update { it.copy(scanFolders = folders) }
 
     override fun setLanguage(language: AppLanguage) {

@@ -19,6 +19,8 @@ import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.privileged.ShizukuStatus
+import org.qaqrevival.amr.viewer.ViewerFile
+import org.qaqrevival.amr.viewer.ViewerMedia
 import org.qaqrevival.amr.work.HeldImport
 import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
@@ -108,6 +110,15 @@ interface AmrController {
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)
 
+    // ---- viewer --------------------------------------------------------------------------------
+    val media: ViewerMedia
+    /** Files last picked to look at, for [org.qaqrevival.amr.viewer.ViewerTarget.PICKED]. */
+    val picked: StateFlow<List<ViewerFile>>
+    /** The bundles of a [org.qaqrevival.amr.viewer.ViewerTarget]; game files need access to the game. */
+    suspend fun viewerFiles(target: String): List<ViewerFile>
+    /** Opens the system picker for bundles to look at; they land in [picked]. */
+    fun pickViewerFiles()
+
     // ---- access --------------------------------------------------------------------------------
     /** Picks [mode] (null: automatic) without connecting. */
     fun setAccessMode(mode: AccessMode?)
@@ -123,6 +134,7 @@ interface AmrController {
     fun setTheme(mode: ThemeMode)
     fun setGlass(value: Boolean)
     fun setOnlineImages(value: Boolean)
+    fun setRepeatAnimations(value: Boolean)
     fun setLanguage(language: AppLanguage)
     fun setScanFolders(folders: Set<String>)
 

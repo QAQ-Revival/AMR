@@ -17,6 +17,7 @@ kotlin {
 
 dependencies {
     implementation(libs.xz)
+    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
 }
 
@@ -25,6 +26,7 @@ tasks.test {
     // ./gradlew :unity:test -Pamr.bundles="D:/Games/Arknights/Arknights_Data/StreamingAssets/AB/Windows"
     providers.gradleProperty("amr.bundles").orNull?.let { systemProperty("amr.bundles", it) }
     providers.gradleProperty("amr.dump").orNull?.let { systemProperty("amr.dump", it) }
+    providers.gradleProperty("amr.samples").orNull?.let { systemProperty("amr.samples", it) }
     // A folder with `original.ab` and `mod.ab` of one large bundle, to merge under a phone-sized heap:
     // ./gradlew :unity:test --tests "*LargeMergeTest" -Pamr.large="D:/tmp/big" -Pamr.heap=512m
     providers.gradleProperty("amr.large").orNull?.let { systemProperty("amr.large", it) }

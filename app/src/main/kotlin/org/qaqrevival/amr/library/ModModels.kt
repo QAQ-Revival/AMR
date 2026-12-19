@@ -59,6 +59,8 @@ data class ModInfo(
     val note: String = "",
     /** The import that brought this mod in; everything picked in one go shares it. */
     val batch: String = "",
+    /** How [previews] were rendered; older renders of animated artwork showed atlas pages and are redrawn once. */
+    val previewVersion: Int = 0,
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
 

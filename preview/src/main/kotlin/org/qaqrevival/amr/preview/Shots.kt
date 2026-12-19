@@ -130,6 +130,30 @@ object Shots {
             settle()
         }
 
+        /** Two fingers on ([x], [y]), [from] dp either side, spreading to [to] dp, then lifted. */
+        @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+        suspend fun pinch(x: Int, y: Int, from: Int, to: Int) {
+            fun send(type: PointerEventType, d: Int, pressed: Boolean) {
+                scene.sendPointerEvent(
+                    eventType = type,
+                    pointers = listOf(
+                        androidx.compose.ui.scene.ComposeScenePointer(androidx.compose.ui.input.pointer.PointerId(1), Offset((x - d) * SCALE, y * SCALE), pressed, PointerType.Touch),
+                        androidx.compose.ui.scene.ComposeScenePointer(androidx.compose.ui.input.pointer.PointerId(2), Offset((x + d) * SCALE, y * SCALE), pressed, PointerType.Touch),
+                    ),
+                    timeMillis = time / 1_000_000,
+                )
+            }
+            send(PointerEventType.Press, from, true)
+            frames(2)
+            val steps = 12
+            for (i in 1..steps) {
+                send(PointerEventType.Move, from + (to - from) * i / steps, true)
+                frames(1)
+            }
+            send(PointerEventType.Release, to, false)
+            settle()
+        }
+
         /** System back, as the gesture or key would deliver it. */
         suspend fun back() {
             backInput.backCompleted()
@@ -147,6 +171,8 @@ object Shots {
         val scenario: Scenario = Scenario.NORMAL,
         val tab: Int = MainTab.HOME,
         val routes: List<Route> = emptyList(),
+        /** Routes chosen from the sample library, e.g. the page of its first outfit mod. */
+        val pick: ((FakeController) -> List<Route>)? = null,
         val prepare: (FakeController) -> Unit = {},
         val script: suspend Stage.() -> Unit = {},
     )
@@ -187,6 +213,12 @@ object Shots {
         Shot("back-twice-from-mod", tab = MainTab.OPERATORS, routes = listOf(Route.Operator("char_002_amiya"), Route.Mod("mod000"))) { back(); back() },
         Shot("select-back", tab = MainTab.MODS) { hold(180, 400); back() },
         Shot("settings", tab = MainTab.SETTINGS),
+        Shot("settings-playback", tab = MainTab.SETTINGS) {
+            scroll(600)
+            snap("settings-playback-default")
+            controller.setRepeatAnimations(true)
+            settle(100)
+        },
         Shot("settings-scrolled", tab = MainTab.SETTINGS) { scroll(700) },
         Shot("settings-end", tab = MainTab.SETTINGS) { scroll(1500) },
         Shot("settings-dropdown", tab = MainTab.SETTINGS) { tap(350, 272) },
@@ -207,6 +239,25 @@ object Shots {
         Shot("question-redundant", prepare = { it.makeRedundant(6) }) { tap(325, 26) },
         Shot("question-absent", prepare = { it.makeAbsent(2) }) { tap(325, 26) },
         Shot("mods-absent", tab = MainTab.MODS, prepare = { it.makeAbsent(2) }) { tap(281, 142) },
+        Shot("viewer-dynamic", routes = listOf(Route.Viewer("mod:sample:dynchars"))) { settle(3000) },
+        Shot("viewer-skin", routes = listOf(Route.Viewer("mod:sample:skinpack"))) { settle(3000) },
+        Shot("viewer-skin-scrolled", routes = listOf(Route.Viewer("mod:sample:skinpack"))) { settle(3000); scroll(600); settle(1500) },
+        Shot("viewer-chararts", routes = listOf(Route.Viewer("mod:sample:chararts"))) { settle(3000) },
+        Shot("viewer-voice", routes = listOf(Route.Viewer("mod:sample:voice"))) { settle(2000) },
+        Shot("viewer-story", routes = listOf(Route.Viewer("mod:sample:avg"))) { settle(2500) },
+        Shot("viewer-game", routes = listOf(Route.Viewer("game:char_002_amiya"))) { settle(2500) },
+        Shot("viewer-picked", routes = listOf(Route.Viewer("picked"))),
+        Shot("viewer-invalid", routes = listOf(Route.Viewer("picked")), prepare = {
+            it.picked.value = listOf(org.qaqrevival.amr.viewer.ViewerFile("invalid", "invalid.ab", "other", 8) { "not an AB".toByteArray() })
+        }) { settle(500) },
+        Shot("viewer-story-lunacu", routes = listOf(Route.Viewer("mod:sample:lunacu"))) { settle(3000) },
+        Shot("viewer-story-laplum", routes = listOf(Route.Viewer("mod:sample:laplum"))) { settle(3000) },
+        Shot("viewer-story-skadisp", routes = listOf(Route.Viewer("mod:sample:skadisp"))) { settle(3000) },
+        Shot("viewer-agoat", routes = listOf(Route.Viewer("mod:sample:agoat2.ab"))) { settle(3000) },
+        Shot("viewer-agoat-dyn", routes = listOf(Route.Viewer("mod:sample:epoque#57"))) { settle(4000) },
+        Shot("viewer-game-kalts", routes = listOf(Route.Viewer("game:char_003_kalts"))) { settle(3000) },
+        Shot("mod-skin", pick = { c -> listOf(Route.Mod(c.mods.value.first { "skin" in it.info.tags }.id)) }) { settle(3000) },
+        Shot("mod-dynamic", pick = { c -> listOf(Route.Mod(c.mods.value.first { "dynamic" in it.info.tags }.id)) }) { settle(3000) },
         Shot("question-held", prepare = { it.held.value = HeldImport("s", List(630) { n -> "avg_npc_${100 + n}_1.ab" }) }) { tap(325, 26) },
     )
 
@@ -244,7 +295,7 @@ object Shots {
                     coroutineContext = Dispatchers.Swing,
                 ) {
                     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides backOwner) {
-                        AmrRoot(controller, startTab = shot.tab, startRoutes = shot.routes)
+                        AmrRoot(controller, startTab = shot.tab, startRoutes = shot.pick?.invoke(controller) ?: shot.routes)
                     }
                 }
                 val suffix = (if (dark) "-dark" else "") + (if (english) "-en" else "") + (if (glass) "" else "-noglass")
@@ -281,6 +332,7 @@ object Shots {
                 "hold" -> stage.hold(numbers[0], numbers[1])
                 "scroll" -> stage.scroll(numbers[0])
                 "wait" -> stage.settle(numbers[0].toLong())
+                "pinch" -> stage.pinch(numbers[0], numbers[1], numbers[2], numbers[3])
             }
         }
     }

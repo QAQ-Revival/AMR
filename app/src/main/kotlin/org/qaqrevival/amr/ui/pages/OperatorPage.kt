@@ -39,6 +39,9 @@ import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.Route
+import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.viewer.ViewerTarget
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.operatorName
@@ -106,6 +109,15 @@ fun OperatorPage(id: String) {
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (operator != null) {
                 item("header") { OperatorHeader(operator, own.size, hidden, settings.onlineImages) }
+            }
+            item("game-files") {
+                Section {
+                    ArrowPreference(
+                        title = stringResource(R.string.viewer_game_open),
+                        summary = stringResource(R.string.viewer_game_open_summary),
+                        onClick = { navigator.push(Route.Viewer(ViewerTarget.game(id))) },
+                    )
+                }
             }
             if (own.isEmpty()) {
                 item("empty") {

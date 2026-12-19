@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.pages.AboutPage
+import org.qaqrevival.amr.ui.pages.ViewerPage
 import org.qaqrevival.amr.ui.pages.AccessPage
 import org.qaqrevival.amr.ui.pages.AppliedPage
 import org.qaqrevival.amr.ui.pages.GlobalOverlays
@@ -141,6 +142,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.Main> { MainPage(chrome) }
                         entry<Route.Operator>(swipeDismiss = swipe) { OperatorPage(it.id) }
                         entry<Route.Mod>(swipeDismiss = swipe) { ModPage(it.id) }
+                        entry<Route.Viewer>(swipeDismiss = swipe) { ViewerPage(it.target) }
                         entry<Route.Applied>(swipeDismiss = swipe) { AppliedPage() }
                         entry<Route.Imports>(swipeDismiss = swipe) { ImportsPage() }
                         entry<Route.Logs>(swipeDismiss = swipe) { LogsPage() }

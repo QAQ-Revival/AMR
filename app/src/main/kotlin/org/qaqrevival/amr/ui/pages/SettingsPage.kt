@@ -147,6 +147,16 @@ fun SettingsPage() {
                     )
                 }
             }
+            item("preview") {
+                Section(stringResource(R.string.settings_preview)) {
+                    SwitchPreference(
+                        checked = settings.repeatAnimations,
+                        onCheckedChange = { amr.setRepeatAnimations(it) },
+                        title = stringResource(R.string.settings_repeat_animations),
+                        summary = stringResource(R.string.settings_repeat_animations_summary),
+                    )
+                }
+            }
             item("appearance") {
                 Section(stringResource(R.string.settings_appearance)) {
                     Dropdown(

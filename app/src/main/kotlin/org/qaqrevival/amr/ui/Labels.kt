@@ -110,7 +110,7 @@ fun typeIcon(type: String?): VariableSymbol = when (type) {
 }
 
 @StringRes
-private fun voiceLabel(folder: String): Int = when (folder) {
+fun voiceLabel(folder: String): Int = when (folder) {
     "voice" -> R.string.voice_jp
     "voice_cn" -> R.string.voice_cn
     "voice_en" -> R.string.voice_en

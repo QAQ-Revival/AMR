@@ -1,0 +1,75 @@
+package org.qaqrevival.amr.viewer
+
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.flow.StateFlow
+import org.qaqrevival.amr.unity.assets.TextureData
+import org.qaqrevival.amr.unity.audio.AudioDecoder
+import org.qaqrevival.amr.unity.spine.SpineBatch
+
+/**
+ * What the viewer opens: a mod's files ([MOD]), the game's own files of one operator ([GAME]),
+ * or files picked in the system picker ([PICKED]).
+ */
+object ViewerTarget {
+    const val MOD = "mod:"
+    const val GAME = "game:"
+    const val PICKED = "picked"
+
+    fun mod(id: String) = MOD + id
+    fun game(operatorId: String) = GAME + operatorId
+}
+
+/** One bundle the viewer can open; [read] loads it when it is shown. */
+class ViewerFile(
+    val key: String,
+    /** The game path when known, else the file name. */
+    val title: String,
+    /** A [org.qaqrevival.amr.library.ContentTypes] key. */
+    val type: String,
+    val size: Long,
+    val read: suspend () -> ByteArray,
+)
+
+/** Decoded pixels, ARGB, top row first; [premultiplied] when the colours are already multiplied by alpha. */
+class Pixels(val width: Int, val height: Int, val argb: IntArray, val premultiplied: Boolean = false)
+
+/**
+ * What the viewer needs from the platform: texture decoding (the GPU on Android), pictures,
+ * drawing triangle meshes and playing sound.
+ */
+interface ViewerMedia {
+    val audio: AudioDecoder
+
+    /**
+     * Decodes [texture] as stored, scaled down to at most [maxSide] pixels on its longer side;
+     * null when its format is not handled. The values are not converted in any way.
+     */
+    fun decode(texture: TextureData, maxSide: Int): Pixels?
+
+    fun image(pixels: Pixels): ImageBitmap
+
+    /** Draws one batch of a Spine frame; positions are already in the canvas' current transform. */
+    fun drawMesh(canvas: Canvas, image: ImageBitmap, batch: SpineBatch)
+
+    /** Key of the sound now playing, or null. */
+    val playing: StateFlow<String?>
+
+    /** Whether the sound in [playing] is held where it is. */
+    val paused: StateFlow<Boolean>
+
+    /** Plays [parts] one after the other; with [loopLast] the last one repeats until stopped. */
+    fun play(key: String, parts: List<AudioDecoder.Decoded>, loopLast: Boolean)
+
+    fun pause()
+
+    fun resume()
+
+    /** Seconds into the sound now playing, counted over all its parts. */
+    fun position(): Float
+
+    /** Jumps the sound now playing to [seconds] from its start. */
+    fun seek(seconds: Float)
+
+    fun stop()
+}

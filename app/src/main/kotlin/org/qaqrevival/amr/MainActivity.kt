@@ -29,6 +29,9 @@ class MainActivity : ComponentActivity(), GraphController.Host {
             controller.offerImport(listOf(ImportSource.Folder(uri, name)))
         }
     }
+    private val viewerPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        controller.onViewerFilesPicked(uris)
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         controller.onNotificationPermissionResult()
     }
@@ -73,6 +76,10 @@ class MainActivity : ComponentActivity(), GraphController.Host {
 
     override fun pickImport(folder: Boolean) {
         runCatching { if (folder) folderPicker.launch(null) else importPicker.launch(arrayOf("*/*")) }
+    }
+
+    override fun pickViewerFiles() {
+        runCatching { viewerPicker.launch(arrayOf("*/*")) }
     }
 
     override fun requestNotifications() {

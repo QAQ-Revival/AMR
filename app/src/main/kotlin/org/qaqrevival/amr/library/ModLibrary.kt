@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import org.qaqrevival.amr.core.AppJson
 import org.qaqrevival.amr.core.writeTextAtomically
+import org.qaqrevival.amr.unity.bundle.BundleFile
 import java.io.File
 
 @Serializable
@@ -47,7 +48,18 @@ class ModLibrary(val root: File, private val stateFile: File) {
             val infos = root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
                 runCatching { AppJson.decodeFromString(ModInfo.serializer(), File(dir, "mod.json").readText()) }.getOrNull()
                     // Types follow the game paths, so mods saved under an older set of types read the current one.
-                    ?.let { it.copy(tags = ContentTypes.of(it.files)) }
+                    ?.let { info ->
+                        // Old parsers could leave a readable Unity bundle marked as a raw file.
+                        // Inspect only its header; the viewer reads the contents when opened.
+                        val files = info.files.map { file ->
+                            val bundle = file.kind == FileKind.RAW && runCatching {
+                                val header = ByteArray(8)
+                                fileOf(info.id, file).inputStream().use { it.read(header) } == header.size && BundleFile.isUnityFs(header)
+                            }.getOrDefault(false)
+                            if (bundle) file.copy(kind = FileKind.BUNDLE) else file
+                        }
+                        info.copy(files = files, tags = ContentTypes.of(files))
+                    }
             }.orEmpty()
             states.keys.retainAll(infos.map { it.id }.toSet())
             publish(infos)

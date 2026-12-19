@@ -24,6 +24,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val glassEffects: Boolean = true,
     val onlineImages: Boolean = true,
+    val repeatAnimations: Boolean = false,
     val favoriteCharacters: Set<String> = emptySet(),
     val hiddenCharacters: Set<String> = emptySet(),
     val scanFolders: Set<String> = DEFAULT_SCAN_FOLDERS,

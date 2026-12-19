@@ -267,6 +267,20 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         runImport(emptyList(), request.sessionId, rememberedPasswords.toList())
     }
 
+    /**
+     * Draws the pictures of models and animated artwork that older versions rendered from atlas
+     * pages again; runs once after an update, with progress like any operation.
+     */
+    fun redrawPreviews() {
+        scope.launch {
+            val mods = graph.importer.previewsToRedraw()
+            if (mods.isEmpty()) return@launch
+            val title = t(R.string.op_redraw_previews)
+            runCatching { exclusive(title, detailed = true) { progress -> graph.importer.redrawPreviews(mods, progress) } }
+                .onFailure { failure(title, it) }
+        }
+    }
+
     /** Imports the files a finished import held back as the game's own, or lets them go. */
     fun answerHeld(import: Boolean) {
         val held = _held.value ?: return

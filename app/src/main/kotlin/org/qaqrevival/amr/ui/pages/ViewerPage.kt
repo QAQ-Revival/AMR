@@ -1,0 +1,117 @@
+package org.qaqrevival.amr.ui.pages
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.AmrButton
+import org.qaqrevival.amr.ui.EmptyState
+import org.qaqrevival.amr.ui.Footnote
+import org.qaqrevival.amr.ui.LocalAmr
+import org.qaqrevival.amr.ui.LocalNavigator
+import org.qaqrevival.amr.ui.PageScaffold
+import org.qaqrevival.amr.ui.PageTabs
+import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.operatorName
+import org.qaqrevival.amr.ui.viewer.FileContent
+import org.qaqrevival.amr.ui.viewer.ContentPager
+import org.qaqrevival.amr.ui.viewer.FullscreenHost
+import org.qaqrevival.amr.ui.viewer.PreviewPage
+import org.qaqrevival.amr.ui.viewer.fileTabLabel
+import org.qaqrevival.amr.ui.viewer.rememberGamePages
+import org.qaqrevival.amr.viewer.ViewerFile
+import org.qaqrevival.amr.viewer.ViewerTarget
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Image
+
+/**
+ * Bundles to look inside: the game's own files of an operator, one tab per outfit, voice
+ * language and story portrait; or files picked in the system picker, one tab each. [target] is a
+ * [ViewerTarget]; a mod's content is shown on its own page.
+ */
+@Composable
+fun ViewerPage(target: String) {
+    val amr = LocalAmr.current
+    val navigator = LocalNavigator.current
+    val picked by amr.picked.collectAsState()
+    val files by produceState<Result<List<ViewerFile>>?>(null, target, picked) {
+        value = runCatching { amr.viewerFiles(target) }
+    }
+    val list = files?.getOrNull().orEmpty()
+    val pages: List<PreviewPage>? = if (target.startsWith(ViewerTarget.GAME)) {
+        rememberGamePages(list)
+    } else {
+        list.map { file -> PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) } }
+    }
+    val shown = pages.orEmpty()
+    val pager = rememberPagerState(pageCount = { shown.size })
+    val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) { onDispose { amr.media.stop() } }
+    LaunchedEffect(pager.currentPage) { amr.media.stop() }
+
+    val title = when {
+        target.startsWith(ViewerTarget.GAME) -> target.removePrefix(ViewerTarget.GAME).let { id -> amr.operator(id)?.let { operatorName(it) } ?: id }
+        else -> null
+    } ?: stringResource(R.string.viewer_picked_title)
+    val subtitle = if (target.startsWith(ViewerTarget.GAME)) stringResource(R.string.viewer_game_subtitle) else ""
+
+    FullscreenHost {
+        PageScaffold(
+            title = title,
+            subtitle = subtitle,
+            onBack = { navigator.pop() },
+            actions = {
+                if (target == ViewerTarget.PICKED) TopBarButton(MiuixIcons.Symbol.Folder, stringResource(R.string.viewer_pick)) { amr.pickViewerFiles() }
+            },
+            pinned = {
+                if (shown.size > 1) {
+                    PageTabs(
+                        shown.map { it.label },
+                        selected = pager.currentPage,
+                        onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+            },
+        ) { padding, modifier ->
+            val result = files
+            if (result == null || result.isFailure || pages == null || shown.isEmpty()) {
+                LazyColumn(modifier, contentPadding = padding) {
+                    item("state") {
+                        when {
+                            result == null || (result.isSuccess && pages == null) -> Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 12.dp))
+                            result.isFailure -> EmptyState(stringResource(R.string.viewer_failed), summary = result.exceptionOrNull()?.message, icon = MiuixIcons.Symbol.Image)
+                            target == ViewerTarget.PICKED -> EmptyState(
+                                stringResource(R.string.viewer_pick_title),
+                                summary = stringResource(R.string.viewer_pick_hint),
+                                icon = MiuixIcons.Symbol.Folder,
+                                action = { AmrButton(stringResource(R.string.viewer_pick), { amr.pickViewerFiles() }, primary = true) },
+                            )
+                            else -> EmptyState(stringResource(R.string.viewer_no_files), icon = MiuixIcons.Symbol.Image)
+                        }
+                    }
+                }
+            } else {
+                ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false) { page ->
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                        item(shown[page].key) { shown[page].content() }
+                    }
+                }
+            }
+        }
+    }
+}

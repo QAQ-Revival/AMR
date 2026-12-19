@@ -4,27 +4,61 @@ import android.graphics.Bitmap
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES30
+import androidx.compose.ui.graphics.asAndroidBitmap
+import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.assets.ClassId
+import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.assets.TextureData
 import org.qaqrevival.amr.unity.assets.TextureFormat
 import org.qaqrevival.amr.unity.assets.Textures
 import org.qaqrevival.amr.unity.assets.resourceMap
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.viewer.SpineSnapshot
+import org.qaqrevival.amr.viewer.ViewerDecode
+import org.qaqrevival.amr.viewer.Pixels
+import org.qaqrevival.amr.viewer.ViewerMedia
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Renders previews of textures inside bundles. Uncompressed and DXT textures are decoded in
+ * Renders previews of what bundles show. Uncompressed and DXT textures are decoded in
  * software; ETC and ASTC (what Android builds use) go through the GPU, which every device
  * since OpenGL ES 3.0 can decode.
  */
 object PreviewRenderer {
     private const val MAX_SIDE = 1280
 
+    /**
+     * Pictures of what [bundle] shows, up to [limit]: a still of animated artwork, else the
+     * artwork pictures, else a still of a model. Atlas pages (the pieces a Spine skeleton is cut
+     * into) are never picked.
+     */
+    fun render(bundle: BundleFile, limit: Int, media: ViewerMedia): List<Bitmap> {
+        val contents = runCatching { BundleContents.read(bundle) }.getOrNull() ?: return renderTextures(bundle, limit)
+        val results = ArrayList<Bitmap>()
+        fun spines(roles: Set<SpineRole>) {
+            for (entry in contents.spines.filter { it.role in roles }) {
+                if (results.size >= limit) return
+                val still = runCatching { SpineSnapshot.render(ViewerDecode.spine(contents, entry, media), media, MAX_SIDE) }.getOrNull()
+                still?.asAndroidBitmap()?.let { results += it }
+            }
+        }
+        spines(setOf(SpineRole.DYNAMIC))
+        for (image in contents.images.filter { it.primary }.sortedByDescending { score(it.name) }) {
+            if (results.size >= limit) break
+            runCatching { ViewerDecode.image(contents, image, MAX_SIDE, media) }.getOrNull()?.asAndroidBitmap()?.let { results += it }
+        }
+        contents.faces.firstOrNull()?.takeIf { results.size < limit }?.let { set ->
+            runCatching { ViewerDecode.image(contents, set.body, MAX_SIDE, media) }.getOrNull()?.asAndroidBitmap()?.let { results += it }
+        }
+        if (results.isEmpty()) spines(setOf(SpineRole.FRONT, SpineRole.BASE, SpineRole.OTHER))
+        return results.ifEmpty { if (contents.spines.isEmpty()) renderTextures(bundle, limit) else emptyList() }
+    }
+
     /** Picks the most illustration-like textures of [bundle] and renders up to [limit] of them. */
-    fun render(bundle: BundleFile, limit: Int = 2): List<Bitmap> {
+    private fun renderTextures(bundle: BundleFile, limit: Int): List<Bitmap> {
         val resources = bundle.resourceMap()
         val results = ArrayList<Bitmap>()
         for (node in bundle.serializedNodes) {
@@ -54,15 +88,48 @@ object PreviewRenderer {
         }
     }
 
-    fun decode(texture: TextureData): Bitmap? {
-        Textures.decodeSoftware(texture)?.let { pixels ->
-            val bitmap = Bitmap.createBitmap(pixels, texture.width, texture.height, Bitmap.Config.ARGB_8888)
-            return downscale(bitmap)
-        }
+    /** Decodes [texture], no larger than [maxSide] on its longer side. */
+    fun decode(texture: TextureData, maxSide: Int = MAX_SIDE): Bitmap? {
+        val pixels = decodeRaw(texture, maxSide) ?: return null
+        return Bitmap.createBitmap(pixels.argb, pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Decodes [texture] to ARGB values exactly as stored (no alpha conversion), no larger than
+     * [maxSide] on its longer side.
+     */
+    fun decodeRaw(texture: TextureData, maxSide: Int): Pixels? {
+        Textures.decodeSoftware(texture)?.let { return shrink(Pixels(texture.width, texture.height, it), maxSide) }
         val internal = glFormat(texture.format) ?: return null
         val size = Textures.compressedSize(texture.format, texture.width, texture.height) ?: return null
         if (texture.data.size < size) return null
-        return runCatching { GpuDecoder.decode(internal, texture.width, texture.height, texture.data, size) }.getOrNull()
+        return runCatching { GpuDecoder.decode(internal, texture.width, texture.height, texture.data, size, maxSide) }.getOrNull()
+    }
+
+    /** Averages blocks of pixels down to at most [maxSide] on the longer side; plain averaging keeps premultiplied values valid. */
+    private fun shrink(pixels: Pixels, maxSide: Int): Pixels {
+        val side = maxOf(pixels.width, pixels.height)
+        if (side <= maxSide) return pixels
+        val factor = (side + maxSide - 1) / maxSide
+        val w = (pixels.width / factor).coerceAtLeast(1)
+        val h = (pixels.height / factor).coerceAtLeast(1)
+        val out = IntArray(w * h)
+        val src = pixels.argb
+        for (y in 0 until h) for (x in 0 until w) {
+            var a = 0; var r = 0; var g = 0; var b = 0; var n = 0
+            for (dy in 0 until factor) {
+                val sy = y * factor + dy
+                if (sy >= pixels.height) break
+                for (dx in 0 until factor) {
+                    val sx = x * factor + dx
+                    if (sx >= pixels.width) break
+                    val p = src[sy * pixels.width + sx]
+                    a += p ushr 24; r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF; n++
+                }
+            }
+            out[y * w + x] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+        }
+        return Pixels(w, h, out, pixels.premultiplied)
     }
 
     private fun glFormat(format: Int): Int? = when (format) {
@@ -78,15 +145,6 @@ object PreviewRenderer {
             12 -> 0x93BD
             else -> null
         }
-    }
-
-    private fun downscale(bitmap: Bitmap): Bitmap {
-        val side = maxOf(bitmap.width, bitmap.height)
-        if (side <= MAX_SIDE) return bitmap
-        val scale = MAX_SIDE.toFloat() / side
-        val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
-        if (scaled !== bitmap) bitmap.recycle()
-        return scaled
     }
 
     /** Arknights keeps alpha in a separate texture's red channel. */
@@ -115,7 +173,7 @@ out vec4 color;
 void main() { color = texture(uTex, vUv); }"""
 
         @Synchronized
-        fun decode(internalFormat: Int, width: Int, height: Int, data: ByteArray, size: Int): Bitmap? {
+        fun decode(internalFormat: Int, width: Int, height: Int, data: ByteArray, size: Int, maxSide: Int): Pixels? {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             val version = IntArray(2)
             if (!EGL14.eglInitialize(display, version, 0, version, 1)) return null
@@ -132,7 +190,7 @@ void main() { color = texture(uTex, vUv); }"""
             val surface = EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
             try {
                 if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return null
-                val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(width, height))
+                val scale = minOf(1f, maxSide.toFloat() / maxOf(width, height))
                 val outW = (width * scale).toInt().coerceAtLeast(1)
                 val outH = (height * scale).toInt().coerceAtLeast(1)
 
@@ -187,7 +245,7 @@ void main() { color = texture(uTex, vUv); }"""
                         out[row * outW + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                     }
                 }
-                return Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
+                return Pixels(outW, outH, out)
             } finally {
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
                 EGL14.eglDestroySurface(display, surface)

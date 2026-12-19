@@ -57,6 +57,7 @@ import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.Route
+import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.batchTitle
 import org.qaqrevival.amr.ui.dateTime
@@ -196,6 +197,7 @@ fun ModsPage() {
     val menu = listOf(
         DropdownItem(text = stringResource(R.string.action_multiselect), enabled = mods.isNotEmpty(), onClick = { selecting = true }),
         DropdownItem(text = stringResource(R.string.imports_title), onClick = { navigator.push(Route.Imports) }),
+        DropdownItem(text = stringResource(R.string.viewer_open_files), onClick = { navigator.push(Route.Viewer(ViewerTarget.PICKED)) }),
     )
 
     PageScaffold(

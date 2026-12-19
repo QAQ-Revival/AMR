@@ -1,0 +1,230 @@
+package org.qaqrevival.amr.viewer
+
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.unity.assets.AudioEntry
+import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.assets.ImageEntry
+import org.qaqrevival.amr.unity.assets.SpineEntry
+import org.qaqrevival.amr.unity.assets.SpineRole
+import org.qaqrevival.amr.unity.assets.TexturePair
+import org.qaqrevival.amr.unity.assets.Textures
+import org.qaqrevival.amr.unity.audio.AudioDecoder
+import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.spine.SkeletonBinary
+import org.qaqrevival.amr.unity.spine.SkeletonData
+import org.qaqrevival.amr.unity.spine.SkeletonJson
+import org.qaqrevival.amr.unity.spine.SpineAnimator
+import org.qaqrevival.amr.unity.spine.SpineAtlas
+import org.qaqrevival.amr.unity.spine.SpineMesh
+
+/** A skeleton ready to play: its data and one picture per atlas page (null where one is missing). */
+class LoadedSpine(
+    val entry: SpineEntry,
+    val data: SkeletonData,
+    val pages: List<ImageBitmap?>,
+) {
+    val widths = IntArray(pages.size) { pages[it]?.width ?: 0 }
+    val heights = IntArray(pages.size) { pages[it]?.height ?: 0 }
+}
+
+/** A sound as the list shows it: one clip, or a piece of music made of an intro and a loop. */
+class SoundItem(val key: String, val name: String, val seconds: Float, val parts: List<AudioEntry>, val loops: Boolean)
+
+/**
+ * One opened bundle. Everything is read from the bundle bytes when it is asked for; nothing is
+ * written to storage.
+ */
+class BundleViewer private constructor(val file: ViewerFile, val contents: BundleContents, private val media: ViewerMedia) {
+
+    /** Sounds, with `…_intro` and `…_loop` pairs joined into one piece. */
+    val sounds: List<SoundItem> by lazy {
+        val byName = contents.sounds.associateBy { it.name.lowercase() }
+        val joined = HashSet<AudioEntry>()
+        val items = ArrayList<SoundItem>()
+        for (sound in contents.sounds) {
+            val name = sound.name.lowercase()
+            if (!name.endsWith("_intro")) continue
+            val loop = byName[name.removeSuffix("_intro") + "_loop"] ?: continue
+            joined += sound
+            joined += loop
+            items += SoundItem(sound.name, sound.name.dropLast(6), sound.seconds + loop.seconds, listOf(sound, loop), true)
+        }
+        for (sound in contents.sounds) {
+            if (sound in joined) continue
+            items += SoundItem(sound.name, sound.name, sound.seconds, listOf(sound), sound.name.lowercase().endsWith("_loop"))
+        }
+        items.sortedBy { it.name.lowercase() }
+    }
+
+    suspend fun loadImage(entry: ImageEntry, maxSide: Int = 2048): ImageBitmap? = withContext(Dispatchers.Default) {
+        ViewerDecode.image(contents, entry, maxSide, media)
+    }
+
+    suspend fun loadSpine(entry: SpineEntry): Result<LoadedSpine> = withContext(Dispatchers.Default) {
+        runCatching { ViewerDecode.spine(contents, entry, media) }
+    }
+
+    /** Decodes the clips of [item]; null when a clip's codec is not handled. */
+    suspend fun decode(item: SoundItem): List<AudioDecoder.Decoded>? = withContext(Dispatchers.Default) {
+        item.parts.map { part ->
+            val data = contents.audioData(part.ref) ?: return@withContext null
+            media.audio.decode(data) ?: return@withContext null
+        }
+    }
+
+    companion object {
+        suspend fun open(file: ViewerFile, media: ViewerMedia): BundleViewer = withContext(Dispatchers.Default) {
+            val bytes = file.read()
+            BundleViewer(file, BundleContents.read(BundleFile.read(bytes)), media)
+        }
+    }
+}
+
+/** Decoding shared by the viewer and the pictures saved at import; blocking, call it off the main thread. */
+object ViewerDecode {
+    /** Atlas pages are drawn from, so they keep their full size up to this. */
+    private const val SPINE_PAGE_SIDE = 4096
+
+    fun image(contents: BundleContents, entry: ImageEntry, maxSide: Int, media: ViewerMedia): ImageBitmap? =
+        pixels(contents, entry.texture, maxSide, entry.crop, media)?.let(media::image)
+
+    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia): LoadedSpine {
+        val atlasText = contents.textBytes(entry.atlas)?.toString(Charsets.UTF_8) ?: error("No atlas")
+        val atlas = SpineAtlas.parse(atlasText)
+        val skel = contents.textBytes(entry.skel) ?: error("No skeleton")
+        // Most skeletons are binary; some artwork ships the JSON export under the same name.
+        val json = skel.firstOrNull { it > ' '.code.toByte() } == '{'.code.toByte()
+        val data = if (json) SkeletonJson(atlas).read(skel.toString(Charsets.UTF_8)) else SkeletonBinary(atlas).read(skel)
+        val pages = atlas.pages.indices.map { i ->
+            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media)?.let(media::image) }
+        }
+        return LoadedSpine(entry, data, pages)
+    }
+
+    fun pixels(contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia): Pixels? {
+        val color = contents.texture(pair.color) ?: return null
+        // A sprite cut from a sheet is decoded at full size, so the cut stays sharp.
+        val side = if (crop != null) maxOf(color.width, color.height) else maxSide
+        val pixels = media.decode(color, side) ?: return null
+        var argb = pixels.argb
+        pair.alpha?.let { contents.texture(it) }?.let { media.decode(it, side) }?.let { alpha ->
+            argb = Textures.applyAlpha(argb, alpha.argb, pixels.width, pixels.height, alpha.width, alpha.height)
+        }
+        // Materials do not say reliably whether colours are premultiplied: battle models are,
+        // base models and animated artwork mostly are not. The pixels themselves tell.
+        val premultiplied = pair.premultiplied && looksPremultiplied(argb)
+        if (crop == null) return Pixels(pixels.width, pixels.height, argb, premultiplied)
+        val scale = pixels.width.toFloat() / color.width
+        val x = (crop[0] * scale).toInt().coerceIn(0, pixels.width - 1)
+        val y = (crop[1] * scale).toInt().coerceIn(0, pixels.height - 1)
+        val w = (crop[2] * scale).toInt().coerceIn(1, pixels.width - x)
+        val h = (crop[3] * scale).toInt().coerceIn(1, pixels.height - y)
+        val out = IntArray(w * h)
+        for (row in 0 until h) System.arraycopy(argb, (y + row) * pixels.width + x, out, row * w, w)
+        return Pixels(w, h, out, premultiplied)
+    }
+
+    /**
+     * Whether the colours look multiplied by alpha already: in half-transparent pixels no colour
+     * channel then exceeds alpha, beyond compression noise. Straight-alpha art breaks that rule
+     * all along its edges.
+     */
+    fun looksPremultiplied(argb: IntArray): Boolean {
+        var partial = 0
+        var over = 0
+        val step = maxOf(1, argb.size / 200_000)
+        var i = 0
+        while (i < argb.size) {
+            val p = argb[i]
+            val a = p ushr 24
+            if (a in 17..239) {
+                partial++
+                val m = maxOf((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)
+                if (m > a + 16) over++
+            }
+            i += step
+        }
+        return partial < 50 || over * 25 < partial
+    }
+}
+
+/** Models list Default first, while retaining the bundle's order for their other actions. */
+fun animationNames(spine: LoadedSpine): List<String> {
+    val names = spine.data.animations.map { it.name }
+    return when (spine.entry.role) {
+        SpineRole.FRONT, SpineRole.BACK, SpineRole.BASE, SpineRole.OTHER -> names.sortedBy { !it.equals("Default", true) }
+        else -> names
+    }
+}
+
+/** Battle models start in Idle and base models in Relax; their Default pose is the fallback. */
+fun startAnimation(spine: LoadedSpine): String? {
+    val names = spine.data.animations.map { it.name }
+    val preferred = when (spine.entry.role) {
+        SpineRole.FRONT, SpineRole.BACK, SpineRole.OTHER -> listOf("Idle", "Default")
+        SpineRole.BASE -> listOf("Relax", "Default")
+        else -> emptyList()
+    }
+    preferred.firstNotNullOfOrNull { choice -> names.firstOrNull { it.equals(choice, true) } }?.let { return it }
+    spine.entry.defaultAnimation?.let { choice -> names.firstOrNull { it.equals(choice, true) } }?.let { return it }
+    return listOf("Idle", "Relax", "Default").firstNotNullOfOrNull { choice -> names.firstOrNull { it.equals(choice, true) } } ?: names.firstOrNull()
+}
+
+/** A still of a skeleton's starting pose, cropped to what it covers. */
+object SpineSnapshot {
+    fun render(spine: LoadedSpine, media: ViewerMedia, maxSide: Int): ImageBitmap? {
+        val animator = SpineAnimator(spine.data)
+        animator.play(startAnimation(spine), loop = true, crossfade = false)
+        animator.apply()
+        val mesh = SpineMesh()
+        mesh.build(animator.skeleton, spine.widths, spine.heights)
+        if (mesh.batchCount == 0) return null
+        // What the game's camera shows, where the bundle says; parts waiting off screen stay out.
+        val view = spine.entry.view
+        val minX = if (view != null) maxOf(mesh.minX, view[0]) else mesh.minX
+        val minY = if (view != null) maxOf(mesh.minY, view[1]) else mesh.minY
+        val maxX = if (view != null) minOf(mesh.maxX, view[2]) else mesh.maxX
+        val maxY = if (view != null) minOf(mesh.maxY, view[3]) else mesh.maxY
+        val bw = (maxX - minX).coerceAtLeast(1f)
+        val bh = (maxY - minY).coerceAtLeast(1f)
+        val scale = maxSide / maxOf(bw, bh)
+        val image = ImageBitmap((bw * scale).toInt().coerceAtLeast(1), (bh * scale).toInt().coerceAtLeast(1))
+        val canvas = Canvas(image)
+        canvas.scale(scale, scale)
+        canvas.translate(-minX, -minY)
+        drawSpine(canvas, mesh, spine.pages, media, Path())
+        return image
+    }
+}
+
+/**
+ * Draws the batches of [mesh], each clipped to its polygon where the skeleton clips; [path] is
+ * reused from frame to frame.
+ */
+fun drawSpine(canvas: Canvas, mesh: SpineMesh, pages: List<ImageBitmap?>, media: ViewerMedia, path: Path) {
+    var clip = -1
+    for (i in 0 until mesh.batchCount) {
+        val batch = mesh.batches[i]
+        if (batch.clip != clip) {
+            if (clip >= 0) canvas.restore()
+            clip = batch.clip
+            if (clip >= 0) {
+                val polygon = mesh.clips[clip]
+                val size = mesh.clipSizes[clip]
+                path.reset()
+                path.moveTo(polygon[0], polygon[1])
+                for (k in 2 until size step 2) path.lineTo(polygon[k], polygon[k + 1])
+                path.close()
+                canvas.save()
+                canvas.clipPath(path)
+            }
+        }
+        val page = pages.getOrNull(batch.page) ?: continue
+        media.drawMesh(canvas, page, batch)
+    }
+    if (clip >= 0) canvas.restore()
+}

@@ -73,6 +73,7 @@ kotlin {
             "org/qaqrevival/amr/**/*Models.kt",
             "org/qaqrevival/amr/core/Common.kt",
             "org/qaqrevival/amr/library/ContentTypes.kt",
+            "org/qaqrevival/amr/viewer/BundleViewer.kt",
             "org/qaqrevival/amr/preview/**",
             "androidx/**",
         )
@@ -99,6 +100,13 @@ dependencies {
     implementation(libs.coil.network)
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.navigationevent.compose)
+}
+
+// Bundles for the viewer pages (`-Pamr.samples=<dir>`, files named by game path with `__` for `/`)
+// and pictures of the textures the JVM cannot decode (`-Pamr.textures=<dir>` of `<pathId>.png`).
+tasks.withType<JavaExec>().configureEach {
+    providers.gradleProperty("amr.samples").orNull?.let { systemProperty("amr.samples", it) }
+    providers.gradleProperty("amr.textures").orNull?.let { systemProperty("amr.textures", it) }
 }
 
 compose.desktop {

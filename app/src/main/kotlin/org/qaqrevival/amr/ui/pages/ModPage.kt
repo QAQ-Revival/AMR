@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.ui.pages
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,17 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +44,10 @@ import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.FileKind
+import org.qaqrevival.amr.ui.viewer.FullscreenHost
+import org.qaqrevival.amr.ui.viewer.ContentPager
+import org.qaqrevival.amr.ui.viewer.ModPreview
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
@@ -107,103 +110,108 @@ fun ModPage(id: String) {
         info.files.any { file -> file.logical?.lowercase()?.let { applied.bundles[it] }?.layers?.let { it.size > 1 } == true }
     }
 
-    PageScaffold(
-        title = info.name,
-        // Mods of one import share the name; this says which of them this is.
-        subtitle = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() && it != info.name }.joinToString(" · "),
-        onBack = { navigator.pop() },
-        actions = {
-            TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_rename)) { rename = true }
-            TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), tint = AmrColors.Danger) { delete = true }
-        },
-    ) { padding, modifier ->
-        LazyColumn(modifier = modifier, contentPadding = padding) {
-            if (info.previews.isNotEmpty()) {
-                item("previews") { Previews(mod) }
-            }
-            item("switch") {
-                Section {
-                    SwitchPreference(
-                        checked = mod.enabled,
-                        onCheckedChange = { amr.setEnabled(listOf(id), it) },
-                        title = stringResource(R.string.action_enable),
-                        summary = stringResource(status?.detail ?: R.string.mod_status_off),
-                        enabled = status != ModStatus.UNRESOLVED || mod.enabled,
-                    )
-                    if (mod.enabled && stacked) {
-                        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                stringResource(R.string.mod_priority_summary),
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            AmrButton(stringResource(R.string.mod_priority), { amr.bringToFront(id) })
-                        }
-                    }
+    FullscreenHost {
+        PageScaffold(
+            title = info.name,
+            // Mods of one import share the name; this says which of them this is.
+            subtitle = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() && it != info.name }.joinToString(" · "),
+            onBack = { navigator.pop() },
+            actions = {
+                TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_rename)) { rename = true }
+                TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), tint = AmrColors.Danger) { delete = true }
+            },
+        ) { padding, modifier ->
+            LazyColumn(modifier = modifier, contentPadding = padding) {
+                if (info.files.any { it.kind == FileKind.BUNDLE }) {
+                    // The bundle itself, played and shown; the saved pictures stand in while it is read.
+                    item("preview") { ModPreview(mod) { if (info.previews.isNotEmpty()) Previews(mod) } }
+                } else if (info.previews.isNotEmpty()) {
+                    item("previews") { Previews(mod) }
                 }
-            }
-            if (info.warnings.isNotEmpty()) {
-                item("warnings") {
-                    Section(stringResource(R.string.tag_attention)) {
-                        Column(Modifier.padding(AmrDimens.Card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            info.warnings.forEach { warning ->
-                                Text(warningText(warning), style = MiuixTheme.textStyles.body2, color = AmrColors.Warning)
+                item("switch") {
+                    Section {
+                        SwitchPreference(
+                            checked = mod.enabled,
+                            onCheckedChange = { amr.setEnabled(listOf(id), it) },
+                            title = stringResource(R.string.action_enable),
+                            summary = stringResource(status?.detail ?: R.string.mod_status_off),
+                            enabled = status != ModStatus.UNRESOLVED || mod.enabled,
+                        )
+                        if (mod.enabled && stacked) {
+                            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    stringResource(R.string.mod_priority_summary),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                AmrButton(stringResource(R.string.mod_priority), { amr.bringToFront(id) })
                             }
                         }
                     }
                 }
-            }
-            if (info.characters.isNotEmpty()) {
-                item("operators") {
-                    Section(stringResource(R.string.tab_operators)) {
-                        val separator = listSeparator()
-                        info.characters.forEach { operatorId ->
-                            val op = amr.operator(operatorId)
-                            val outfits = info.skins.filter { it.startsWith(operatorId) }.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }
-                            ArrowPreference(
-                                title = op?.let { operatorName(it) } ?: operatorId,
-                                summary = outfits.joinToString(separator).ifEmpty { null },
-                                startAction = {
-                                    OperatorAvatar(operatorId, op?.name ?: operatorId.substringAfterLast('_'), 40.dp, settings.onlineImages, Modifier.padding(end = 12.dp))
-                                },
-                                onClick = { navigator.push(Route.Operator(operatorId)) },
-                            )
-                        }
-                    }
-                }
-            }
-            item("info") {
-                Section(stringResource(R.string.mod_info)) {
-                    Column(Modifier.padding(vertical = 5.dp)) {
-                        if (status != null || info.tags.isNotEmpty()) {
-                            Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                                Text(stringResource(R.string.mod_type), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(96.dp))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (status != null) StatusTag(status)
-                                    info.tags.forEach { Tag(stringResource(ContentTypes.label(it))) }
+                if (info.warnings.isNotEmpty()) {
+                    item("warnings") {
+                        Section(stringResource(R.string.tag_attention)) {
+                            Column(Modifier.padding(AmrDimens.Card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                info.warnings.forEach { warning ->
+                                    Text(warningText(warning), style = MiuixTheme.textStyles.body2, color = AmrColors.Warning)
                                 }
                             }
                         }
-                        if (info.author.isNotEmpty()) InfoRow(stringResource(R.string.mod_author), info.author)
-                        if (info.source.isNotEmpty()) InfoRow(stringResource(R.string.mod_source), info.source)
-                        InfoRow(stringResource(R.string.mod_imported), remember(info.importedAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.importedAt)) })
-                        InfoRow(stringResource(R.string.mod_size), formatBytes(info.totalSize))
                     }
                 }
-            }
-            item("files") {
-                Section(stringResource(R.string.mod_files, info.files.size)) {
-                    Column(Modifier.padding(vertical = 5.dp)) {
-                        info.files.forEach { file -> FileRow(mod, file, applied) }
+                if (info.characters.isNotEmpty()) {
+                    item("operators") {
+                        Section(stringResource(R.string.tab_operators)) {
+                            val separator = listSeparator()
+                            info.characters.forEach { operatorId ->
+                                val op = amr.operator(operatorId)
+                                val outfits = info.skins.filter { it.startsWith(operatorId) }.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }
+                                ArrowPreference(
+                                    title = op?.let { operatorName(it) } ?: operatorId,
+                                    summary = outfits.joinToString(separator).ifEmpty { null },
+                                    startAction = {
+                                        OperatorAvatar(operatorId, op?.name ?: operatorId.substringAfterLast('_'), 40.dp, settings.onlineImages, Modifier.padding(end = 12.dp))
+                                    },
+                                    onClick = { navigator.push(Route.Operator(operatorId)) },
+                                )
+                            }
+                        }
                     }
                 }
-            }
-            if (info.description.isNotBlank()) {
-                item("description") {
-                    Section(stringResource(R.string.mod_description)) {
-                        Text(info.description.trim(), style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(AmrDimens.Card))
+                item("info") {
+                    Section(stringResource(R.string.mod_info)) {
+                        Column(Modifier.padding(vertical = 5.dp)) {
+                            if (status != null || info.tags.isNotEmpty()) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                                    Text(stringResource(R.string.mod_type), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(96.dp))
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (status != null) StatusTag(status)
+                                        info.tags.forEach { Tag(stringResource(ContentTypes.label(it))) }
+                                    }
+                                }
+                            }
+                            if (info.author.isNotEmpty()) InfoRow(stringResource(R.string.mod_author), info.author)
+                            if (info.source.isNotEmpty()) InfoRow(stringResource(R.string.mod_source), info.source)
+                            InfoRow(stringResource(R.string.mod_imported), remember(info.importedAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.importedAt)) })
+                            InfoRow(stringResource(R.string.mod_size), formatBytes(info.totalSize))
+                        }
+                    }
+                }
+                item("files") {
+                    Section(stringResource(R.string.mod_files, info.files.size)) {
+                        Column(Modifier.padding(vertical = 5.dp)) {
+                            info.files.forEach { file -> FileRow(mod, file, applied) }
+                        }
+                    }
+                }
+                if (info.description.isNotBlank()) {
+                    item("description") {
+                        Section(stringResource(R.string.mod_description)) {
+                            Text(info.description.trim(), style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(AmrDimens.Card))
+                        }
                     }
                 }
             }
@@ -240,22 +248,23 @@ private fun Previews(mod: LibraryMod) {
     val previews = mod.info.previews
     val pager = rememberPagerState(pageCount = { previews.size })
     val shape = RoundedCornerShape(16.dp)
-    // The frame takes the first picture's proportions, within what still leaves room for the page.
-    var ratio by rememberSaveable(mod.id) { mutableFloatStateOf(1.2f) }
-    BoxWithConstraints(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).animateContentSize()) {
+    val ratios = remember(mod.id, previews) { mutableStateMapOf<String, Float>() }
+    BoxWithConstraints(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap)) {
         // Tall artwork may not push the switch off the first screen.
         val limit = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.5f
-        val height = minOf(maxWidth / ratio, limit)
-        HorizontalPager(state = pager, pageSpacing = 10.dp, modifier = Modifier.fillMaxWidth().height(height).clip(shape)) { page ->
+        val width = maxWidth
+        ContentPager(state = pager, pageSpacing = 10.dp, modifier = Modifier.fillMaxWidth().clip(shape), key = { previews[it] }) { page ->
+            val name = previews[page]
+            val height by animateDpAsState(minOf(width / (ratios[name] ?: 1.2f), limit), tween(180), label = "previewImageHeight")
             AsyncImage(
                 model = remember(mod.id, previews[page]) { amr.preview(mod.id, previews[page]) },
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 onSuccess = { state ->
                     val size = state.painter.intrinsicSize
-                    if (page == 0 && size.isSpecified && size.height > 0f) ratio = (size.width / size.height).coerceIn(0.8f, 1.78f)
+                    if (size.isSpecified && size.height > 0f) ratios[name] = (size.width / size.height).coerceIn(0.8f, 1.78f)
                 },
-                modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth().height(height).background(MiuixTheme.colorScheme.surfaceContainer),
             )
         }
         if (previews.size > 1) {

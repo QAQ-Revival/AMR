@@ -52,7 +52,7 @@ class CharacterCatalog(private val context: Context) {
 
     fun operator(id: String): Operator? = byId[id.lowercase()]
 
-    fun skin(id: String): Pair<Operator, Skin>? = skinOwner[id.lowercase()]
+    fun skin(id: String): Pair<Operator, Skin>? = skinOwner.skinByName(id)
 
     /**
      * Skins whose identifiers occur in [texts] (bundle names, container paths, texture names).
