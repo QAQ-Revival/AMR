@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -103,6 +104,11 @@ android {
                 "kotlin-tooling-metadata.json",
             )
         }
+        // AMR ships no native code. These come with Compose (path iteration before Android 14)
+        // and DataStore (multi-process stores); the app uses neither and R8 drops their Java side.
+        jniLibs {
+            excludes += setOf("**/libandroidx.graphics.path.so", "**/libdatastore_shared_counter.so")
+        }
     }
 
     testOptions {
@@ -117,6 +123,18 @@ kotlin {
             "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
             "-Xannotation-default-target=param-property",
         )
+    }
+}
+
+// The APK stays free of native libraries: a dependency that brings one in fails the build.
+tasks.matching { it.name == "packageRelease" || it.name == "packageDebug" }.configureEach {
+    doLast {
+        outputs.files.asFileTree.matching { include("**/*.apk") }.forEach { apk ->
+            ZipFile(apk).use { zip ->
+                val native = zip.entries().asSequence().map { it.name }.filter { it.startsWith("lib/") }.toList()
+                check(native.isEmpty()) { "Native libraries in ${apk.name}: $native" }
+            }
+        }
     }
 }
 
