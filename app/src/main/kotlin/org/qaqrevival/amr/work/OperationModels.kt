@@ -1,6 +1,10 @@
 package org.qaqrevival.amr.work
 
-data class OperationProgress(val title: String, val step: String = "", val done: Int = 0, val total: Int = 0) {
+/**
+ * @param detailed long work (an import) that gets a dialog of its own, which can be put away
+ *   while the work goes on.
+ */
+data class OperationProgress(val title: String, val step: String = "", val done: Int = 0, val total: Int = 0, val detailed: Boolean = false) {
     val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
     val percent: Int get() = (fraction * 100).toInt()
 }
@@ -13,3 +17,9 @@ data class OperationResult(
 )
 
 data class PasswordRequest(val sessionId: String, val archive: String, val wrong: Boolean)
+
+/** Files of an import that are the game's own and were held back, until the user says whether to import them anyway. */
+data class HeldImport(val sessionId: String, val files: List<String>)
+
+/** Picked sources waiting to be imported: what each is called, and the name offered for its mods. */
+data class ImportRequest(val sources: List<String>, val names: List<String>)

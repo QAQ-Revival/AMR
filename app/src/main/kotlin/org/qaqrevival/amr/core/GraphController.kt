@@ -28,7 +28,10 @@ import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.GameStatus
+import org.qaqrevival.amr.library.ImportItem
 import org.qaqrevival.amr.library.ImportSource
+import org.qaqrevival.amr.library.ModImporter
+import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.privileged.AccessManager
 import org.qaqrevival.amr.privileged.AccessMode
@@ -37,6 +40,9 @@ import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.privileged.ShizukuStatus
 import org.qaqrevival.amr.ui.AmrController
 import org.qaqrevival.amr.ui.AppInfo
+import org.qaqrevival.amr.work.AppVisibility
+import org.qaqrevival.amr.work.HeldImport
+import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
@@ -86,6 +92,20 @@ class GraphController(private val graph: AppGraph) : AmrController {
         .filter { it }
         .map { withContext(Dispatchers.IO) { graph.engine.appliedState(graph.games.selectedServer()) } }
         .stateIn(scope, SharingStarted.Eagerly, AppliedState())
+
+    override val held: StateFlow<HeldImport?> get() = graph.operations.held
+    override val redundant: StateFlow<List<LibraryMod>> = graph.library.mods
+        .map { mods -> mods.filter { it.enabled && !it.state.kept && it.info.changesNothing } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    override val absent: StateFlow<List<LibraryMod>> = combine(graph.library.mods, graph.operations.update) { mods, report ->
+        val gone = report?.absent.orEmpty().toSet()
+        if (gone.isEmpty()) emptyList() else mods.filter { it.enabled && !it.state.kept && it.id in gone }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    override val visible: Boolean get() = AppVisibility.visible
+
+    private var pendingImport: List<ImportSource> = emptyList()
+    private val _importRequest = MutableStateFlow<ImportRequest?>(null)
+    override val importRequest: StateFlow<ImportRequest?> = _importRequest.asStateFlow()
 
     private val _notificationsGranted = MutableStateFlow(notificationsAllowed())
     override val notificationsGranted: StateFlow<Boolean> = _notificationsGranted.asStateFlow()
@@ -137,7 +157,35 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override fun importFound(paths: List<String>) {
         graph.operations.clearFound()
-        if (paths.isNotEmpty()) graph.operations.import(paths.map { ImportSource.Remote(it) })
+        offerImport(paths.map { ImportSource.Remote(it) })
+    }
+
+    /** Asks what to call the mods of [sources]; the import starts once that is answered. */
+    fun offerImport(sources: List<ImportSource>) {
+        if (sources.isEmpty()) return
+        scope.launch {
+            val named = withContext(Dispatchers.IO) { sources.map(graph.importer::named) }
+            pendingImport = named
+            _importRequest.value = ImportRequest(named.map { it.name }, named.map(ModImporter::defaultTitle))
+        }
+    }
+
+    override fun confirmImport(names: List<String>) {
+        val sources = pendingImport
+        cancelImport()
+        if (sources.isNotEmpty()) graph.operations.import(sources.mapIndexed { i, source -> ImportItem(source, names.getOrNull(i).orEmpty()) })
+    }
+
+    override fun cancelImport() {
+        pendingImport = emptyList()
+        _importRequest.value = null
+    }
+
+    override fun answerHeld(import: Boolean) = graph.operations.answerHeld(import)
+
+    override fun keep(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        scope.launch { graph.library.setStates(ids.associateWith { { state: ModState -> state.copy(kept = true) } }) }
     }
 
     override fun dismissFound() = graph.operations.clearFound()

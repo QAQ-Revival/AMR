@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity(), GraphController.Host {
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             val name = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { null } ?: "mod"
-            AmrApplication.graph.operations.import(listOf(ImportSource.Folder(uri, name)))
+            controller.offerImport(listOf(ImportSource.Folder(uri, name)))
         }
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity(), GraphController.Host {
     }
 
     private fun import(uris: List<Uri>) {
-        AmrApplication.graph.operations.import(uris.map { ImportSource.Document(it, it.lastPathSegment ?: "mod") })
+        controller.offerImport(uris.map { ImportSource.Document(it, it.lastPathSegment ?: "mod") })
     }
 
     /** Requests from the launcher shortcuts, notifications and the share sheet. */

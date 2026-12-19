@@ -19,6 +19,8 @@ import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.privileged.ShizukuStatus
+import org.qaqrevival.amr.work.HeldImport
+import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
@@ -55,6 +57,16 @@ interface AmrController {
     val progress: StateFlow<OperationProgress?>
     val results: SharedFlow<OperationResult>
     val password: StateFlow<PasswordRequest?>
+    /** What was picked to import, until its mods are named or the import is called off. */
+    val importRequest: StateFlow<ImportRequest?>
+    /** Files the last import held back because they are the game's own, until [answerHeld]. */
+    val held: StateFlow<HeldImport?>
+    /** Switched-on mods that change nothing in the game, until they are kept or deleted. */
+    val redundant: StateFlow<List<LibraryMod>>
+    /** Switched-on mods for a file the current game does not have, until they are kept or deleted. */
+    val absent: StateFlow<List<LibraryMod>>
+    /** Whether the app is on screen; what it would ask is left for the user to open while it is not. */
+    val visible: Boolean
     val found: StateFlow<List<RemoteEntry>?>
     val release: StateFlow<AppRelease?>
     val logs: StateFlow<List<LogEntry>>
@@ -80,6 +92,13 @@ interface AmrController {
     fun pickImport(folder: Boolean)
     fun scanDownloads()
     fun importFound(paths: List<String>)
+    /** Starts the pending import; [names] line up with the request's sources, a blank one keeps the offered name. */
+    fun confirmImport(names: List<String>)
+    fun cancelImport()
+    /** Imports the held files all the same, or lets them go. */
+    fun answerHeld(import: Boolean)
+    /** Keeps mods that were asked about ([redundant], [absent]); they are not asked about again. */
+    fun keep(ids: Collection<String>)
     fun dismissFound()
     fun answerPassword(password: String?)
     fun setEnabled(ids: Collection<String>, enabled: Boolean)

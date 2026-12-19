@@ -46,6 +46,8 @@ class ModLibrary(val root: File, private val stateFile: File) {
                 .getOrDefault(HashMap())
             val infos = root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
                 runCatching { AppJson.decodeFromString(ModInfo.serializer(), File(dir, "mod.json").readText()) }.getOrNull()
+                    // Types follow the game paths, so mods saved under an older set of types read the current one.
+                    ?.let { it.copy(tags = ContentTypes.of(it.files)) }
             }.orEmpty()
             states.keys.retainAll(infos.map { it.id }.toSet())
             publish(infos)
@@ -72,6 +74,19 @@ class ModLibrary(val root: File, private val stateFile: File) {
         mutex.withLock {
             File(dir(info.id), "mod.json").writeTextAtomically(AppJson.encodeToString(ModInfo.serializer(), info))
             publish(currentInfos().filter { it.id != info.id } + info)
+        }
+    }
+
+    /** Writes [info] to disk without listing it yet, so long work survives being cut short; [adopt] lists it. */
+    suspend fun store(info: ModInfo) = withContext(Dispatchers.IO) {
+        File(dir(info.id), "mod.json").writeTextAtomically(AppJson.encodeToString(ModInfo.serializer(), info))
+    }
+
+    /** Lists mods that were [store]d, all at once. */
+    suspend fun adopt(infos: List<ModInfo>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val ids = infos.mapTo(HashSet()) { it.id }
+            publish(currentInfos().filter { it.id !in ids } + infos)
         }
     }
 

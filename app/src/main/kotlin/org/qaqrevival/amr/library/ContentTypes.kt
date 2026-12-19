@@ -1,16 +1,18 @@
 package org.qaqrevival.amr.library
 
-import org.qaqrevival.amr.unity.assets.BundleSummary
-
-/** Content labels shown on mods, derived from the bundle path and what the bundle holds. */
+/**
+ * What a bundle is, told from its game path. The Android client keeps one kind of content per
+ * bundle: an operator's default look in `chararts/`, all of their outfits together in `skinpack/`,
+ * one animated artwork per bundle in `arts/dynchars/`, one voice bundle per language.
+ */
 object ContentTypes {
-    const val ILLUSTRATION = "illustration"
+    const val ORIGINAL = "original"
     const val SKIN = "skin"
     const val DYNAMIC = "dynamic"
+    const val VOICE = "voice"
     const val CHIBI = "chibi"
     const val STORY = "story"
     const val CG = "cg"
-    const val VOICE = "voice"
     const val MUSIC = "music"
     const val SOUND = "sound"
     const val HOME = "home"
@@ -21,17 +23,18 @@ object ContentTypes {
     const val UI = "ui"
     const val OTHER = "other"
 
-    val ALL = listOf(ILLUSTRATION, SKIN, DYNAMIC, CHIBI, STORY, CG, VOICE, MUSIC, SOUND, HOME, NAMECARD, AVATAR, ENEMY, EFFECT, UI, OTHER)
+    /** In the order lists show them. */
+    val ALL = listOf(ORIGINAL, SKIN, DYNAMIC, VOICE, CHIBI, STORY, CG, MUSIC, SOUND, HOME, NAMECARD, AVATAR, ENEMY, EFFECT, UI, OTHER)
 
     @androidx.annotation.StringRes
     fun label(key: String): Int = when (key) {
-        ILLUSTRATION -> org.qaqrevival.amr.R.string.content_illustration
+        ORIGINAL -> org.qaqrevival.amr.R.string.content_original
         SKIN -> org.qaqrevival.amr.R.string.content_skin
         DYNAMIC -> org.qaqrevival.amr.R.string.content_dynamic
+        VOICE -> org.qaqrevival.amr.R.string.content_voice
         CHIBI -> org.qaqrevival.amr.R.string.content_chibi
         STORY -> org.qaqrevival.amr.R.string.content_story
         CG -> org.qaqrevival.amr.R.string.content_cg
-        VOICE -> org.qaqrevival.amr.R.string.content_voice
         MUSIC -> org.qaqrevival.amr.R.string.content_music
         SOUND -> org.qaqrevival.amr.R.string.content_sound
         HOME -> org.qaqrevival.amr.R.string.content_home
@@ -43,43 +46,38 @@ object ContentTypes {
         else -> org.qaqrevival.amr.R.string.content_other
     }
 
-    private val chibiName = Regex("""^(front_|back_|build_)?char_\d+_""", RegexOption.IGNORE_CASE)
-
-    fun classify(logical: String?, summary: BundleSummary?): Set<String> {
+    fun classify(logical: String?): String {
         val path = logical?.lowercase().orEmpty()
-        val out = LinkedHashSet<String>()
-        fun hasIllust() = summary?.containers?.any { it.contains("/illust_") || it.substringAfterLast('/').startsWith("illust_") } == true
-        fun hasChibi() = summary?.textAssets?.any { name ->
-            name.endsWith(".skel", true) || name.endsWith(".atlas", true) || chibiName.containsMatchIn(name)
-        } == true || summary?.textures?.any { it.name.startsWith("build_", true) } == true
-        when {
-            path.startsWith("chararts/") -> {
-                if (hasIllust() || summary == null) out += ILLUSTRATION
-                if (hasChibi()) out += CHIBI
-            }
-            path.startsWith("skinpack/") -> {
-                out += SKIN
-                if (hasIllust()) out += ILLUSTRATION
-                if (hasChibi()) out += CHIBI
-            }
-            path.startsWith("arts/dynchars/effect") -> out += EFFECT
-            path.startsWith("arts/dynchars/") -> out += DYNAMIC
-            path.startsWith("avg/characters/") -> out += STORY
-            path.startsWith("avg/imgs/") || path.startsWith("avg/images/") || path.startsWith("avg/bg/") -> out += CG
-            path.startsWith("audio/") -> out += when {
+        return when {
+            path.startsWith("chararts/") -> ORIGINAL
+            path.startsWith("skinpack/") -> SKIN
+            path.startsWith("arts/dynchars/effect") -> EFFECT
+            path.startsWith("arts/dynchars/") -> DYNAMIC
+            path.startsWith("charpack/") || path.startsWith("npcpack/") -> CHIBI
+            path.startsWith("avg/characters/") -> STORY
+            path.startsWith("avg/imgs/") || path.startsWith("avg/images/") || path.startsWith("avg/bg/") || path.startsWith("avg/backgrounds/") -> CG
+            path.startsWith("audio/") -> when {
                 "/voice" in path -> VOICE
                 "/music" in path || "/bgm" in path -> MUSIC
                 else -> SOUND
             }
-            path.startsWith("arts/ui/homebackground/") -> out += HOME
-            path.startsWith("arts/ui/namecardskin/") -> out += NAMECARD
-            path.startsWith("arts/charavatars/") || path.startsWith("arts/charportraits/") -> out += AVATAR
-            path.startsWith("battle/prefabs/enemies/") -> out += ENEMY
-            path.startsWith("battle/prefabs/effects/") || path.startsWith("refs/fx") || path.startsWith("avg/effects/") -> out += EFFECT
-            path.startsWith("battle/prefabs/") -> out += CHIBI
-            path.startsWith("ui/") || path.startsWith("arts/ui/") || path.startsWith("spritepack/") || path.startsWith("activity/") -> out += UI
-            else -> out += OTHER
+            path.startsWith("arts/ui/homebackground/") || path.startsWith("arts/ui/hometheme/") -> HOME
+            path.startsWith("arts/ui/namecardskin/") -> NAMECARD
+            path.startsWith("arts/charavatars/") || path.startsWith("arts/charportraits/") -> AVATAR
+            path.startsWith("battle/prefabs/enemies/") || path.startsWith("battle/enm_pfb") -> ENEMY
+            path.startsWith("battle/prefabs/effects/") || path.startsWith("refs/fx") || path.startsWith("avg/effects/") -> EFFECT
+            path.startsWith("battle/prefabs/") -> CHIBI
+            path.startsWith("ui/") || path.startsWith("arts/ui/") || path.startsWith("spritepack/") || path.startsWith("activity/") -> UI
+            else -> OTHER
         }
-        return out
+    }
+
+    /** The types of [files], in display order. */
+    fun of(files: List<ModFile>): List<String> = files.map { classify(it.logical) }.distinct().sortedBy { ALL.indexOf(it) }
+
+    /** Folder of a voice bundle (`voice`, `voice_cn`, …), which names its language; null for other bundles. */
+    fun voiceFolder(logical: String?): String? {
+        val parts = logical?.lowercase()?.split('/') ?: return null
+        return parts.dropLast(1).lastOrNull { it.startsWith("voice") }?.takeIf { parts.first() == "audio" }
     }
 }

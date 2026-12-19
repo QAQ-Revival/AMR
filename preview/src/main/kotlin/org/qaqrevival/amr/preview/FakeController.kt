@@ -4,6 +4,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.catalog.Operator
@@ -26,6 +31,8 @@ import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.privileged.ShizukuStatus
 import org.qaqrevival.amr.ui.AmrController
 import org.qaqrevival.amr.ui.AppInfo
+import org.qaqrevival.amr.work.HeldImport
+import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
@@ -101,6 +108,28 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override val progress = MutableStateFlow<OperationProgress?>(null)
     override val results = MutableSharedFlow<OperationResult>(extraBufferCapacity = 8)
     override val password = MutableStateFlow<PasswordRequest?>(null)
+    override val importRequest = MutableStateFlow<ImportRequest?>(null)
+    override val held = MutableStateFlow<HeldImport?>(null)
+    override val redundant: StateFlow<List<LibraryMod>> = mods
+        .map { list -> list.filter { it.enabled && !it.state.kept && it.info.changesNothing } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    override val absent: StateFlow<List<LibraryMod>> = combine(mods, update) { list, report ->
+        val gone = report?.absent.orEmpty().toSet()
+        list.filter { it.enabled && !it.state.kept && it.id in gone }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    override val visible = true
+
+    /** Reports the last [count] switched-on mods as being for files the game no longer has. */
+    fun makeAbsent(count: Int) {
+        val ids = mods.value.filter { it.enabled }.takeLast(count).map { it.id }
+        update.value = UpdateReport(SampleData.VERSION, SampleData.VERSION, false, emptyList(), emptyList(), emptyList(), ids)
+    }
+
+    /** Turns the first [count] switched-on mods into ones that change nothing, as a pack's unmodified files are. */
+    fun makeRedundant(count: Int) {
+        val ids = mods.value.filter { it.enabled }.take(count).mapTo(HashSet()) { it.id }
+        mods.update { list -> list.map { mod -> if (mod.id in ids) mod.copy(info = mod.info.copy(files = mod.info.files.map { it.copy(delta = emptyList()) })) else mod } }
+    }
     override val found = MutableStateFlow<List<RemoteEntry>?>(null)
     override val release = MutableStateFlow<AppRelease?>(null)
     override val logs = MutableStateFlow(if (scenario == Scenario.FRESH) emptyList<LogEntry>() else SampleData.logs)
@@ -117,10 +146,10 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override fun shizukuStatus(): ShizukuStatus = shizuku
 
     /** Runs a pretend operation of [steps] steps, then [finish]. */
-    private fun operate(title: String, steps: Int, message: String, finish: () -> Unit = {}) {
+    private fun operate(title: String, steps: Int, message: String, detailed: Boolean = false, finish: () -> Unit = {}) {
         scope.launch {
             for (step in 0 until steps) {
-                progress.value = OperationProgress(title, "chararts/char_${100 + step}_sample.ab", step, steps)
+                progress.value = OperationProgress(title, "chararts/char_${100 + step}_sample.ab", step, steps, detailed)
                 delay(260)
             }
             finish()
@@ -143,7 +172,33 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     }
 
     override fun pickImport(folder: Boolean) {
-        password.value = PasswordRequest("session", "加密的压缩包.7z", wrong = false)
+        importRequest.value = if (folder) ImportRequest(listOf("制冰机合集"), listOf("制冰机合集")) else ImportRequest(listOf("加密的压缩包.7z"), listOf("加密的压缩包"))
+    }
+
+    override fun confirmImport(names: List<String>) {
+        val request = importRequest.value ?: return
+        importRequest.value = null
+        // The sample archive is the encrypted one, to show the prompt that follows.
+        if (request.sources.any { it.endsWith(".7z") }) {
+            password.value = PasswordRequest("session", request.sources.first(), wrong = false)
+        } else {
+            operate("导入 MOD", 24, "导入 24 个", detailed = true)
+        }
+    }
+
+    override fun cancelImport() {
+        importRequest.value = null
+    }
+
+    override fun answerHeld(import: Boolean) {
+        val files = held.value?.files ?: return
+        held.value = null
+        if (import) operate("导入 MOD", 6, "导入 ${files.size} 个", detailed = true)
+    }
+
+    override fun keep(ids: Collection<String>) {
+        val kept = ids.toSet()
+        mods.update { list -> list.map { if (it.id in kept) it.copy(state = it.state.copy(kept = true)) else it } }
     }
 
     override fun scanDownloads() {
@@ -157,7 +212,8 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     override fun importFound(paths: List<String>) {
         found.value = null
-        if (paths.isNotEmpty()) operate("导入 MOD", 3, "导入 ${paths.size} 个")
+        val names = paths.map { it.substringAfterLast('/') }
+        if (names.isNotEmpty()) importRequest.value = ImportRequest(names, names.map { it.substringBeforeLast('.') })
     }
 
     override fun dismissFound() {

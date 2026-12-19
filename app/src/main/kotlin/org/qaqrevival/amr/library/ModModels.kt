@@ -57,13 +57,19 @@ data class ModInfo(
     val warnings: List<ModWarning> = emptyList(),
     val fingerprint: String = "",
     val note: String = "",
+    /** The import that brought this mod in; everything picked in one go shares it. */
+    val batch: String = "",
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
+
+    /** Every file is known to change no object of the game's: the game's own files, carried along in a pack. */
+    val changesNothing: Boolean get() = files.isNotEmpty() && files.all { it.delta?.isEmpty() == true }
     val unresolved: List<ModFile> get() = files.filter { it.logical == null }
 }
 
+/** @param kept the user chose to keep this mod though it changes nothing, and is not asked again. */
 @Serializable
-data class ModState(val enabled: Boolean = false, val priority: Int = 0, val favorite: Boolean = false)
+data class ModState(val enabled: Boolean = false, val priority: Int = 0, val favorite: Boolean = false, val kept: Boolean = false)
 
 /** A mod with its switch state. */
 data class LibraryMod(val info: ModInfo, val state: ModState) {

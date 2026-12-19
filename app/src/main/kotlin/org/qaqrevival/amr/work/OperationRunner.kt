@@ -22,6 +22,7 @@ import org.qaqrevival.amr.engine.Progress
 import org.qaqrevival.amr.engine.SyncReport
 import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameInstalls
+import org.qaqrevival.amr.library.ImportItem
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.privileged.RemoteEntry
 
@@ -46,6 +47,9 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private val _found = MutableStateFlow<List<RemoteEntry>?>(null)
     val found: StateFlow<List<RemoteEntry>?> = _found.asStateFlow()
 
+    private val _held = MutableStateFlow<HeldImport?>(null)
+    val held: StateFlow<HeldImport?> = _held.asStateFlow()
+
     private val applyRequests = Channel<Unit>(Channel.CONFLATED)
     private val rememberedPasswords = LinkedHashSet<String>()
 
@@ -69,11 +73,11 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    private suspend fun <T> exclusive(title: String, block: suspend (Progress) -> T): T = mutex.withLock {
-        _progress.value = OperationProgress(title)
+    private suspend fun <T> exclusive(title: String, detailed: Boolean = false, block: suspend (Progress) -> T): T = mutex.withLock {
+        _progress.value = OperationProgress(title, detailed = detailed)
         startService()
         try {
-            block(Progress { step, done, total -> _progress.value = OperationProgress(title, step, done, total) })
+            block(Progress { step, done, total -> _progress.value = OperationProgress(title, step, done, total, detailed) })
         } finally {
             _progress.value = null
         }
@@ -145,6 +149,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             if (report.restored.isNotEmpty()) add(q(R.plurals.sync_restored, report.restored.size))
             if (report.written.isEmpty() && report.restored.isEmpty()) add(t(R.string.sync_nothing))
             if (report.conflicts.isNotEmpty()) add(q(R.plurals.sync_conflicts, report.conflicts.size))
+            if (report.skipped.isNotEmpty()) add(q(R.plurals.sync_skipped, report.skipped.size))
             if (report.errors.isNotEmpty()) add(q(R.plurals.sync_errors, report.errors.size))
         }
         return OperationResult(title, parts.joinToString(t(R.string.list_separator)), report.ok, report.errors + report.conflicts + report.skipped)
@@ -178,7 +183,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         val before = graph.engine.check(session, enabled)
         val force = before.overwritten.map { it.lowercase() }.toSet()
         val report = graph.engine.sync(session, enabled, force, progress)
-        _update.value = graph.engine.check(session, enabled)
+        // The run teaches the library what each mod changes, so the mods are read again for the check.
+        _update.value = graph.engine.check(session, graph.library.enabledInOrder())
         Notifications.cancel(context, Notifications.ID_UPDATE)
         return report
     }
@@ -229,12 +235,26 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     }
                 }
                 graph.library.delete(ids)
+                // What the last check said about these mods went with them.
+                val gone = ids.toSet()
+                _update.value = _update.value?.let { it.copy(affectedMods = it.affectedMods - gone, absent = it.absent - gone) }
             }.onSuccess { emit(OperationResult(title, q(R.plurals.deleted_mods, ids.size), true)) }
                 .onFailure { failure(title, it) }
         }
     }
 
-    fun import(sources: List<ImportSource>) = runImport(sources, null, emptyList())
+    fun import(items: List<ImportItem>) = runImport(items, null, emptyList())
+
+    /** Splits mods saved by older versions into one mod per bundle. A library without any is left alone. */
+    fun upgradeLibrary() {
+        scope.launch {
+            if (graph.library.mods.value.none { it.info.files.size > 1 }) return@launch
+            val title = t(R.string.op_upgrade)
+            runCatching { exclusive(title, detailed = true) { progress -> graph.importer.splitLegacy(progress) } }
+                .onSuccess { gained -> if (gained > 0) emit(OperationResult(title, q(R.plurals.upgrade_done, gained), true)) }
+                .onFailure { failure(title, it) }
+        }
+    }
 
     fun answerPassword(password: String?) {
         val request = _password.value ?: return
@@ -247,15 +267,42 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         runImport(emptyList(), request.sessionId, rememberedPasswords.toList())
     }
 
-    private fun runImport(sources: List<ImportSource>, session: String?, passwords: List<String>) {
+    /** Imports the files a finished import held back as the game's own, or lets them go. */
+    fun answerHeld(import: Boolean) {
+        val held = _held.value ?: return
+        _held.value = null
+        if (!import) {
+            graph.importer.discard(held.sessionId)
+            return
+        }
         scope.launch {
             val title = t(R.string.op_import)
             runCatching {
-                exclusive(title) { progress ->
-                    val needsRemote = sources.any { it is ImportSource.Remote }
+                exclusive(title, detailed = true) { progress ->
+                    val game = runCatching { graph.games.session(askPermission = false) }.getOrNull()
+                    graph.importer.importHeld(held.sessionId, game, progress)
+                }
+            }.onSuccess { outcome ->
+                val message = buildList {
+                    if (outcome.imported.isNotEmpty()) add(q(R.plurals.import_imported, outcome.imported.size))
+                    if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
+                }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
+                emit(OperationResult(title, message, outcome.failures.isEmpty(), outcome.failures))
+            }.onFailure { failure(title, it) }
+        }
+    }
+
+    private fun runImport(items: List<ImportItem>, session: String?, passwords: List<String>) {
+        // A new import answers an unanswered question about the last one: those files are let go.
+        if (session == null) _held.value?.let { answerHeld(import = false) }
+        scope.launch {
+            val title = t(R.string.op_import)
+            runCatching {
+                exclusive(title, detailed = true) { progress ->
+                    val needsRemote = items.any { it.source is ImportSource.Remote }
                     val game = runCatching { graph.games.session(askPermission = needsRemote) }.getOrNull()
                     val remote = game?.fs ?: if (needsRemote) graph.games.remote() else null
-                    graph.importer.import(sources, remote, game, passwords + rememberedPasswords, session, progress)
+                    graph.importer.import(items, remote, game, passwords + rememberedPasswords, session, progress)
                 }
             }.onSuccess { outcome ->
                 if (outcome.passwordFor != null && outcome.sessionId != null) {
@@ -264,10 +311,14 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 }
                 val message = buildList {
                     if (outcome.imported.isNotEmpty()) add(q(R.plurals.import_imported, outcome.imported.size))
+                    if (outcome.identical.isNotEmpty()) add(q(R.plurals.import_identical, outcome.identical.size))
                     if (outcome.duplicates.isNotEmpty()) add(q(R.plurals.import_duplicates, outcome.duplicates.size))
                     if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
                 }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
-                emit(OperationResult(title, message, outcome.imported.isNotEmpty(), outcome.failures + outcome.duplicates))
+                // Holding back the game's own files is no failure; the question about them follows.
+                val fine = outcome.imported.isNotEmpty() || (outcome.identical.isNotEmpty() && outcome.failures.isEmpty())
+                emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates))
+                if (outcome.identical.isNotEmpty() && outcome.sessionId != null) _held.value = HeldImport(outcome.sessionId, outcome.identical)
             }.onFailure { failure(title, it) }
         }
     }

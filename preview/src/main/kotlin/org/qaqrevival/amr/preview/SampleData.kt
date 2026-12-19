@@ -46,45 +46,11 @@ object SampleData {
     )
     private val authors = listOf("夜航船", "Kuro", "白面鸮的咖啡", "", "Sora_Mods", "鱼丸", "")
 
-    /** Mods with their pictures written under [dir]. */
+    /** Mods with their pictures written under [dir]: every bundle a mod, grouped into the imports that brought them. */
     fun mods(dir: File): List<LibraryMod> {
         val byId = operators.associateBy { it.id }
         val out = ArrayList<LibraryMod>()
         var index = 0
-        fun add(
-            name: String,
-            characters: List<String> = emptyList(),
-            skins: List<String> = emptyList(),
-            tags: List<String>,
-            files: List<ModFile>,
-            previews: Int = 1,
-            enabled: Boolean = false,
-            warnings: List<ModWarning> = emptyList(),
-            description: String = "",
-            label: String = name,
-        ) {
-            val id = "mod%03d".format(index)
-            val names = (0 until previews).map { "p$it.jpg" }
-            names.forEachIndexed { n, file -> writePicture(File(dir, "$id/previews/$file"), label, index * 3 + n, wide = (index + n) % 4 == 3) }
-            out += LibraryMod(
-                ModInfo(
-                    id = id,
-                    name = name,
-                    author = authors[index % authors.size],
-                    description = description,
-                    source = "$name.zip",
-                    importedAt = now - index * DAY / 3,
-                    characters = characters,
-                    skins = skins,
-                    tags = tags,
-                    files = files,
-                    previews = names,
-                    warnings = warnings,
-                ),
-                ModState(enabled = enabled, priority = index),
-            )
-            index++
-        }
         fun bundle(logical: String?, size: Long, changed: Int = 6, added: Int = 0) = ModFile(
             path = (logical ?: "unknown_$index.ab").substringAfterLast('/'),
             logical = logical,
@@ -94,73 +60,88 @@ object SampleData {
             added = added,
             origin = "mod/${(logical ?: "unknown.ab").substringAfterLast('/')}",
         )
+        fun add(
+            name: String,
+            batch: String,
+            age: Long,
+            files: List<ModFile>,
+            characters: List<String> = emptyList(),
+            skins: List<String> = emptyList(),
+            previews: Int = 1,
+            enabled: Boolean = false,
+            warnings: List<ModWarning> = emptyList(),
+            description: String = "",
+            author: String = "",
+            label: String = name,
+            source: String = "$name.zip",
+        ) {
+            val id = "mod%03d".format(index)
+            val names = (0 until previews).map { "p$it.jpg" }
+            names.forEachIndexed { n, file -> writePicture(File(dir, "$id/previews/$file"), label, index * 3 + n, wide = (index + n) % 4 == 3) }
+            out += LibraryMod(
+                ModInfo(
+                    id = id,
+                    name = name,
+                    author = author,
+                    description = description,
+                    source = source,
+                    importedAt = now - age - index * 1000L,
+                    characters = characters,
+                    skins = skins,
+                    tags = ContentTypes.of(files),
+                    files = files,
+                    previews = names,
+                    warnings = warnings,
+                    batch = batch,
+                ),
+                ModState(enabled = enabled, priority = index),
+            )
+            index++
+        }
 
-        featured.mapNotNull { byId[it] }.forEachIndexed { i, op ->
-            val outfit = op.skins.filter { !it.isDefault }.getOrNull(i % 3)
-            if (outfit != null) {
+        // A pack: one import, one name, a mod per bundle.
+        val pack = "制冰机合集"
+        featured.take(9).mapNotNull { byId[it] }.forEachIndexed { i, op ->
+            add(pack, "pack", DAY / 3, listOf(bundle("chararts/${op.id}.ab", 6_100_000L + i * 212_000, 3)), listOf(op.id), enabled = i % 4 == 0, label = op.name, author = "制冰机")
+            if (i % 3 != 2) {
+                add(pack, "pack", DAY / 3, listOf(bundle("skinpack/${op.id}.ab", 18_400_000L + i * 731_000, 9)), listOf(op.id), enabled = i % 3 == 0, label = op.name, author = "制冰机")
+            }
+            val outfit = op.skins.firstOrNull { !it.isDefault }
+            if (outfit != null && i % 2 == 0) {
                 add(
-                    name = "${op.name}「${outfit.name}」动态立绘重绘",
-                    characters = listOf(op.id),
-                    skins = listOf(outfit.id),
-                    tags = listOf(ContentTypes.SKIN, ContentTypes.DYNAMIC),
-                    files = listOf(bundle("skinpack/${op.id}.ab", 18_400_000L + i * 731_000, 9), bundle("arts/dynchars/${op.id}_${outfit.id.substringAfter('@').replace('#', '_')}.ab", 9_200_000L, 4, 2)),
-                    previews = 1 + i % 3,
-                    enabled = i % 3 == 0,
-                    label = op.name,
-                    description = if (i == 0) "替换皮肤立绘与动态立绘，小人未改动。\n使用前请先在游戏内下载该皮肤的资源。" else "",
+                    pack, "pack", DAY / 3,
+                    listOf(bundle("arts/dynchars/${outfit.id.replace('@', '_')}.ab", 9_200_000L, 4, 2)),
+                    listOf(op.id), listOf(outfit.id), label = op.name, author = "制冰机",
+                    warnings = if (i == 4) listOf(ModWarning(ModWarning.NO_CHANGE, "${op.id}.ab")) else emptyList(),
                 )
             }
-            add(
-                name = "${op.name} 精二立绘 高清重制",
-                characters = listOf(op.id),
-                tags = listOf(ContentTypes.ILLUSTRATION) + if (i % 4 == 0) listOf(ContentTypes.CHIBI) else emptyList(),
-                files = listOf(bundle("chararts/${op.id}.ab", 6_100_000L + i * 212_000, 3)),
-                previews = if (i % 5 == 4) 0 else 1,
-                enabled = i % 4 == 1,
-                label = op.name,
-                warnings = if (i == 5) listOf(ModWarning(ModWarning.NO_CHANGE, "${op.id}.ab")) else emptyList(),
-            )
+            if (i < 3) add(pack, "pack", DAY / 3, listOf(bundle("audio/sound_beta_2/voice_cn/${op.id}.ab", 2_300_000L, 40)), listOf(op.id), previews = 0, enabled = i == 0, author = "制冰机")
         }
+        add(pack, "pack", DAY / 3, listOf(bundle("arts/charavatars/avatar_hub.ab", 12_000_000L, 31)), previews = 1, label = "头像", author = "制冰机")
+        add(pack, "pack", DAY / 3, listOf(bundle("arts/ui/hometheme/common.ab", 22_000_000L, 5)), enabled = true, label = "深海", author = "制冰机")
+
+        // An outfit redraw: two bundles, so two mods under one name.
         byId["char_002_amiya"]?.let { op ->
-            add(
-                name = "阿米娅 立绘替换（另一版）",
-                characters = listOf(op.id),
-                tags = listOf(ContentTypes.ILLUSTRATION),
-                files = listOf(bundle("chararts/${op.id}.ab", 5_900_000L, 2)),
-                enabled = true,
-                label = op.name,
-            )
+            val outfit = op.skins.firstOrNull { !it.isDefault }
+            val name = "阿米娅${outfit?.let { "「${it.name}」" }.orEmpty()}重绘"
+            add(name, "amiya", 2 * DAY, listOf(bundle("skinpack/${op.id}.ab", 17_900_000L, 7)), listOf(op.id), enabled = true, label = op.name, author = "夜航船",
+                description = "替换皮肤立绘与动态立绘，小人未改动。\n使用前请先在游戏内下载该皮肤的资源。", previews = 2)
+            if (outfit != null) {
+                add(name, "amiya", 2 * DAY, listOf(bundle("arts/dynchars/${outfit.id.replace('@', '_')}.ab", 8_800_000L, 4, 2)), listOf(op.id), listOf(outfit.id), enabled = true, label = op.name, author = "夜航船")
+            }
+        }
+        // Loose files, each its own import.
+        featured.drop(9).take(4).mapNotNull { byId[it] }.forEachIndexed { i, op ->
+            add("${op.name} 精二立绘 高清重制", "single$i", (4 + i) * DAY, listOf(bundle("chararts/${op.id}.ab", 6_100_000L + i * 212_000, 3)), listOf(op.id), enabled = i == 1, label = op.name, author = authors[i % authors.size], source = "${op.id}.ab")
         }
         add(
-            name = "罗德岛主界面 · 深海主题",
-            tags = listOf(ContentTypes.HOME, ContentTypes.UI),
-            files = listOf(bundle("arts/ui/homebackground/wrapper/bg_rhodes_day.ab", 22_000_000L, 5), bundle("ui/main_menu.ab", 3_400_000L, 12)),
-            previews = 2,
-            enabled = true,
-            label = "深海",
+            "Windows 版干员立绘包（平台不符）", "pc", 9 * DAY, listOf(bundle("chararts/char_103_angel.ab", 7_700_000L, 3)), listOfNotNull(byId["char_103_angel"]?.id),
+            warnings = listOf(ModWarning(ModWarning.PLATFORM, "char_103_angel.ab", "Windows")), label = "PC",
         )
-        add(
-            name = "生于黑夜 剧情 CG 高清化",
-            tags = listOf(ContentTypes.CG),
-            files = List(6) { bundle("avg/imgs/avg_32_${it + 1}.ab", 4_100_000L + it * 90_000, 1) },
-            label = "CG",
-        )
-        add(
-            name = "Windows 版干员立绘包（平台不符）",
-            characters = listOfNotNull(byId["char_103_angel"]?.id),
-            tags = listOf(ContentTypes.ILLUSTRATION),
-            files = listOf(bundle("chararts/char_103_angel.ab", 7_700_000L, 3)),
-            warnings = listOf(ModWarning(ModWarning.PLATFORM, "char_103_angel.ab", "Windows")),
-            label = "PC",
-        )
-        add(
-            name = "unknown_pack_2024",
-            tags = listOf(ContentTypes.OTHER),
-            files = listOf(bundle(null, 1_200_000L)),
-            previews = 0,
-            warnings = listOf(ModWarning(ModWarning.UNRESOLVED, "unknown_pack.ab")),
-        )
-        return out
+        // From before imports were recorded: several bundles in one mod, no import to belong to.
+        add("生于黑夜 剧情 CG 高清化", "", 12 * DAY, List(6) { bundle("avg/imgs/avg_32_${it + 1}.ab", 4_100_000L + it * 90_000, 1) }, label = "CG", author = "Kuro")
+        add("unknown_pack_2024", "unknown", 14 * DAY, listOf(bundle(null, 1_200_000L)), previews = 0, warnings = listOf(ModWarning(ModWarning.UNRESOLVED, "unknown_pack.ab")))
+        return out.sortedByDescending { it.info.importedAt }
     }
 
     /** What the game would hold for the enabled [mods]. */
