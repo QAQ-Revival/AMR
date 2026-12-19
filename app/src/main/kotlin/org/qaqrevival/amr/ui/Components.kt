@@ -10,42 +10,50 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -58,31 +66,51 @@ import org.qaqrevival.amr.library.LibraryMod
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
-import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /** Backdrop of everything below the dialogs and sheets, or null when glass is off. */
 val LocalRootBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+
+/** Backdrop of the page's own content, for glass that a row of the page opens over it. */
+val LocalPageBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 
 @Composable
 fun symbol(symbol: VariableSymbol): ImageVector = remember(symbol) { symbol.toImageVector() }
@@ -98,11 +126,16 @@ fun <T : Any> rememberLast(value: T?): T? {
 
 // ---- page frame ----------------------------------------------------------------------------------
 
+/** A search a page offers from its top bar: [results] lists what matches the typed query. */
+class PageSearch(val hint: String, val results: LazyListScope.(query: String) -> Unit)
+
 /**
  * Page with a collapsing glass top bar. [body] gets the content padding and the modifier that
  * wires scrolling, overscroll and background sampling; apply both to the page's lazy container.
  *
  * @param main a tab page, which leaves room for the floating navigation bar.
+ * @param search adds a search button that opens the glass search over the whole page.
+ * @param menu adds a "more" button after [actions] that opens these entries as a glass menu.
  * @param pinned content kept below the title while the page scrolls.
  * @param floating a bar floating above the bottom of the page; it gets the page backdrop to sample.
  */
@@ -114,6 +147,8 @@ fun PageScaffold(
     onBack: (() -> Unit)? = null,
     main: Boolean = false,
     extraBottom: Dp = 0.dp,
+    search: PageSearch? = null,
+    menu: List<DropdownItem> = emptyList(),
     actions: @Composable RowScope.() -> Unit = {},
     pinned: @Composable () -> Unit = {},
     floating: @Composable (LayerBackdrop?) -> Unit = {},
@@ -121,37 +156,101 @@ fun PageScaffold(
 ) {
     val backdrop = rememberPageBackdrop()
     val scrollBehavior = MiuixScrollBehavior()
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            GlassTopAppBar(
-                title = title,
-                subtitle = subtitle,
-                backdrop = backdrop,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = {
-                    if (onBack != null) TopBarButton(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.action_back), onClick = onBack)
-                },
-                actions = actions,
-                bottomContent = pinned,
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val barAlpha = rememberGlassSearchBarAlpha(searching)
+    var menuOpen by remember { mutableStateOf(false) }
+    val menuAnchor = rememberGlassPopupAnchor()
+    val moreIcon = symbol(MiuixIcons.Symbol.More)
+    val moreLabel = stringResource(R.string.action_more)
+    if (main) {
+        // The search covers the whole page, the tabs included.
+        val chrome = LocalMainChrome.current
+        DisposableEffect(searching) {
+            chrome.searching = searching
+            onDispose { chrome.searching = false }
+        }
+    }
+    Box(modifier) {
+        Scaffold(
+            topBar = {
+                GlassTopAppBar(
+                    title = title,
+                    subtitle = subtitle,
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
+                    modifier = Modifier.glassSearchBarTransition(searching, blurEnabled = backdrop != null) { barAlpha.value },
+                    navigationIcon = {
+                        if (onBack != null) TopBarButton(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.action_back), onClick = onBack)
+                    },
+                    actions = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (search != null) TopBarButton(MiuixIcons.Symbol.Search, stringResource(R.string.action_search)) { searching = true }
+                            actions()
+                            if (menu.isNotEmpty()) {
+                                GlassIconButton(
+                                    onClick = { menuOpen = true },
+                                    modifier = Modifier.glassPopupAnchor(menuAnchor, GlassTopAppBarDefaults.ButtonSize / 2),
+                                ) {
+                                    Icon(moreIcon, contentDescription = moreLabel, tint = MiuixTheme.colorScheme.onBackground, modifier = Modifier.glassPopupAnchorContent(menuAnchor))
+                                }
+                            }
+                        }
+                    },
+                    bottomContent = pinned,
+                )
+            },
+            floatingToolbar = { floating(backdrop) },
+        ) { padding ->
+            val direction = LocalLayoutDirection.current
+            val content = PaddingValues(
+                start = padding.calculateStartPadding(direction),
+                top = padding.calculateTopPadding(),
+                end = padding.calculateEndPadding(direction),
+                bottom = padding.calculateBottomPadding() + (if (main) AmrDimens.NavBar else 0.dp) + extraBottom + 16.dp,
             )
-        },
-        floatingToolbar = { floating(backdrop) },
-    ) { padding ->
-        val direction = LocalLayoutDirection.current
-        val content = PaddingValues(
-            start = padding.calculateStartPadding(direction),
-            top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(direction),
-            bottom = padding.calculateBottomPadding() + (if (main) AmrDimens.NavBar else 0.dp) + extraBottom + 16.dp,
-        )
-        val scrolling = Modifier
-            .fillMaxSize()
-            .overScrollVertical()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
-            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-            .background(MiuixTheme.colorScheme.surface)
-        body(content, scrolling)
+            val scrolling = Modifier
+                .fillMaxSize()
+                .overScrollVertical()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                .background(MiuixTheme.colorScheme.surface)
+            CompositionLocalProvider(LocalPageBackdrop provides backdrop) { body(content, scrolling) }
+        }
+        if (menu.isNotEmpty()) {
+            GlassIconDropdownMenu(
+                show = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                anchor = menuAnchor,
+                anchorContent = { Icon(moreIcon, contentDescription = null, tint = MiuixTheme.colorScheme.onBackground) },
+                entries = listOf(DropdownEntry(menu)),
+                backdrop = backdrop,
+                collapseOnSelection = true,
+            )
+        }
+        if (search != null) {
+            val results = rememberLazyListState()
+            GlassSearchOverlay(
+                expanded = searching,
+                onDismissRequest = { searching = false },
+                label = search.hint,
+                scrollOffset = { if (results.firstVisibleItemIndex > 0) Float.MAX_VALUE else results.firstVisibleItemScrollOffset.toFloat() },
+                blurEnabled = backdrop != null,
+            ) { query ->
+                // The overlay lays its input over the top of this column.
+                val bar = GlassSearchOverlayDefaults.BarHeight + GlassSearchOverlayDefaults.VerticalPadding * 2
+                LazyColumn(
+                    state = results,
+                    modifier = Modifier.fillMaxSize().overScrollVertical(),
+                    contentPadding = PaddingValues(
+                        top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + bar + 8.dp,
+                        bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    search.results(this, query)
+                }
+            }
+        }
     }
 }
 
@@ -165,6 +264,28 @@ fun TopBarButton(
     GlassIconButton(onClick = onClick) {
         Icon(symbol(icon), contentDescription = label, tint = tint)
     }
+}
+
+/**
+ * Glass pill tabs across the page, for the filters a page pins under its title.
+ *
+ * @param neutral the quieter set, for a second row under an accented one.
+ */
+@Composable
+fun PageTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, neutral: Boolean = false) {
+    GlassScrollableTabRow(
+        tabs = tabs,
+        selectedIndex = selected.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
+        onSelect = onSelect,
+        // Inside the top bar the bar's own backdrop is used.
+        backdrop = null,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = AmrDimens.Page),
+        height = if (neutral) GlassTabRowDefaults.NeutralHeight else GlassTabRowDefaults.Height,
+        tabGap = 8.dp,
+        minTabWidth = 56.dp,
+        colors = if (neutral) GlassTabRowDefaults.neutralColors() else GlassTabRowDefaults.primaryColors(),
+    )
 }
 
 // ---- cards and rows ------------------------------------------------------------------------------
@@ -208,6 +329,7 @@ fun AmrButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     icon: VariableSymbol? = null,
+    tint: Color = Color.Unspecified,
 ) {
     Button(
         onClick = onClick,
@@ -217,47 +339,14 @@ fun AmrButton(
         insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     ) {
         if (icon != null) {
-            Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(20.dp), tint = if (tint.isSpecified) tint else LocalContentColor.current)
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = tint)
     }
 }
 
-// ---- chips and tags ------------------------------------------------------------------------------
-
-@Composable
-fun FilterChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val scheme = MiuixTheme.colorScheme
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(if (selected) scheme.primary else scheme.surfaceContainer)
-            .clickable(onClick = onClick)
-            .heightIn(min = 34.dp)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = if (selected) scheme.onPrimary else scheme.onSurfaceSecondary,
-            maxLines = 1,
-        )
-    }
-}
-
-/** A horizontally scrolling row of chips aligned with the page's cards. */
-@Composable
-fun ChipRow(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = AmrDimens.Page),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        content = content,
-    )
-}
+// ---- tags ------------------------------------------------------------------------------------------
 
 @Composable
 fun Tag(text: String, modifier: Modifier = Modifier, color: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary) {
@@ -281,7 +370,7 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
 
 // ---- pictures ------------------------------------------------------------------------------------
 
-/** First stored picture of a mod over a neutral placeholder. */
+/** First stored picture of a mod; without one (voices, sounds) its operator's portrait, over an icon of its type. */
 @Composable
 fun ModThumbnail(mod: LibraryMod, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
     val amr = LocalAmr.current
@@ -290,7 +379,7 @@ fun ModThumbnail(mod: LibraryMod, modifier: Modifier = Modifier, corner: Dp = 12
         modifier.clip(RoundedCornerShape(corner)).background(MiuixTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(symbol(MiuixIcons.Symbol.Image), contentDescription = null, modifier = Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceContainerHigh)
+        Icon(symbol(typeIcon(mod.info.tags.firstOrNull())), contentDescription = null, modifier = Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceContainerHigh)
         if (preview != null) {
             AsyncImage(
                 model = remember(mod.id, preview) { amr.preview(mod.id, preview) },
@@ -299,6 +388,11 @@ fun ModThumbnail(mod: LibraryMod, modifier: Modifier = Modifier, corner: Dp = 12
                 alignment = Alignment.TopCenter,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else {
+            val operator = mod.info.characters.singleOrNull()
+            if (operator != null && amr.settings.collectAsState().value.onlineImages) {
+                AsyncImage(model = remember(operator) { OperatorImages.avatarUrl(operator) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
         }
     }
 }
@@ -351,50 +445,99 @@ fun EmptyState(
     }
 }
 
-// ---- input ---------------------------------------------------------------------------------------
+// ---- actions -------------------------------------------------------------------------------------
 
-/** Capsule search field; the page filters by [state]'s text as the user types. */
+enum class ActionTone { Neutral, Primary, Danger }
+
+/**
+ * An action that sits next to what it acts on: a small pill, so a list of them does not outweigh
+ * the content, with a 48 dp touch target. Big buttons are kept for a page's main action and the
+ * buttons of dialogs.
+ */
 @Composable
-fun SearchField(state: TextFieldState, hint: String, modifier: Modifier = Modifier) {
+fun InlineAction(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: VariableSymbol? = null,
+    enabled: Boolean = true,
+    tone: ActionTone = ActionTone.Neutral,
+) {
     val scheme = MiuixTheme.colorScheme
-    val focus = LocalFocusManager.current
-    BasicTextField(
-        state = state,
-        modifier = modifier.fillMaxWidth(),
-        lineLimits = TextFieldLineLimits.SingleLine,
-        textStyle = MiuixTheme.textStyles.body1.copy(color = scheme.onSurface),
-        cursorBrush = SolidColor(scheme.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        onKeyboardAction = { focus.clearFocus() },
-        decorator = { field ->
-            Row(
-                Modifier.clip(CircleShape).background(scheme.surfaceContainer).height(44.dp).padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(symbol(MiuixIcons.Symbol.Search), contentDescription = null, modifier = Modifier.size(20.dp), tint = scheme.onSurfaceVariantActions)
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (state.text.isEmpty()) {
-                        Text(hint, style = MiuixTheme.textStyles.body1, color = scheme.onSurfaceVariantActions, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    field()
-                }
-                if (state.text.isNotEmpty()) {
-                    Box(
-                        Modifier.size(36.dp).clip(CircleShape).clickable { state.clearText() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(symbol(MiuixIcons.Symbol.SearchBoxClear), contentDescription = stringResource(R.string.action_clear_search), modifier = Modifier.size(20.dp), tint = scheme.onSurfaceVariantActions)
-                    }
-                } else {
-                    Spacer(Modifier.width(8.dp))
-                }
-            }
-        },
-    )
+    val accent = when (tone) {
+        ActionTone.Neutral -> scheme.onSurface
+        ActionTone.Primary -> scheme.primary
+        ActionTone.Danger -> AmrColors.Danger
+    }
+    val content = if (enabled) accent else accent.copy(alpha = 0.38f)
+    val container = when (tone) {
+        ActionTone.Neutral -> scheme.onSurface.copy(alpha = 0.06f)
+        else -> accent.copy(alpha = if (enabled) 0.12f else 0.06f)
+    }
+    Box(
+        modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.heightIn(min = 32.dp).clip(CircleShape).background(container).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (icon != null) Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(16.dp), tint = content)
+            Text(text, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
-// ---- dialogs -------------------------------------------------------------------------------------
+// ---- dialogs and sheets ----------------------------------------------------------------------------
+
+/**
+ * A dialog for a question or a short form. It never scrolls: what is too long for it belongs in a
+ * sheet, or in a short preview such as [PreviewLines].
+ *
+ * @param dismiss the label of the quiet button; null for none.
+ * @param confirm the label of the button that stands out; null for none.
+ */
+@Composable
+fun AmrDialog(
+    show: Boolean,
+    title: String?,
+    onDismissRequest: () -> Unit,
+    summary: String? = null,
+    dismiss: String? = null,
+    confirm: String? = null,
+    danger: Boolean = false,
+    confirmEnabled: Boolean = true,
+    onDismissAction: () -> Unit = onDismissRequest,
+    onConfirm: () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
+    GlassDialog(onDismissRequest = onDismissRequest, show = show, backdrop = LocalRootBackdrop.current, title = title, summary = summary) {
+        Column(Modifier.fillMaxWidth()) {
+            content()
+            if (dismiss != null || confirm != null) {
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (dismiss != null) {
+                        GlassDialogButton(onClick = onDismissAction, modifier = Modifier.weight(1f)) { DialogLabel(dismiss) }
+                    }
+                    if (confirm != null) {
+                        GlassDialogButton(
+                            onClick = onConfirm,
+                            enabled = confirmEnabled,
+                            modifier = Modifier.weight(1f),
+                            role = if (danger) GlassDialogButtonRole.Destructive else GlassDialogButtonRole.Primary,
+                        ) { DialogLabel(confirm) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogLabel(text: String) {
+    Text(text, style = MiuixTheme.textStyles.button, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
 @Composable
 fun ConfirmDialog(
@@ -406,16 +549,16 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    GlassDialog(onDismissRequest = onDismiss, show = show, backdrop = LocalRootBackdrop.current, title = title, summary = message) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_cancel)) }
-            GlassDialogButton(
-                onClick = { onDismiss(); onConfirm() },
-                modifier = Modifier.weight(1f),
-                role = if (danger) GlassDialogButtonRole.Destructive else GlassDialogButtonRole.Primary,
-            ) { Text(confirm) }
-        }
-    }
+    AmrDialog(
+        show = show,
+        title = title,
+        summary = message,
+        onDismissRequest = onDismiss,
+        dismiss = stringResource(R.string.action_cancel),
+        confirm = confirm,
+        danger = danger,
+        onConfirm = { onDismiss(); onConfirm() },
+    )
 }
 
 @Composable
@@ -425,6 +568,7 @@ fun InputDialog(
     label: String,
     initial: String = "",
     summary: String? = null,
+    confirm: String = stringResource(R.string.action_ok),
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -432,19 +576,77 @@ fun InputDialog(
     LaunchedEffect(show, initial) {
         if (show) state.edit { replace(0, length, initial) }
     }
-    GlassDialog(onDismissRequest = onDismiss, show = show, backdrop = LocalRootBackdrop.current, title = title, summary = summary) {
-        Column {
-            TextField(state = state, label = label, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_cancel)) }
-                GlassDialogButton(
-                    onClick = { onConfirm(state.text.toString()) },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Primary,
-                ) { Text(stringResource(R.string.action_ok)) }
-            }
+    AmrDialog(
+        show = show,
+        title = title,
+        summary = summary,
+        onDismissRequest = onDismiss,
+        dismiss = stringResource(R.string.action_cancel),
+        confirm = confirm,
+        onConfirm = { onConfirm(state.text.toString()) },
+    ) {
+        GlassTextField(state = state, label = label, lineLimits = TextFieldLineLimits.SingleLine, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/**
+ * The first few of [lines] as small print, and how many more there are: what a dialog shows of a
+ * list, so it stays short and never scrolls.
+ */
+@Composable
+fun PreviewLines(lines: List<String>, modifier: Modifier = Modifier, max: Int = 3) {
+    if (lines.isEmpty()) return
+    val scheme = MiuixTheme.colorScheme
+    val shown = if (lines.size > max) lines.take(max - 1) else lines
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(scheme.onSurface.copy(alpha = 0.05f)).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        shown.forEach { line ->
+            Text(line, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
+        if (lines.size > shown.size) {
+            Text(stringResource(R.string.list_more, lines.size - shown.size), style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary)
+        }
+    }
+}
+
+/**
+ * A sheet for lists and longer forms, which need more room than a dialog. Closing and confirming
+ * sit beside the title, so the list keeps the height.
+ *
+ * @param confirm what the tick beside the title does, for its description; null for no tick.
+ */
+@Composable
+fun AmrSheet(
+    show: Boolean,
+    title: String,
+    onDismissRequest: () -> Unit,
+    confirm: String? = null,
+    confirmEnabled: Boolean = true,
+    onConfirm: () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    GlassBottomSheet(
+        onDismissRequest = onDismissRequest,
+        show = show,
+        backdrop = LocalRootBackdrop.current,
+        title = title,
+        startAction = {
+            IconButton(onClick = onDismissRequest) {
+                Icon(symbol(MiuixIcons.Symbol.Close1), contentDescription = stringResource(R.string.action_cancel), tint = scheme.onSurface)
+            }
+        },
+        endAction = confirm?.let { label ->
+            {
+                IconButton(onClick = onConfirm, enabled = confirmEnabled) {
+                    Icon(symbol(MiuixIcons.Symbol.Ok), contentDescription = label, tint = if (confirmEnabled) scheme.primary else scheme.onSurface.copy(alpha = 0.38f))
+                }
+            }
+        },
+    ) { _ ->
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp), content = content)
     }
 }
 

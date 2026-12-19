@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,18 +31,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.isNewerVersion
 import org.qaqrevival.amr.game.GameStatus
-import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.privileged.AccessState
+import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.ImportBatch
+import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.LocalNavigator
@@ -52,21 +58,28 @@ import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.StatusDot
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.batchTitle
+import org.qaqrevival.amr.ui.dateTime
+import org.qaqrevival.amr.ui.importBatches
 import org.qaqrevival.amr.ui.symbol
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Import
-import top.yukonga.miuix.kmp.icon.symbol.Key
+import top.yukonga.miuix.kmp.icon.symbol.Lock
+import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.Notifications
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.icon.symbol.Repair1
-import top.yukonga.miuix.kmp.icon.symbol.Scan
+import top.yukonga.miuix.kmp.icon.symbol.Repair2
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Update
+import top.yukonga.miuix.kmp.icon.symbol.Waiting
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
@@ -84,14 +97,50 @@ fun HomePage() {
     val applied by amr.applied.collectAsState()
     val release by amr.release.collectAsState()
     val notifications by amr.notificationsGranted.collectAsState()
+    val held by amr.held.collectAsState()
+    val redundant by amr.redundant.collectAsState()
+    val absent by amr.absent.collectAsState()
     val busy = progress != null
     val enabledCount = remember(mods) { mods.count { it.enabled } }
+    val recent = remember(mods) { importBatches(mods).take(8) }
 
     PageScaffold(
         title = stringResource(R.string.app_name),
         subtitle = stringResource(R.string.app_description),
         main = true,
-        actions = { TopBarButton(MiuixIcons.Symbol.Refresh, stringResource(R.string.action_refresh)) { amr.refresh() } },
+        actions = {
+            // Long work whose dialog was put away keeps a ring here; a tap brings the dialog back.
+            // A dot on the ring says something waits for an answer; with no work running the tap asks it.
+            val running = progress?.takeIf { it.detailed && chrome.progressHidden }
+            val pending = held != null || redundant.isNotEmpty() || absent.isNotEmpty()
+            if (running != null || (pending && !chrome.asking)) {
+                val label = stringResource(if (running != null) R.string.action_show_progress else R.string.action_pending)
+                GlassIconButton(
+                    onClick = { if (running != null) chrome.progressHidden = false else chrome.asking = true },
+                    modifier = Modifier.semantics { contentDescription = label },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            progress = when {
+                                running == null -> 1f
+                                running.total > 0 -> running.fraction
+                                else -> null
+                            },
+                            size = 24.dp,
+                            strokeWidth = 3.dp,
+                        )
+                        if (pending) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(11.dp)
+                                    .clip(CircleShape).background(MiuixTheme.colorScheme.surface).padding(1.5.dp)
+                                    .clip(CircleShape).background(AmrColors.Pending),
+                            )
+                        }
+                    }
+                }
+            }
+            TopBarButton(MiuixIcons.Symbol.Refresh, stringResource(R.string.action_refresh)) { amr.refresh() }
+        },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
             item("game") {
@@ -100,6 +149,7 @@ fun HomePage() {
                     access = access,
                     enabled = enabledCount,
                     replaced = applied.bundles.size,
+                    total = mods.size,
                     busy = busy,
                     onLaunch = { amr.launchGame() },
                     onRepair = { amr.repair() },
@@ -112,7 +162,7 @@ fun HomePage() {
             if (access !is AccessState.Ready && access !is AccessState.Connecting) {
                 item("access") {
                     Notice(
-                        icon = MiuixIcons.Symbol.Key,
+                        icon = MiuixIcons.Symbol.Lock,
                         tint = AmrColors.Warning,
                         title = stringResource(R.string.home_access_needed),
                         text = (access as? AccessState.Unavailable)?.reason ?: stringResource(R.string.setup_needed),
@@ -131,7 +181,7 @@ fun HomePage() {
                         if (report.affectedMods.isNotEmpty()) add(pluralStringResource(R.plurals.home_affected, report.affectedMods.size, report.affectedMods.size))
                     }
                     Notice(
-                        icon = MiuixIcons.Symbol.Repair1,
+                        icon = MiuixIcons.Symbol.Repair2,
                         tint = AmrColors.Warning,
                         title = stringResource(if (report.versionChanged) R.string.home_game_updated else R.string.home_mods_pending),
                         text = lines.joinToString("\n"),
@@ -169,17 +219,17 @@ fun HomePage() {
                 }
             }
 
-            item("add") {
-                Column {
-                    SmallTitle(stringResource(R.string.home_add_mods))
-                    Row(Modifier.padding(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
-                        ActionTile(MiuixIcons.Symbol.Import, stringResource(R.string.home_import), stringResource(R.string.home_import_hint)) { chrome.importChooser = true }
-                        ActionTile(MiuixIcons.Symbol.Scan, stringResource(R.string.home_scan), stringResource(R.string.home_scan_hint), enabled = !busy) { amr.scanDownloads() }
+            item("shortcuts") {
+                Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                        Shortcut(MiuixIcons.Symbol.Import, stringResource(R.string.action_import)) { chrome.importChooser = true }
+                        Shortcut(MiuixIcons.Symbol.Search, stringResource(R.string.home_scan), enabled = !busy) { amr.scanDownloads() }
+                        Shortcut(MiuixIcons.Symbol.Waiting, stringResource(R.string.imports_title)) { navigator.push(Route.Imports) }
+                        Shortcut(MiuixIcons.Symbol.Notes, stringResource(R.string.logs_title)) { navigator.push(Route.Logs) }
                     }
                 }
             }
 
-            val recent = mods.take(12)
             if (recent.isNotEmpty()) {
                 item("recent") {
                     Column {
@@ -194,7 +244,13 @@ fun HomePage() {
                             }
                         }
                         LazyRow(contentPadding = PaddingValues(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(recent, key = { it.id }) { mod -> RecentMod(mod) { navigator.push(Route.Mod(mod.id)) } }
+                            items(recent, key = { it.id }) { batch ->
+                                RecentImport(batch) {
+                                    // One mod opens; several are found under their header in the list.
+                                    val only = batch.mods.singleOrNull()
+                                    if (only != null) navigator.push(Route.Mod(only.id)) else chrome.select(MainTab.MODS)
+                                }
+                            }
                         }
                     }
                 }
@@ -203,12 +259,14 @@ fun HomePage() {
     }
 }
 
+/** The selected client at a glance: what it is, how it is reached, what is in it from this app, and the two things done most. */
 @Composable
 private fun GameCard(
     game: GameStatus,
     access: AccessState,
     enabled: Int,
     replaced: Int,
+    total: Int,
     busy: Boolean,
     onLaunch: () -> Unit,
     onRepair: () -> Unit,
@@ -218,51 +276,50 @@ private fun GameCard(
 ) {
     val scheme = MiuixTheme.colorScheme
     val installed = game.game
-    Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
+    Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
         Column(Modifier.padding(AmrDimens.Card)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    game.server?.let { stringResource(it.label) } ?: stringResource(R.string.game_name),
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                when {
-                    installed == null -> Tag(stringResource(R.string.not_installed), color = AmrColors.Danger)
-                    game.running -> Tag(stringResource(R.string.home_running), color = AmrColors.Warning)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            game.server?.let { stringResource(it.label) } ?: stringResource(R.string.game_name),
+                            style = MiuixTheme.textStyles.title3,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        when {
+                            installed == null -> Tag(stringResource(R.string.not_installed), color = AmrColors.Danger)
+                            game.running -> Tag(stringResource(R.string.home_running), color = AmrColors.Warning)
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (installed == null) {
+                            stringResource(R.string.home_not_installed_hint)
+                        } else {
+                            stringResource(R.string.home_versions, installed.versionName, game.versionId ?: "—")
+                        },
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = scheme.onSurfaceVariantSummary,
+                    )
                 }
+                Spacer(Modifier.width(10.dp))
+                AccessChip(access, onAccess)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                if (installed == null) {
-                    stringResource(R.string.home_not_installed_hint)
-                } else {
-                    stringResource(R.string.home_versions, installed.versionName, game.versionId ?: "—")
-                },
-                style = MiuixTheme.textStyles.footnote1,
-                color = scheme.onSurfaceVariantSummary,
-            )
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stat(enabled.toString(), stringResource(R.string.home_stat_enabled), onClick = onEnabled)
-                Stat(replaced.toString(), stringResource(R.string.home_stat_replaced), onClick = onReplaced)
-                Stat(
-                    value = when (access) {
-                        is AccessState.Ready -> access.mode.label
-                        is AccessState.Connecting -> "…"
-                        else -> stringResource(R.string.access_idle)
-                    },
-                    label = stringResource(R.string.home_access),
-                    color = if (access is AccessState.Ready) AmrColors.Success else if (access is AccessState.Connecting) scheme.onSurface else AmrColors.Warning,
-                    onClick = onAccess,
-                )
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Stat(enabled.toString(), stringResource(R.string.home_stat_enabled), onEnabled)
+                StatDivider()
+                Stat(replaced.toString(), stringResource(R.string.home_stat_replaced), onReplaced)
+                StatDivider()
+                Stat(total.toString(), stringResource(R.string.home_stat_total), onEnabled)
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AmrButton(stringResource(R.string.home_launch), onLaunch, Modifier.weight(1f), primary = true, enabled = installed != null, icon = MiuixIcons.Symbol.Play)
-                AmrButton(stringResource(R.string.home_repair), onRepair, Modifier.weight(1f), enabled = installed != null && !busy, icon = MiuixIcons.Symbol.Repair1)
+                AmrButton(stringResource(R.string.home_repair), onRepair, Modifier.weight(1f), enabled = installed != null && !busy, icon = MiuixIcons.Symbol.Repair2)
             }
             if (access is AccessState.Ready && game.error != null) {
                 Spacer(Modifier.height(10.dp))
@@ -272,21 +329,51 @@ private fun GameCard(
     }
 }
 
+/** How the game's files are reached, as a pill that opens the access page. */
 @Composable
-private fun RowScope.Stat(value: String, label: String, color: Color = MiuixTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    Column(
-        Modifier.weight(1f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MiuixTheme.colorScheme.surface)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+private fun AccessChip(access: AccessState, onClick: () -> Unit) {
+    val color = when (access) {
+        is AccessState.Ready -> AmrColors.Success
+        is AccessState.Connecting -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        else -> AmrColors.Warning
+    }
+    Row(
+        Modifier.clip(CircleShape).background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(value, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        StatusDot(color, size = 7.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            when (access) {
+                is AccessState.Ready -> access.mode.label
+                is AccessState.Connecting -> "…"
+                else -> stringResource(R.string.access_idle)
+            },
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = MiuixTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun RowScope.Stat(value: String, label: String, onClick: () -> Unit) {
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Text(label, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** Something that wants the user's attention, with the one action that settles it. */
+@Composable
+private fun StatDivider() {
+    Box(Modifier.width(1.dp).height(28.dp).background(MiuixTheme.colorScheme.dividerLine))
+}
+
+/** Something that wants the user's attention, with the one action that settles it beside it. */
 @Composable
 private fun Notice(
     icon: VariableSymbol,
@@ -299,52 +386,59 @@ private fun Notice(
     onAction: () -> Unit,
 ) {
     Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
-        Column(Modifier.padding(AmrDimens.Card)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(36.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(20.dp), tint = tint)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(2.dp))
-                    Text(text, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        Row(Modifier.padding(start = AmrDimens.Card, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(24.dp), tint = tint)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
+                if (text.isNotEmpty()) {
+                    Text(text, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            AmrButton(action, onAction, Modifier.fillMaxWidth(), primary = primary, enabled = actionEnabled)
+            Spacer(Modifier.width(8.dp))
+            InlineAction(action, onAction, enabled = actionEnabled, tone = if (primary) ActionTone.Primary else ActionTone.Neutral)
         }
     }
 }
 
+/** One of the things reached from the home page in a tap: a line icon over its name. */
 @Composable
-private fun RowScope.ActionTile(icon: VariableSymbol, title: String, hint: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.weight(1f),
-        pressFeedbackType = PressFeedbackType.Sink,
-        onClick = { if (enabled) onClick() },
+private fun RowScope.Shortcut(icon: VariableSymbol, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val scheme = MiuixTheme.colorScheme
+    val tint = if (enabled) scheme.onSurface else scheme.disabledOnSecondaryVariant
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(enabled = enabled, onClick = onClick).padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(Modifier.padding(AmrDimens.Card)) {
-            Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(26.dp), tint = MiuixTheme.colorScheme.primary)
-            Spacer(Modifier.height(10.dp))
-            Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(24.dp), tint = tint)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            label,
+            style = MiuixTheme.textStyles.footnote1,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
     }
 }
 
+/** An import as a tile: a few of its pictures, what it was called, how many mods it brought and when. */
 @Composable
-private fun RecentMod(mod: LibraryMod, onClick: () -> Unit) {
-    Column(Modifier.width(112.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
-        Box {
-            ModThumbnail(mod, Modifier.fillMaxWidth().aspectRatio(0.8f), corner = 14.dp)
-            if (mod.enabled) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(4.dp),
-                ) { StatusDot(AmrColors.Success) }
+private fun RecentImport(batch: ImportBatch, onClick: () -> Unit) {
+    val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    Card(modifier = Modifier.width(188.dp), pressFeedbackType = PressFeedbackType.Sink, onClick = onClick, insideMargin = PaddingValues(0.dp)) {
+        Column {
+            // The same strip whatever the import holds, so the tiles line up.
+            Row(Modifier.padding(6.dp).height(84.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                batch.mods.take(3).forEach { mod -> ModThumbnail(mod, Modifier.weight(1f).fillMaxHeight(), corner = 12.dp) }
+            }
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 2.dp)) {
+                Text(batchTitle(batch), style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.mods_subtitle, batch.mods.size, batch.enabled), style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(dateTime(batch.importedAt), style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(mod.info.name, style = MiuixTheme.textStyles.footnote1, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
     }
 }

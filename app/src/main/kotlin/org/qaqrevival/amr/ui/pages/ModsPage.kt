@@ -1,11 +1,13 @@
 package org.qaqrevival.amr.ui.pages
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -29,42 +30,49 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.BackHandler
-import org.qaqrevival.amr.ui.ChipRow
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
-import org.qaqrevival.amr.ui.FilterChip
+import org.qaqrevival.amr.ui.ImportBatch
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModCard
-import org.qaqrevival.amr.ui.ModStatus
+import org.qaqrevival.amr.ui.ModCardStyle
 import org.qaqrevival.amr.ui.PageScaffold
+import org.qaqrevival.amr.ui.PageSearch
+import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.Route
-import org.qaqrevival.amr.ui.SearchField
 import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.batchTitle
+import org.qaqrevival.amr.ui.dateTime
+import org.qaqrevival.amr.ui.importBatches
 import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.symbol
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Backup
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Layers
-import top.yukonga.miuix.kmp.icon.symbol.MultiSelect
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
@@ -78,28 +86,35 @@ private enum class ModFilter(@StringRes val label: Int) {
     ISSUES(R.string.filter_issues),
 }
 
+/** A line of the list: the header of an import with several mods, or a mod. */
+private sealed interface ModRow {
+    class Header(val batch: ImportBatch, val collapsed: Boolean) : ModRow
+    class Item(val mod: LibraryMod, val style: ModCardStyle) : ModRow
+}
+
 @Composable
 fun ModsPage() {
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val chrome = LocalMainChrome.current
     val mods by amr.mods.collectAsState()
+    val operators by amr.operators.collectAsState()
     val loaded by amr.libraryLoaded.collectAsState()
     val update by amr.update.collectAsState()
     val applied by amr.applied.collectAsState()
-    val search = rememberTextFieldState()
-    val query = search.text.toString()
     var filter by rememberSaveable { mutableStateOf(ModFilter.ALL) }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     var selecting by rememberSaveable { mutableStateOf(false) }
     val selected: SnapshotStateList<String> = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) {
         mutableListOf<String>().toMutableStateList()
     }
+    val collapsed: SnapshotStateList<String> = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) {
+        mutableListOf<String>().toMutableStateList()
+    }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val statuses = remember(mods, applied, update) { mods.associate { it.id to statusOf(it, applied, update) } }
-    val visible = remember(mods, query, filter, type, statuses) {
-        val q = query.trim().lowercase()
+    val visible = remember(mods, filter, type, statuses) {
         mods.filter { mod ->
             when (filter) {
                 ModFilter.ENABLED -> mod.enabled
@@ -107,9 +122,20 @@ fun ModsPage() {
                 ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || mod.info.warnings.isNotEmpty()
                 ModFilter.ALL -> true
             }
-        }.filter { type == null || type in it.info.tags }.filter { mod ->
-            q.isEmpty() || mod.info.name.lowercase().contains(q) || mod.info.author.lowercase().contains(q) ||
-                mod.info.characters.any { id -> id.contains(q) || amr.operator(id)?.let { it.name.lowercase().contains(q) || it.en.lowercase().contains(q) } == true }
+        }.filter { type == null || type in it.info.tags }
+    }
+    // Mods of one import share a name, so the list is laid out by import: a header, then who each mod is for.
+    val rows = remember(visible, collapsed.toList()) {
+        buildList {
+            for (batch in importBatches(visible)) {
+                if (batch.mods.size == 1) {
+                    add(ModRow.Item(batch.mods.single(), ModCardStyle.FULL))
+                    continue
+                }
+                val folded = batch.id in collapsed
+                add(ModRow.Header(batch, folded))
+                if (!folded) batch.mods.forEach { add(ModRow.Item(it, if (batch.names.size > 1) ModCardStyle.FULL else ModCardStyle.IN_IMPORT)) }
+            }
         }
     }
     val types = remember(mods) { ContentTypes.ALL.filter { t -> mods.any { t in it.info.tags } } }
@@ -128,23 +154,77 @@ fun ModsPage() {
     }
     BackHandler(enabled = selecting) { stopSelecting() }
 
+    @Composable
+    fun Entry(mod: LibraryMod, style: ModCardStyle) {
+        val ticked = mod.id in selected
+        ModCard(
+            mod = mod,
+            status = statuses[mod.id],
+            style = style,
+            onClick = {
+                if (!selecting) {
+                    navigator.push(Route.Mod(mod.id))
+                } else if (ticked) {
+                    selected.remove(mod.id)
+                } else {
+                    selected.add(mod.id)
+                }
+            },
+            onToggle = { amr.setEnabled(listOf(mod.id), it) },
+            selected = if (selecting) ticked else null,
+            onLongPress = {
+                if (!selecting) {
+                    selecting = true
+                    selected.add(mod.id)
+                }
+            },
+        )
+    }
+
+    val search = PageSearch(stringResource(R.string.mods_search_hint)) { query ->
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return@PageSearch
+        val names = operators.filter { it.name.lowercase().contains(q) || it.en.lowercase().contains(q) }.mapTo(HashSet()) { it.id }
+        val found = mods.filter { mod ->
+            mod.info.name.lowercase().contains(q) || mod.info.author.lowercase().contains(q) ||
+                mod.info.characters.any { it in names || it.contains(q) } ||
+                mod.info.files.any { it.logical?.contains(q) == true }
+        }
+        if (found.isEmpty()) item("empty") { EmptyState(title = stringResource(R.string.mods_empty_filtered), icon = MiuixIcons.Symbol.Backup) }
+        items(found, key = { it.id }) { Entry(it, ModCardStyle.FULL) }
+    }
+    val menu = listOf(
+        DropdownItem(text = stringResource(R.string.action_multiselect), enabled = mods.isNotEmpty(), onClick = { selecting = true }),
+        DropdownItem(text = stringResource(R.string.imports_title), onClick = { navigator.push(Route.Imports) }),
+    )
+
     PageScaffold(
         title = if (selecting) pluralStringResource(R.plurals.mods_selected, chosen.size, chosen.size) else stringResource(R.string.tab_mods),
         subtitle = if (selecting) "" else stringResource(R.string.mods_subtitle, mods.size, enabledCount),
         main = true,
+        search = search.takeIf { !selecting && mods.isNotEmpty() },
+        menu = if (selecting) emptyList() else menu,
         actions = {
             if (selecting) {
                 TopBarButton(MiuixIcons.Symbol.Close1, stringResource(R.string.action_cancel)) { stopSelecting() }
             } else {
-                if (mods.isNotEmpty()) {
-                    TopBarButton(MiuixIcons.Symbol.MultiSelect, stringResource(R.string.action_multiselect)) { selecting = true }
-                    Spacer(Modifier.width(8.dp))
-                }
                 TopBarButton(MiuixIcons.Symbol.Add, stringResource(R.string.action_import)) { chrome.importChooser = true }
             }
         },
         pinned = {
-            SearchField(search, stringResource(R.string.mods_search_hint), Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp))
+            if (mods.isNotEmpty()) {
+                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PageTabs(ModFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ModFilter.entries[it] })
+                    if (types.size > 1) {
+                        PageTabs(
+                            listOf(stringResource(R.string.filter_all_types)) + types.map { stringResource(ContentTypes.label(it)) },
+                            selected = types.indexOf(type) + 1,
+                            onSelect = { type = types.getOrNull(it - 1) },
+                            neutral = true,
+                        )
+                    }
+                }
+            }
         },
         floating = { backdrop ->
             if (selecting) {
@@ -172,59 +252,31 @@ fun ModsPage() {
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (mods.isNotEmpty()) {
-                item("filters") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChipRow {
-                            items(ModFilter.entries) { f -> FilterChip(stringResource(f.label), filter == f) { filter = f } }
-                        }
-                        if (types.size > 1) {
-                            ChipRow {
-                                item { FilterChip(stringResource(R.string.filter_all_types), type == null) { type = null } }
-                                items(types) { t -> FilterChip(stringResource(ContentTypes.label(t)), type == t) { type = if (type == t) null else t } }
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                    }
-                }
-            }
             if (visible.isEmpty() && loaded) {
                 item("empty") {
                     if (mods.isEmpty()) {
                         EmptyState(
                             title = stringResource(R.string.mods_empty),
                             summary = stringResource(R.string.mods_empty_hint),
-                            icon = MiuixIcons.Symbol.Layers,
+                            icon = MiuixIcons.Symbol.Backup,
                             action = { AmrButton(stringResource(R.string.action_import_mod), { chrome.importChooser = true }, primary = true, icon = MiuixIcons.Symbol.Add) },
                         )
                     } else {
-                        EmptyState(title = stringResource(R.string.mods_empty_filtered), icon = MiuixIcons.Symbol.Layers)
+                        EmptyState(title = stringResource(R.string.mods_empty_filtered), icon = MiuixIcons.Symbol.Backup)
                     }
                 }
             }
-            items(visible, key = { it.id }) { mod ->
-                val ticked = mod.id in selected
-                ModCard(
-                    mod = mod,
-                    status = statuses[mod.id],
-                    onClick = {
-                        if (!selecting) {
-                            navigator.push(Route.Mod(mod.id))
-                        } else if (ticked) {
-                            selected.remove(mod.id)
-                        } else {
-                            selected.add(mod.id)
-                        }
-                    },
-                    onToggle = { amr.setEnabled(listOf(mod.id), it) },
-                    selected = if (selecting) ticked else null,
-                    onLongPress = {
-                        if (!selecting) {
-                            selecting = true
-                            selected.add(mod.id)
-                        }
-                    },
-                )
+            items(
+                rows,
+                key = { row -> if (row is ModRow.Item) row.mod.id else "import:" + (row as ModRow.Header).batch.id },
+                contentType = { it::class },
+            ) { row ->
+                when (row) {
+                    is ModRow.Header -> ImportHeader(row.batch, row.collapsed) {
+                        if (row.collapsed) collapsed.remove(row.batch.id) else collapsed.add(row.batch.id)
+                    }
+                    is ModRow.Item -> Entry(row.mod, row.style)
+                }
             }
         }
     }
@@ -240,6 +292,35 @@ fun ModsPage() {
             stopSelecting()
         },
     )
+}
+
+/** Heads the mods of one import: what it was called, when it came, how many of its mods are listed and on. */
+@Composable
+private fun ImportHeader(batch: ImportBatch, collapsed: Boolean, onToggle: () -> Unit) {
+    val turn by animateFloatAsState(if (collapsed) 0f else 90f)
+    Row(
+        Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onToggle)
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(batchTitle(batch), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(dateTime(batch.importedAt), stringResource(R.string.mods_subtitle, batch.mods.size, batch.enabled)).joinToString(" · "),
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            symbol(MiuixIcons.Symbol.ChevronForward),
+            contentDescription = null,
+            modifier = Modifier.size(16.dp).rotate(turn),
+            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+        )
+    }
 }
 
 @Composable

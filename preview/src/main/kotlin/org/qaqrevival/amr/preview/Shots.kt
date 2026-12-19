@@ -25,7 +25,9 @@ import org.qaqrevival.amr.core.ThemeMode
 import org.qaqrevival.amr.ui.AmrRoot
 import org.qaqrevival.amr.ui.MainTab
 import org.qaqrevival.amr.ui.Route
+import org.qaqrevival.amr.work.HeldImport
 import org.qaqrevival.amr.work.OperationProgress
+import org.qaqrevival.amr.work.PasswordRequest
 import java.io.File
 
 /** Renders the screens off screen and saves them as PNG files. */
@@ -165,7 +167,10 @@ object Shots {
         Shot("mods-empty", Scenario.EMPTY, tab = MainTab.MODS),
         Shot("mods-select", tab = MainTab.MODS) { hold(180, 400); tap(180, 500) },
         Shot("mods-updated", Scenario.UPDATED, tab = MainTab.MODS),
-        Shot("import-chooser", tab = MainTab.MODS) { tap(376, 26) },
+        Shot("mods-collapsed", tab = MainTab.MODS) { tap(200, 240) },
+        Shot("mods-search", tab = MainTab.MODS) { tap(272, 26) },
+        Shot("mods-menu", tab = MainTab.MODS) { tap(376, 26) },
+        Shot("import-chooser", tab = MainTab.MODS) { tap(325, 26) },
         Shot("mod", routes = listOf(Route.Mod("mod000"))),
         Shot("mod-scrolled", routes = listOf(Route.Mod("mod000"))) { scroll(520) },
         Shot("mod-warning", routes = listOf(Route.Mod("mod037"))),
@@ -184,7 +189,7 @@ object Shots {
         Shot("settings", tab = MainTab.SETTINGS),
         Shot("settings-scrolled", tab = MainTab.SETTINGS) { scroll(700) },
         Shot("settings-end", tab = MainTab.SETTINGS) { scroll(1500) },
-        Shot("settings-dropdown", tab = MainTab.SETTINGS) { tap(350, 162) },
+        Shot("settings-dropdown", tab = MainTab.SETTINGS) { tap(350, 272) },
         Shot("access", routes = listOf(Route.Access)),
         Shot("access-fresh", Scenario.FRESH, routes = listOf(Route.Access)),
         Shot("applied", routes = listOf(Route.Applied)),
@@ -192,7 +197,17 @@ object Shots {
         Shot("scan-folders", routes = listOf(Route.ScanFolders)),
         Shot("about", routes = listOf(Route.About)),
         Shot("found", prepare = { it.found.value = SampleData.found }),
-        Shot("password", prepare = { it.pickImport(folder = false) }),
+        Shot("password", prepare = { it.password.value = PasswordRequest("session", "加密的压缩包.7z", wrong = false) }),
+        Shot("import-name", prepare = { it.pickImport(folder = true) }),
+        Shot("import-progress", prepare = { it.progress.value = OperationProgress("导入 MOD", "skinpack/char_002_amiya.ab", 128, 2140, detailed = true) }),
+        Shot("import-progress-hidden", prepare = { it.progress.value = OperationProgress("导入 MOD", "skinpack/char_002_amiya.ab", 128, 2140, detailed = true) }) { tap(205, 840) },
+        Shot("import-names", prepare = { it.importFound(SampleData.found.map { f -> f.path }) }),
+        Shot("imports", routes = listOf(Route.Imports)),
+        Shot("home-pending", prepare = { it.makeRedundant(6) }),
+        Shot("question-redundant", prepare = { it.makeRedundant(6) }) { tap(325, 26) },
+        Shot("question-absent", prepare = { it.makeAbsent(2) }) { tap(325, 26) },
+        Shot("mods-absent", tab = MainTab.MODS, prepare = { it.makeAbsent(2) }) { tap(281, 142) },
+        Shot("question-held", prepare = { it.held.value = HeldImport("s", List(630) { n -> "avg_npc_${100 + n}_1.ab" }) }) { tap(325, 26) },
     )
 
     fun run(args: List<String>) {

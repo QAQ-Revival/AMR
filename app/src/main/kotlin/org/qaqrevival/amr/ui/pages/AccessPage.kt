@@ -1,5 +1,6 @@
 package org.qaqrevival.amr.ui.pages
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,10 +25,11 @@ import kotlinx.coroutines.delay
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
-import org.qaqrevival.amr.ui.AmrButton
+import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Footnote
+import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.PageScaffold
@@ -141,8 +143,12 @@ private fun MethodCard(name: String, hint: String, chosen: Boolean, active: Bool
             }
             Spacer(Modifier.height(4.dp))
             Text(hint, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            Spacer(Modifier.height(12.dp))
-            AmrButton(action, onUse, Modifier.fillMaxWidth(), primary = chosen || active, enabled = enabled)
+            // The way in use needs no button; the other offers its switch beside the text.
+            if (!active) {
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
+                    InlineAction(action, onUse, enabled = enabled, tone = if (chosen) ActionTone.Primary else ActionTone.Neutral)
+                }
+            }
         }
     }
 }

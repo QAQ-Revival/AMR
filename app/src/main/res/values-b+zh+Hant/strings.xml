@@ -39,6 +39,8 @@
     <string name="status_pending">待套用</string>
     <string name="status_broken">需恢復</string>
     <string name="status_unresolved">未匹配</string>
+    <string name="status_absent">遊戲裡沒有</string>
+    <string name="action_details">詳情</string>
     <string name="list_join">、</string>
     <string name="list_separator">，</string>
     <string name="item_detail">%1$s：%2$s</string>
@@ -62,10 +64,10 @@
     <string name="profession_supporter">輔助</string>
     <string name="profession_specialist">特種</string>
     <string name="profession_unknown">其他</string>
-    <string name="content_illustration">立繪</string>
+    <string name="content_original">原皮</string>
     <string name="content_skin">造型</string>
     <string name="content_dynamic">動態立繪</string>
-    <string name="content_chibi">小人</string>
+    <string name="content_chibi">戰鬥模型</string>
     <string name="content_story">劇情立繪</string>
     <string name="content_cg">劇情 CG</string>
     <string name="content_voice">語音</string>
@@ -78,6 +80,11 @@
     <string name="content_effect">特效</string>
     <string name="content_ui">介面</string>
     <string name="content_other">其他</string>
+    <string name="voice_jp">日語</string>
+    <string name="voice_cn">中文</string>
+    <string name="voice_en">英語</string>
+    <string name="voice_kr">韓語</string>
+    <string name="voice_custom">特殊語音</string>
     <string name="server_official">官方伺服器</string>
     <string name="server_official_short">官服</string>
     <string name="server_bilibili">Bilibili 伺服器</string>
@@ -137,16 +144,13 @@
     <string name="progress_preparing">準備中</string>
     <string name="progress_chip">MOD</string>
     <string name="home_running">執行中</string>
-    <string name="home_access">存取方式</string>
     <string name="home_game_updated">遊戲已更新</string>
     <string name="home_mods_pending">有 MOD 尚未生效</string>
     <string name="home_version_change">資源版本 %1$s → %2$s</string>
     <string name="home_repair_button">一鍵恢復</string>
     <string name="home_app_update">AMR %1$s 已發布</string>
     <string name="home_app_update_hint">點此下載新版本</string>
-    <string name="home_import_hint">壓縮檔 / .ab / 資料夾</string>
-    <string name="home_scan">掃描下載</string>
-    <string name="home_scan_hint">QQ、微信、下載目錄</string>
+    <string name="home_scan">掃描</string>
     <string name="home_launch">啟動遊戲</string>
     <string name="home_repair">檢查並修復</string>
     <string name="home_all_mods">全部 MOD</string>
@@ -159,9 +163,7 @@
     <string name="operators_empty_with_mods">還沒有帶 MOD 的幹員</string>
     <string name="operators_empty">沒有符合條件的幹員</string>
     <string name="operators_empty_hint">匯入 MOD 後，會按幹員自動歸類</string>
-    <string name="operator_outfits">服裝</string>
-    <string name="skin_default">原皮</string>
-    <string name="mods_count_title">MOD（%1$d）</string>
+    <string name="group_count">%1$s（%2$d）</string>
     <string name="operator_mods_empty">暫無 MOD</string>
     <string name="operator_mods_empty_hint">匯入的 MOD 會根據資源包裡的幹員代號自動歸到這裡</string>
     <string name="mods_subtitle">%1$d 個 · 已啟用 %2$d 個</string>
@@ -175,6 +177,7 @@
     <string name="mod_status_pending">等待寫入遊戲檔案</string>
     <string name="mod_status_broken">遊戲更新後被還原，點首頁「一鍵恢復」重新套用</string>
     <string name="mod_status_unresolved">沒有對應的遊戲檔案，無法啟用</string>
+    <string name="mod_status_absent">目前遊戲版本沒有這個檔案，這個 MOD 無法生效</string>
     <string name="mod_status_off">開啟後取代遊戲檔案，與其他 MOD 疊加在同一資源包上</string>
     <string name="mod_priority">設為最高優先級</string>
     <string name="mod_priority_summary">與其他 MOD 改動同一物件時，以這個為準</string>
@@ -206,15 +209,13 @@
     <string name="settings_game">遊戲</string>
     <string name="settings_server">伺服器</string>
     <string name="settings_stop_game">取代前自動結束遊戲</string>
-    <string name="settings_stop_game_summary">遊戲執行時取代檔案可能不生效或被還原</string>
-    <string name="settings_applied_summary">查看每個資源包由哪些 MOD 組成</string>
     <string name="settings_restore_all_summary">停用所有 MOD，並把原始檔案放回遊戲</string>
     <string name="settings_updates">更新與自動恢復</string>
     <string name="settings_background_check">背景檢查遊戲更新</string>
-    <string name="settings_background_check_summary">定期比對遊戲資源版本和已取代的檔案（Shizuku 需保持執行）</string>
+    <string name="settings_background_check_summary">Shizuku 需保持執行</string>
     <string name="settings_interval">檢查間隔</string>
     <string name="settings_auto_repair">自動恢復 MOD</string>
-    <string name="settings_auto_repair_summary">遊戲更新後，以新版資源包為基礎重新疊加 MOD，保留更新新增的內容</string>
+    <string name="settings_auto_repair_summary">遊戲更新後在新版資源上重新套用</string>
     <string name="settings_live_updates">即時通知</string>
     <string name="settings_live_updates_summary">在狀態列和鎖定畫面顯示操作進度</string>
     <string name="settings_appearance">外觀</string>
@@ -222,23 +223,20 @@
     <string name="settings_language_unsupported">Android 12 請在系統設定中切換語言</string>
     <string name="settings_theme">主題</string>
     <string name="settings_glass">玻璃效果</string>
-    <string name="settings_glass_summary">頂欄、導覽列與彈窗使用模糊玻璃材質</string>
     <string name="settings_needs_android13">需要 Android 13 以上</string>
     <string name="settings_online_images">線上頭像與服裝圖</string>
-    <string name="settings_online_images_summary">從 GitHub 載入幹員頭像和服裝立繪縮圖</string>
+    <string name="settings_online_images_summary">從 GitHub 載入</string>
     <string name="settings_catalog">更新幹員列表</string>
     <string name="settings_catalog_summary">%1$d 名幹員 · %2$s</string>
     <string name="settings_backups">原始檔案備份</string>
-    <string name="settings_backups_summary">保留被取代檔案的原版，用於停用與自動修復</string>
+    <string name="settings_backups_summary">清理舊版本遊戲的備份</string>
     <string name="settings_scan_folders">掃描目錄</string>
     <string name="settings_add_folder">新增目錄</string>
     <string name="settings_add_folder_summary">相對於內部儲存空間根目錄，例如 Download/Mods</string>
     <string name="settings_add_folder_hint">例如 Download/Mods</string>
-    <string name="settings_version">版本 %1$s（%2$s）</string>
-    <string name="settings_check_app_update">檢查 AMR 更新</string>
+    <string name="settings_check_app_update">檢查更新</string>
     <string name="settings_app_update_available">新版本 %1$s，點擊下載</string>
     <string name="settings_app_up_to_date">已是最新（%1$s）</string>
-    <string name="settings_app_update_source">從 GitHub Releases 取得</string>
     <string name="backups_clear_title">清理舊備份？</string>
     <string name="backups_clear_message">只保留正在使用的原始檔案，刪除舊版本遊戲的備份。</string>
     <string name="restore_all_title">還原全部遊戲檔案？</string>
@@ -269,7 +267,22 @@
     <string name="op_restore_all">還原全部遊戲檔案</string>
     <string name="op_delete">刪除 MOD</string>
     <string name="op_import">匯入 MOD</string>
-    <string name="op_scan">掃描下載目錄</string>
+    <string name="op_upgrade">整理 MOD 庫</string>
+    <string name="held_title">已略過遊戲原檔</string>
+    <string name="held_no">不匯入</string>
+    <string name="held_yes">仍然匯入</string>
+    <string name="redundant_title">這些 MOD 不改變任何內容</string>
+    <string name="absent_title">遊戲裡沒有這些檔案</string>
+    <string name="action_keep">保留</string>
+    <string name="list_more">等 %1$d 個</string>
+    <string name="action_pending">有事項需要你確認</string>
+    <string name="upgrade_done_log">MOD 庫已整理：依每個資源包拆分，多出 %1$d 個 MOD</string>
+    <string name="action_hide_progress">收起</string>
+    <string name="progress_hide_hint">可以先收起，進度會繼續顯示在通知和首頁右上角。</string>
+    <string name="action_show_progress">檢視進度</string>
+    <string name="home_shortcuts">快捷操作</string>
+    <string name="home_stat_total">MOD 總數</string>
+    <string name="op_scan">掃描</string>
     <string name="op_launch">啟動遊戲</string>
     <string name="result_failed">失敗</string>
     <string name="error_game_running">遊戲正在執行，請先退出遊戲</string>
@@ -281,7 +294,6 @@
     <string name="sync_item_detail">%1$s：%2$s</string>
     <string name="sync_missing_in_game">%1$s：目前遊戲版本沒有這個檔案</string>
     <string name="sync_replaced_by_other">%1$s：遊戲裡這個檔案已被其他工具取代，請先在遊戲內「修復資源」</string>
-    <string name="sync_no_change">%1$s：MOD 與目前遊戲檔案相同，無需取代</string>
     <string name="sync_failed_log">處理 %1$s 失敗</string>
     <string name="sync_step_check_lists">更新校驗清單</string>
     <string name="sync_check_lists">校驗清單</string>
@@ -307,36 +319,39 @@
     <string name="import_pick_files_hint">zip、7z、rar 或 .ab，可多選</string>
     <string name="import_pick_folder">資料夾</string>
     <string name="import_pick_folder_hint">匯入裡面的全部內容，包括子資料夾</string>
+    <string name="import_name_title">MOD 名稱</string>
+    <string name="import_name_summary">每個 AB 檔案會成為一個獨立的 MOD，並使用這裡填寫的名稱。</string>
     <string name="import_missing_file">檔案不存在：%1$s</string>
     <string name="import_skip_inner">略過內層壓縮檔 %1$s：%2$s</string>
     <string name="import_duplicate">%1$s（已存在：%2$s）</string>
     <string name="import_compare_failed">比較 %1$s 失敗：%2$s</string>
     <string name="import_preview_failed">產生預覽失敗：%1$s</string>
-    <string name="import_done_log">匯入 %1$s：%2$d 個檔案</string>
+    <string name="import_done_log">匯入 %1$s：%2$d 個 MOD</string>
     <string name="notify_game_updated">明日方舟已更新</string>
     <string name="notify_resource_version">資源版本 %1$s</string>
     <string name="notify_repaired">MOD 已恢復</string>
     <string name="notify_repair_failed">MOD 恢復失敗</string>
-    <string name="action_clear_search">清除搜尋</string>
+    <string name="action_search">搜尋</string>
+    <string name="action_more">更多</string>
+    <string name="imports_title">匯入記錄</string>
+    <string name="imports_summary">依每次匯入檢視與清理 MOD</string>
+    <string name="imports_empty">還沒有匯入記錄</string>
+    <string name="imports_empty_hint">每次匯入都會記在這裡，匯錯了可以整批刪除</string>
+    <string name="imports_delete">刪除這次匯入</string>
+    <string name="import_names_more">%1$s 及另外 %2$d 項</string>
     <string name="action_download">下載</string>
     <string name="action_allow">允許</string>
     <string name="action_remove">移除</string>
     <string name="action_select_none">取消全選</string>
     <string name="home_access_needed">需要授權</string>
     <string name="home_access_action">前往授權</string>
-    <string name="home_add_mods">新增 MOD</string>
-    <string name="home_import">匯入檔案</string>
     <string name="home_not_installed_hint">沒有安裝這個用戶端，可在設定中切換伺服器。</string>
     <string name="home_versions">用戶端 %1$s · 資源 %2$s</string>
     <string name="home_stat_enabled">已啟用 MOD</string>
     <string name="home_stat_replaced">已取代檔案</string>
     <string name="operators_show_all">查看全部幹員</string>
-    <string name="operator_mods_empty_outfit">沒有歸到這套服裝的 MOD</string>
-    <string name="operator_show_all_outfits">顯示全部</string>
     <string name="settings_library">MOD 庫</string>
-    <string name="settings_scan_folders_summary">「掃描下載」會在這些目錄裡尋找壓縮檔</string>
     <string name="settings_app_update_failed">檢查更新失敗</string>
-    <string name="about_app_title">關於 AMR</string>
     <string name="about_releases">版本發布</string>
     <string name="access_connected">已透過 %1$s 連線（%2$s）</string>
     <string name="access_in_use">使用中</string>
@@ -345,8 +360,11 @@
     <string name="logs_clear_title">清空記錄？</string>
     <string name="logs_clear_message">所有記錄都會被刪除，無法復原。</string>
     <string name="scan_folders_reset">還原預設</string>
-    <string name="scan_folders_hint">「掃描下載」會在內部儲存空間的這些目錄裡向下尋找三層，尋找 zip、7z、rar 和 .ab 檔案。</string>
+    <string name="scan_folders_hint">「掃描」會在內部儲存空間的這些目錄裡向下尋找三層，尋找 zip、7z、rar 和 .ab 檔案。</string>
     <string name="scan_folders_empty">沒有要掃描的目錄</string>
+    <plurals name="upgrade_done">
+        <item quantity="other">已依資源包拆分，多出 %1$d 個 MOD</item>
+    </plurals>
     <plurals name="deleted_mods">
         <item quantity="other">已刪除 %1$d 個 MOD</item>
     </plurals>
@@ -355,6 +373,18 @@
     </plurals>
     <plurals name="home_overwritten">
         <item quantity="other">%1$d 個被取代的檔案已被遊戲還原</item>
+    </plurals>
+    <plurals name="import_identical">
+        <item quantity="other">略過 %1$d 個遊戲原檔</item>
+    </plurals>
+    <plurals name="held_summary">
+        <item quantity="other">%1$d 個檔案和遊戲裡的原檔完全相同，匯入後不會有任何效果。仍要匯入嗎？</item>
+    </plurals>
+    <plurals name="absent_summary">
+        <item quantity="other">%1$d 個已啟用的 MOD 對應的檔案在目前遊戲版本裡已經不存在，無法生效。要刪除嗎？</item>
+    </plurals>
+    <plurals name="redundant_summary">
+        <item quantity="other">%1$d 個已啟用的 MOD 和遊戲原檔相同，保留它們沒有效果。要刪除嗎？</item>
     </plurals>
     <plurals name="import_duplicates">
         <item quantity="other">%1$d 個已存在</item>
@@ -382,6 +412,9 @@
     </plurals>
     <plurals name="sync_conflicts">
         <item quantity="other">%1$d 處衝突</item>
+    </plurals>
+    <plurals name="sync_skipped">
+        <item quantity="other">略過 %1$d 個</item>
     </plurals>
     <plurals name="sync_errors">
         <item quantity="other">%1$d 個錯誤</item>

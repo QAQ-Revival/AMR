@@ -26,14 +26,15 @@ import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
+import org.qaqrevival.amr.ui.LocalPageBackdrop
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.accessLabel
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -64,6 +65,9 @@ fun SettingsPage() {
         if (!busy) backupSize = amr.backupSize()
     }
 
+    val current = amr.info.versionName
+    val newer = release?.takeIf { isNewerVersion(it.version, current) }
+
     PageScaffold(title = stringResource(R.string.tab_settings), main = true) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             item("game") {
@@ -71,22 +75,20 @@ fun SettingsPage() {
                     val servers = GameServer.entries
                     val installed = game.installed.map { it.server }
                     val selected = game.server ?: settings.server?.let(GameServer::of) ?: GameServer.OFFICIAL
-                    OverlayDropdownPreference(
-                        items = servers.map { if (it in installed) stringResource(it.label) else stringResource(R.string.server_not_installed, stringResource(it.label)) },
-                        selectedIndex = servers.indexOf(selected).coerceAtLeast(0),
+                    Dropdown(
                         title = stringResource(R.string.settings_server),
-                        onSelectedIndexChange = { amr.setServer(servers[it]) },
-                    )
+                        items = servers.map { if (it in installed) stringResource(it.label) else stringResource(R.string.server_not_installed, stringResource(it.label)) },
+                        selected = servers.indexOf(selected).coerceAtLeast(0),
+                    ) { amr.setServer(servers[it]) }
                     ArrowPreference(
                         title = stringResource(R.string.access_page_title),
-                        summary = accessLabel(access),
+                        endActions = { EndText(accessLabel(access)) },
                         onClick = { navigator.push(Route.Access) },
                     )
                     SwitchPreference(
                         checked = settings.stopGameBeforeApply,
                         onCheckedChange = { amr.setStopGame(it) },
                         title = stringResource(R.string.settings_stop_game),
-                        summary = stringResource(R.string.settings_stop_game_summary),
                     )
                 }
             }
@@ -105,13 +107,12 @@ fun SettingsPage() {
                         summary = stringResource(R.string.settings_background_check_summary),
                     )
                     val intervals = listOf(1, 3, 6, 12, 24)
-                    OverlayDropdownPreference(
-                        items = intervals.map { pluralStringResource(R.plurals.interval_hours, it, it) },
-                        selectedIndex = intervals.indexOf(settings.checkIntervalHours).coerceAtLeast(0),
+                    Dropdown(
                         title = stringResource(R.string.settings_interval),
+                        items = intervals.map { pluralStringResource(R.plurals.interval_hours, it, it) },
+                        selected = intervals.indexOf(settings.checkIntervalHours).coerceAtLeast(0),
                         enabled = settings.backgroundCheck,
-                        onSelectedIndexChange = { amr.setCheckInterval(intervals[it]) },
-                    )
+                    ) { amr.setCheckInterval(intervals[it]) }
                     if (amr.info.sdk >= 36) {
                         ArrowPreference(
                             title = stringResource(R.string.settings_live_updates),
@@ -125,13 +126,15 @@ fun SettingsPage() {
                 Section(stringResource(R.string.settings_library)) {
                     ArrowPreference(
                         title = stringResource(R.string.settings_scan_folders),
-                        summary = stringResource(R.string.settings_scan_folders_summary),
                         endActions = { EndText(settings.scanFolders.size.toString()) },
                         onClick = { navigator.push(Route.ScanFolders) },
                     )
                     ArrowPreference(
+                        title = stringResource(R.string.imports_title),
+                        onClick = { navigator.push(Route.Imports) },
+                    )
+                    ArrowPreference(
                         title = stringResource(R.string.applied_title),
-                        summary = stringResource(R.string.settings_applied_summary),
                         endActions = { EndText(applied.bundles.size.toString()) },
                         onClick = { navigator.push(Route.Applied) },
                     )
@@ -142,37 +145,28 @@ fun SettingsPage() {
                         enabled = !busy,
                         onClick = { clearBackups = true },
                     )
-                    ArrowPreference(
-                        title = stringResource(R.string.op_restore_all),
-                        titleColor = BasicComponentDefaults.titleColor(color = AmrColors.Danger),
-                        summary = stringResource(R.string.settings_restore_all_summary),
-                        enabled = !busy,
-                        onClick = { restoreAll = true },
-                    )
                 }
             }
             item("appearance") {
                 Section(stringResource(R.string.settings_appearance)) {
-                    OverlayDropdownPreference(
-                        items = AppLanguage.entries.map { stringResource(it.label) },
-                        selectedIndex = language.ordinal,
+                    Dropdown(
                         title = stringResource(R.string.settings_language),
+                        items = AppLanguage.entries.map { stringResource(it.label) },
+                        selected = language.ordinal,
                         summary = if (amr.languageSupported) null else stringResource(R.string.settings_language_unsupported),
                         enabled = amr.languageSupported,
-                        onSelectedIndexChange = { amr.setLanguage(AppLanguage.entries[it]) },
-                    )
-                    OverlayDropdownPreference(
-                        items = ThemeMode.entries.map { stringResource(it.label) },
-                        selectedIndex = settings.themeMode.ordinal,
+                    ) { amr.setLanguage(AppLanguage.entries[it]) }
+                    Dropdown(
                         title = stringResource(R.string.settings_theme),
-                        onSelectedIndexChange = { amr.setTheme(ThemeMode.entries[it]) },
-                    )
+                        items = ThemeMode.entries.map { stringResource(it.label) },
+                        selected = settings.themeMode.ordinal,
+                    ) { amr.setTheme(ThemeMode.entries[it]) }
                     val glassSupported = amr.info.sdk >= 33
                     SwitchPreference(
                         checked = settings.glassEffects && glassSupported,
                         onCheckedChange = { amr.setGlass(it) },
                         title = stringResource(R.string.settings_glass),
-                        summary = stringResource(if (glassSupported) R.string.settings_glass_summary else R.string.settings_needs_android13),
+                        summary = if (glassSupported) null else stringResource(R.string.settings_needs_android13),
                         enabled = glassSupported,
                     )
                     SwitchPreference(
@@ -183,9 +177,33 @@ fun SettingsPage() {
                     )
                 }
             }
-            item("about") {
-                Section(stringResource(R.string.about_title)) {
+            item("app") {
+                Section(stringResource(R.string.app_name)) {
                     val working = stringResource(R.string.progress_working)
+                    val updateFailed = stringResource(R.string.settings_app_update_failed)
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_check_app_update),
+                        summary = when {
+                            updateBusy -> working
+                            newer != null -> stringResource(R.string.settings_app_update_available, newer.version)
+                            updateNote != null -> updateNote
+                            release != null -> stringResource(R.string.settings_app_up_to_date, current)
+                            else -> null
+                        },
+                        titleColor = if (newer != null) BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary) else BasicComponentDefaults.titleColor(),
+                        enabled = !updateBusy,
+                        onClick = {
+                            if (newer != null) {
+                                amr.openUrl(newer.apkUrl ?: newer.pageUrl)
+                            } else {
+                                updateBusy = true
+                                scope.launch {
+                                    updateNote = amr.checkAppUpdate().fold(onSuccess = { null }, onFailure = { updateFailed })
+                                    updateBusy = false
+                                }
+                            }
+                        },
+                    )
                     val catalogFailed = stringResource(R.string.log_catalog_failed)
                     ArrowPreference(
                         title = stringResource(R.string.settings_catalog),
@@ -202,36 +220,26 @@ fun SettingsPage() {
                             }
                         },
                     )
-                    val current = amr.info.versionName
-                    val newer = release?.takeIf { isNewerVersion(it.version, current) }
-                    val updateFailed = stringResource(R.string.settings_app_update_failed)
                     ArrowPreference(
-                        title = stringResource(R.string.settings_check_app_update),
-                        summary = when {
-                            updateBusy -> working
-                            newer != null -> stringResource(R.string.settings_app_update_available, newer.version)
-                            updateNote != null -> updateNote
-                            release != null -> stringResource(R.string.settings_app_up_to_date, current)
-                            else -> stringResource(R.string.settings_app_update_source)
-                        },
-                        enabled = !updateBusy,
-                        onClick = {
-                            if (newer != null) {
-                                amr.openUrl(newer.apkUrl ?: newer.pageUrl)
-                            } else {
-                                updateBusy = true
-                                scope.launch {
-                                    updateNote = amr.checkAppUpdate().fold(onSuccess = { null }, onFailure = { updateFailed })
-                                    updateBusy = false
-                                }
-                            }
-                        },
+                        title = stringResource(R.string.logs_title),
+                        onClick = { navigator.push(Route.Logs) },
                     )
-                    ArrowPreference(title = stringResource(R.string.logs_title), onClick = { navigator.push(Route.Logs) })
                     ArrowPreference(
-                        title = stringResource(R.string.about_app_title),
-                        summary = stringResource(R.string.settings_version, amr.info.versionName, amr.info.commit),
+                        title = stringResource(R.string.about_title),
+                        endActions = { EndText(current) },
                         onClick = { navigator.push(Route.About) },
+                    )
+                }
+            }
+            // Apart from the rest: the one thing here that undoes everything.
+            item("restore") {
+                Section {
+                    ArrowPreference(
+                        title = stringResource(R.string.op_restore_all),
+                        titleColor = BasicComponentDefaults.titleColor(color = AmrColors.Danger),
+                        summary = stringResource(R.string.settings_restore_all_summary),
+                        enabled = !busy,
+                        onClick = { restoreAll = true },
                     )
                 }
             }
@@ -261,7 +269,28 @@ fun SettingsPage() {
     )
 }
 
+/** A dropdown row whose menu opens as glass over the page. */
+@Composable
+private fun Dropdown(
+    title: String,
+    items: List<String>,
+    selected: Int,
+    summary: String? = null,
+    enabled: Boolean = true,
+    onSelect: (Int) -> Unit,
+) {
+    GlassDropdownPreference(
+        onSelectedIndexChange = onSelect,
+        items = items,
+        selectedIndex = selected,
+        title = title,
+        backdrop = LocalPageBackdrop.current,
+        enabled = enabled,
+        summary = summary,
+    )
+}
+
 @Composable
 private fun EndText(text: String) {
-    Text(text, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantActions, modifier = Modifier.padding(end = 6.dp))
+    Text(text, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantActions, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
 }

@@ -38,6 +38,7 @@ import org.qaqrevival.amr.engine.OriginalLocation
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.AmrIcons
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.Footnote
@@ -58,7 +59,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.icon.symbol.Log1
+import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.Replace
 import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -154,7 +155,7 @@ fun LogsPage() {
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (shown.isEmpty()) {
-                item("empty") { EmptyState(stringResource(R.string.logs_empty), icon = MiuixIcons.Symbol.Log1) }
+                item("empty") { EmptyState(stringResource(R.string.logs_empty), icon = MiuixIcons.Symbol.Notes) }
             }
             itemsIndexed(shown) { index, entry ->
                 Row(Modifier.cardSegment(index, shown.size).padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.Top) {
@@ -202,7 +203,6 @@ fun ScanFoldersPage() {
         actions = {
             if (!isDefault) {
                 TopBarButton(MiuixIcons.Symbol.Reset, stringResource(R.string.scan_folders_reset)) { amr.setScanFolders(AppSettings.DEFAULT_SCAN_FOLDERS) }
-                Spacer(Modifier.width(8.dp))
             }
             TopBarButton(MiuixIcons.Symbol.Add, stringResource(R.string.settings_add_folder)) { add = true }
         },
@@ -258,8 +258,8 @@ fun AboutPage() {
         LazyColumn(modifier = modifier, contentPadding = padding) {
             item("app") {
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(MiuixTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.app_name), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Box(Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(MiuixTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+                        Icon(AmrIcons.Logo, contentDescription = null, modifier = Modifier.size(44.dp), tint = MiuixTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(stringResource(R.string.app_name), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)

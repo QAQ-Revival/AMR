@@ -14,6 +14,7 @@ sealed interface Route : NavKey {
     @Serializable data class Operator(val id: String) : Route
     @Serializable data class Mod(val id: String) : Route
     @Serializable data object Applied : Route
+    @Serializable data object Imports : Route
     @Serializable data object Logs : Route
     @Serializable data object Access : Route
     @Serializable data object ScanFolders : Route

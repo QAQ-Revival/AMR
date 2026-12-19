@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
@@ -33,6 +35,7 @@ import org.qaqrevival.amr.ui.pages.AccessPage
 import org.qaqrevival.amr.ui.pages.AppliedPage
 import org.qaqrevival.amr.ui.pages.GlobalOverlays
 import org.qaqrevival.amr.ui.pages.HomePage
+import org.qaqrevival.amr.ui.pages.ImportsPage
 import org.qaqrevival.amr.ui.pages.LogsPage
 import org.qaqrevival.amr.ui.pages.ModPage
 import org.qaqrevival.amr.ui.pages.ModsPage
@@ -45,10 +48,10 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.Contacts
-import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
-import top.yukonga.miuix.kmp.icon.symbol.Layers
+import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
@@ -74,6 +77,21 @@ class MainChrome(tab: Int = MainTab.HOME) {
 
     /** Set while the sheet that asks between files and a folder to import is open. */
     var importChooser by mutableStateOf(false)
+
+    /** Set while a tab page's search covers it. */
+    var searching by mutableStateOf(false)
+
+    /** Set once the dialog of long work (an import) was put away; the home page then shows a ring that brings it back. */
+    var progressHidden by mutableStateOf(false)
+
+    /**
+     * Set while what an operation left to ask (import the game's own files? keep mods that change
+     * nothing?) is being asked. Unanswered questions wait behind a dot on the home page's ring.
+     */
+    var asking by mutableStateOf(false)
+
+    /** What the navigation bar takes up from the bottom of the screen, margins and system bar included, as laid out. */
+    var barHeight by mutableStateOf(0.dp)
 
     fun select(tab: Int) {
         this.tab = tab
@@ -124,6 +142,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.Operator>(swipeDismiss = swipe) { OperatorPage(it.id) }
                         entry<Route.Mod>(swipeDismiss = swipe) { ModPage(it.id) }
                         entry<Route.Applied>(swipeDismiss = swipe) { AppliedPage() }
+                        entry<Route.Imports>(swipeDismiss = swipe) { ImportsPage() }
                         entry<Route.Logs>(swipeDismiss = swipe) { LogsPage() }
                         entry<Route.Access>(swipeDismiss = swipe) { AccessPage() }
                         entry<Route.ScanFolders>(swipeDismiss = swipe) { ScanFoldersPage() }
@@ -132,7 +151,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                 }
                 // Floating notices sit above whatever bar the page in front has at the bottom.
                 val onTabs = backStack.lastOrNull() == Route.Main
-                GlobalOverlays(bottomBar = if (onTabs) AmrDimens.NavBar else 0.dp)
+                GlobalOverlays(bottomBar = if (onTabs) maxOf(chrome.barHeight, AmrDimens.NavBar) else null)
             }
         }
     }
@@ -141,12 +160,13 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
 @Composable
 private fun MainPage(chrome: MainChrome) {
     val backdrop = rememberPageBackdrop()
+    val density = LocalDensity.current
     val holder = rememberSaveableStateHolder()
     val items = listOf(
-        GlassNavigationItem(symbol(MiuixIcons.Symbol.HomeScreen), stringResource(R.string.tab_home)),
+        GlassNavigationItem(symbol(MiuixIcons.Symbol.Desktop), stringResource(R.string.tab_home)),
         GlassNavigationItem(symbol(MiuixIcons.Symbol.Contacts), stringResource(R.string.tab_operators)),
-        GlassNavigationItem(symbol(MiuixIcons.Symbol.Layers), stringResource(R.string.tab_mods)),
-        GlassNavigationItem(symbol(MiuixIcons.Symbol.AppSettings), stringResource(R.string.tab_settings)),
+        GlassNavigationItem(symbol(MiuixIcons.Symbol.Backup), stringResource(R.string.tab_mods)),
+        GlassNavigationItem(symbol(MiuixIcons.Symbol.Settings), stringResource(R.string.tab_settings)),
     )
     // Back from another tab returns to the home tab before leaving the app.
     BackHandler(enabled = chrome.tab != MainTab.HOME) { chrome.select(MainTab.HOME) }
@@ -172,8 +192,10 @@ private fun MainPage(chrome: MainChrome) {
             selectedIndex = chrome.tab,
             onSelect = { chrome.select(it) },
             backdrop = backdrop,
-            visible = !chrome.barHidden,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            visible = !chrome.barHidden && !chrome.searching,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .onSizeChanged { chrome.barHeight = with(density) { it.height.toDp() } }
+                .fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
         )
     }
 }

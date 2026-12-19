@@ -203,7 +203,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     override fun scanDownloads() {
         scope.launch {
-            progress.value = OperationProgress("扫描下载目录", "Download/QQ", 1, 7)
+            progress.value = OperationProgress("扫描", "Download/QQ", 1, 7)
             delay(500)
             progress.value = null
             found.value = SampleData.found

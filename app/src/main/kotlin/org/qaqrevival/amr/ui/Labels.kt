@@ -3,13 +3,35 @@ package org.qaqrevival.amr.ui
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalLocale
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.catalog.Operator
 import org.qaqrevival.amr.game.GameStatus
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.ModInfo
 import org.qaqrevival.amr.library.ModWarning
 import org.qaqrevival.amr.privileged.AccessState
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
+import top.yukonga.miuix.kmp.icon.symbol.CoolFeatures
+import top.yukonga.miuix.kmp.icon.symbol.Face
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.IdCard
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Mic
+import top.yukonga.miuix.kmp.icon.symbol.MotionPhoto
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Panorama
+import top.yukonga.miuix.kmp.icon.symbol.Portrait
+import top.yukonga.miuix.kmp.icon.symbol.Smile
+import top.yukonga.miuix.kmp.icon.symbol.Theme
+import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
+import top.yukonga.miuix.kmp.icon.symbol.Widget
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import java.text.DateFormat
+import java.util.Date
 
 @StringRes
 fun professionLabel(key: String): Int = when (key) {
@@ -66,3 +88,68 @@ fun accessLabel(state: AccessState): String = when (state) {
 @Composable
 @ReadOnlyComposable
 fun serverName(game: GameStatus): String = game.server?.let { stringResource(it.shortLabel) } ?: stringResource(R.string.game_name)
+
+// ---- mods ----------------------------------------------------------------------------------------
+
+fun typeIcon(type: String?): VariableSymbol = when (type) {
+    ContentTypes.ORIGINAL -> MiuixIcons.Symbol.Portrait
+    ContentTypes.SKIN -> MiuixIcons.Symbol.Theme
+    ContentTypes.DYNAMIC -> MiuixIcons.Symbol.MotionPhoto
+    ContentTypes.VOICE -> MiuixIcons.Symbol.Mic
+    ContentTypes.CHIBI, ContentTypes.ENEMY -> MiuixIcons.Symbol.Smile
+    ContentTypes.STORY -> MiuixIcons.Symbol.BookCourseSchedule
+    ContentTypes.CG -> MiuixIcons.Symbol.Image
+    ContentTypes.MUSIC -> MiuixIcons.Symbol.Music1
+    ContentTypes.SOUND -> MiuixIcons.Symbol.VolumeUp
+    ContentTypes.HOME -> MiuixIcons.Symbol.Panorama
+    ContentTypes.NAMECARD -> MiuixIcons.Symbol.IdCard
+    ContentTypes.AVATAR -> MiuixIcons.Symbol.Face
+    ContentTypes.EFFECT -> MiuixIcons.Symbol.CoolFeatures
+    ContentTypes.UI -> MiuixIcons.Symbol.Widget
+    else -> MiuixIcons.Symbol.File
+}
+
+@StringRes
+private fun voiceLabel(folder: String): Int = when (folder) {
+    "voice" -> R.string.voice_jp
+    "voice_cn" -> R.string.voice_cn
+    "voice_en" -> R.string.voice_en
+    "voice_kr" -> R.string.voice_kr
+    else -> R.string.voice_custom
+}
+
+/** Who or what a mod is for: its operators, or else the name of its bundle. */
+@Composable
+fun modSubject(info: ModInfo): String {
+    val amr = LocalAmr.current
+    val names = info.characters.take(2).mapNotNull { amr.operator(it) }.map { operatorName(it) }
+    if (names.isNotEmpty()) return names.joinToString(listSeparator()) + if (info.characters.size > names.size) "…" else ""
+    val file = info.files.singleOrNull() ?: return info.name
+    return (file.logical ?: file.origin).substringAfterLast('/').removeSuffix(".ab").ifEmpty { info.name }
+}
+
+/** What sets a mod apart from others of its type: the outfit of an animated artwork, the language of a voice bundle. */
+@Composable
+fun modVariant(info: ModInfo): String {
+    val amr = LocalAmr.current
+    val file = info.files.singleOrNull() ?: return ""
+    ContentTypes.voiceFolder(file.logical)?.let { return stringResource(voiceLabel(it)) }
+    return info.skins.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }.joinToString(listSeparator())
+}
+
+/** "Outfits · Coral Coast": a mod's types and what sets it apart. */
+@Composable
+fun modKind(info: ModInfo): String {
+    val types = info.tags.take(3).map { stringResource(ContentTypes.label(it)) }.joinToString(listSeparator())
+    return listOf(types, modVariant(info)).filter { it.isNotEmpty() }.joinToString(" · ")
+}
+
+/** The name an import goes by: the one its mods were given, or the most used of several. */
+@Composable
+fun batchTitle(batch: ImportBatch): String = when (batch.names.size) {
+    1 -> batch.names.first()
+    else -> stringResource(R.string.import_names_more, batch.names.first(), batch.names.size - 1)
+}
+
+@Composable
+fun dateTime(millis: Long): String = remember(millis) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis)) }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -15,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -23,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,23 +49,27 @@ import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.EmptyState
-import org.qaqrevival.amr.ui.FilterChip
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
+import org.qaqrevival.amr.ui.PageSearch
+import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.Route
-import org.qaqrevival.amr.ui.SearchField
+import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.modsByOperator
 import org.qaqrevival.amr.ui.operatorName
+import org.qaqrevival.amr.ui.operatorSecondaryName
 import org.qaqrevival.amr.ui.professionLabel
 import org.qaqrevival.amr.ui.symbol
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Contacts
-import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 private enum class OperatorFilter(@StringRes val label: Int) {
     WITH_MODS(R.string.filter_with_mods),
@@ -82,13 +87,10 @@ fun OperatorsPage() {
     val mods by amr.mods.collectAsState()
     val settings by amr.settings.collectAsState()
     val byOperator = remember(mods) { modsByOperator(mods) }
-    val search = rememberTextFieldState()
-    val query = search.text.toString()
     var filter by rememberSaveable { mutableStateOf(OperatorFilter.WITH_MODS) }
     var profession by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val visible = remember(operators, byOperator, settings.favoriteCharacters, settings.hiddenCharacters, query, filter, profession) {
-        val q = query.trim().lowercase()
+    val visible = remember(operators, byOperator, settings.favoriteCharacters, settings.hiddenCharacters, filter, profession) {
         operators.asSequence()
             .filter { op -> (op.id in settings.hiddenCharacters) == (filter == OperatorFilter.HIDDEN) }
             .filter { op ->
@@ -100,7 +102,6 @@ fun OperatorsPage() {
                 }
             }
             .filter { profession == null || it.profession == profession }
-            .filter { op -> q.isEmpty() || op.name.lowercase().contains(q) || op.en.lowercase().contains(q) || op.id.contains(q) }
             .sortedWith(
                 compareByDescending<Operator> { it.id in settings.favoriteCharacters }
                     .thenByDescending { byOperator[it.id]?.size ?: 0 }
@@ -114,8 +115,26 @@ fun OperatorsPage() {
         title = stringResource(R.string.tab_operators),
         subtitle = stringResource(R.string.operators_subtitle, operators.size, withMods),
         main = true,
+        search = PageSearch(stringResource(R.string.operators_search_hint)) { query ->
+            val q = query.trim().lowercase()
+            if (q.isEmpty()) return@PageSearch
+            val found = operators.filter { op -> op.name.lowercase().contains(q) || op.en.lowercase().contains(q) || op.id.contains(q) }
+                .sortedByDescending { byOperator[it.id]?.size ?: 0 }
+            if (found.isEmpty()) item("empty") { EmptyState(title = stringResource(R.string.operators_empty), icon = MiuixIcons.Symbol.Contacts) }
+            items(found, key = { it.id }) { op ->
+                OperatorRow(op, byOperator[op.id]?.size ?: 0, settings.onlineImages) { navigator.push(Route.Operator(op.id)) }
+            }
+        },
         pinned = {
-            SearchField(search, stringResource(R.string.operators_search_hint), Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp))
+            Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PageTabs(OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = OperatorFilter.entries[it] })
+                PageTabs(
+                    listOf(stringResource(R.string.filter_all_professions)) + Operator.PROFESSIONS.map { stringResource(professionLabel(it)) },
+                    selected = Operator.PROFESSIONS.indexOf(profession) + 1,
+                    onSelect = { profession = Operator.PROFESSIONS.getOrNull(it - 1) },
+                    neutral = true,
+                )
+            }
         },
     ) { padding, modifier ->
         val direction = LocalLayoutDirection.current
@@ -131,22 +150,9 @@ fun OperatorsPage() {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item("filters", span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(OperatorFilter.entries) { f -> FilterChip(stringResource(f.label), filter == f) { filter = f } }
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { FilterChip(stringResource(R.string.filter_all_professions), profession == null) { profession = null } }
-                        items(Operator.PROFESSIONS) { key ->
-                            FilterChip(stringResource(professionLabel(key)), profession == key) { profession = if (profession == key) null else key }
-                        }
-                    }
-                }
-            }
             if (visible.isEmpty()) {
                 item("empty", span = { GridItemSpan(maxLineSpan) }) {
-                    val nothingYet = filter == OperatorFilter.WITH_MODS && withMods == 0 && query.isBlank() && profession == null
+                    val nothingYet = filter == OperatorFilter.WITH_MODS && withMods == 0 && profession == null
                     EmptyState(
                         title = stringResource(if (nothingYet) R.string.operators_empty_with_mods else R.string.operators_empty),
                         summary = if (nothingYet) stringResource(R.string.operators_empty_hint) else null,
@@ -165,6 +171,32 @@ fun OperatorsPage() {
                     navigator.push(Route.Operator(op.id))
                 }
             }
+        }
+    }
+}
+
+/** An operator in the search results. */
+@Composable
+private fun OperatorRow(op: Operator, mods: Int, online: Boolean, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
+        pressFeedbackType = PressFeedbackType.Sink,
+        onClick = onClick,
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OperatorAvatar(op.id, op.name, 44.dp, online)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(operatorName(op), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOf(operatorSecondaryName(op), stringResource(professionLabel(op.profession))).filter { it.isNotEmpty() }.joinToString(" · "),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (mods > 0) Tag(pluralStringResource(R.plurals.operator_mods, mods, mods))
         }
     }
 }
@@ -206,7 +238,7 @@ private fun OperatorTile(op: Operator, total: Int, enabled: Int, favorite: Boole
                     Modifier.align(Alignment.BottomStart).offset(x = (-4).dp, y = 4.dp).size(20.dp).clip(CircleShape).background(scheme.surface),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(symbol(MiuixIcons.Symbol.FavoritesFill), contentDescription = stringResource(R.string.action_favorite), modifier = Modifier.size(13.dp), tint = AmrColors.Favorite)
+                    Icon(symbol(MiuixIcons.Symbol.Favorites), contentDescription = stringResource(R.string.action_favorite), modifier = Modifier.size(13.dp), tint = AmrColors.Favorite)
                 }
             }
         }

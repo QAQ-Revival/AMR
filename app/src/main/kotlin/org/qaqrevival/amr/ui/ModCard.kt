@@ -2,7 +2,6 @@ package org.qaqrevival.amr.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -20,7 +18,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
-import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
@@ -30,7 +27,22 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 /**
- * One mod in a list: picture, name, who it is for, what it changes, and its switch.
+ * How much a card says about its mod. Mods of one import share a name, so a card leads with what
+ * the list around it does not already tell.
+ */
+enum class ModCardStyle {
+    /** In a list that mixes imports: the operator, the type, and the import's name below. */
+    FULL,
+
+    /** Under an import's header: the operator and the type. */
+    IN_IMPORT,
+
+    /** Under a type's header on an operator's page: the import's name, what sets the mod apart, and when it came. */
+    IN_TYPE,
+}
+
+/**
+ * One mod in a list: picture, who it is for, what kind it is, where it stands, and its switch.
  *
  * @param selected null outside multi-select; otherwise whether this mod is ticked.
  */
@@ -41,11 +53,20 @@ fun ModCard(
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    style: ModCardStyle = ModCardStyle.FULL,
     selected: Boolean? = null,
     onLongPress: (() -> Unit)? = null,
 ) {
-    val amr = LocalAmr.current
     val info = mod.info
+    val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val title = if (style == ModCardStyle.IN_TYPE) info.name else modSubject(info)
+    val line = when (style) {
+        ModCardStyle.IN_TYPE -> listOf(modVariant(info), dateTime(info.importedAt)).filter { it.isNotEmpty() }.joinToString(" · ")
+        else -> modKind(info)
+    }
+    // The import's name, unless the title already is it.
+    val source = info.name.takeIf { style == ModCardStyle.FULL && it != title }
+    val attention = info.warnings.isNotEmpty() && status != ModStatus.UNRESOLVED
     Card(
         modifier = modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
         pressFeedbackType = PressFeedbackType.Sink,
@@ -53,29 +74,20 @@ fun ModCard(
         onLongPress = onLongPress,
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ModThumbnail(mod, Modifier.size(64.dp))
+            ModThumbnail(mod, Modifier.size(56.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(info.name, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val separator = listSeparator()
-                val names = info.characters.take(2).mapNotNull { amr.operator(it) }.map { operatorName(it) }
-                val line = remember(names, info.characters.size, info.author, separator) {
-                    buildList {
-                        if (names.isNotEmpty()) add(names.joinToString(separator) + if (info.characters.size > names.size) "…" else "")
-                        if (info.author.isNotEmpty()) add(info.author)
-                    }.joinToString(" · ")
+                Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(line, style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    // Working as it should is the usual case and goes unmarked.
+                    if (status != null && status.needsAttention) StatusTag(status)
+                    if (attention) Tag(stringResource(R.string.tag_attention), color = AmrColors.Warning)
                 }
-                if (line.isNotEmpty()) {
-                    Text(line, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                val attention = info.warnings.isNotEmpty() && status != ModStatus.UNRESOLVED
-                if (status != null || info.tags.isNotEmpty() || attention) {
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp), maxLines = 1) {
-                        if (status != null) StatusTag(status)
-                        if (attention) Tag(stringResource(R.string.tag_attention), color = AmrColors.Warning)
-                        info.tags.take(3).forEach { Tag(stringResource(ContentTypes.label(it))) }
-                    }
+                if (source != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(source, style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.width(8.dp))

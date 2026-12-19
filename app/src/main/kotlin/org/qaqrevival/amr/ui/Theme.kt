@@ -58,6 +58,9 @@ object AmrColors {
     val Danger = Color(0xFFE5484D)
     val Favorite = Color(0xFFFF4D6A)
 
+    /** The dot that says something waits for an answer. */
+    val Pending = Color(0xFFFFB300)
+
     /** Rarity 1–6, as the game tints them. */
     val Rarity = listOf(
         Color(0xFF9E9E9E), Color(0xFF9E9E9E), Color(0xFFB8C24A), Color(0xFF2FA8E8),

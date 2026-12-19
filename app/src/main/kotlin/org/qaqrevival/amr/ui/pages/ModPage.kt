@@ -64,14 +64,16 @@ import org.qaqrevival.amr.ui.StatusTag
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.listSeparator
+import org.qaqrevival.amr.ui.modKind
+import org.qaqrevival.amr.ui.modSubject
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.warningText
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -94,7 +96,7 @@ fun ModPage(id: String) {
     if (mod == null) {
         PageScaffold(title = stringResource(R.string.tab_mods), onBack = { navigator.pop() }) { padding, modifier ->
             LazyColumn(modifier, contentPadding = padding) {
-                item { EmptyState(stringResource(R.string.mod_deleted), icon = MiuixIcons.Symbol.Layers) }
+                item { EmptyState(stringResource(R.string.mod_deleted), icon = MiuixIcons.Symbol.Backup) }
             }
         }
         return
@@ -107,10 +109,11 @@ fun ModPage(id: String) {
 
     PageScaffold(
         title = info.name,
+        // Mods of one import share the name; this says which of them this is.
+        subtitle = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() && it != info.name }.joinToString(" · "),
         onBack = { navigator.pop() },
         actions = {
             TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_rename)) { rename = true }
-            Spacer(Modifier.width(8.dp))
             TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), tint = AmrColors.Danger) { delete = true }
         },
     ) { padding, modifier ->
