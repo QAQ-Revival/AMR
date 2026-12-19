@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -832,37 +833,43 @@ fun rememberPages(viewer: BundleViewer): List<PreviewPage> {
 @Composable
 fun rememberGamePages(files: List<ViewerFile>): List<PreviewPage>? {
     val amr = LocalAmr.current
-    val chararts = files.firstOrNull { it.type == ContentTypes.ORIGINAL }
-    val skinpack = files.firstOrNull { it.type == ContentTypes.SKIN }
+    val packs = files.filter { it.type == ContentTypes.ORIGINAL || it.type == ContentTypes.SKIN }
     val dynamics = files.filter { it.type == ContentTypes.DYNAMIC }
-    val baseResult = rememberViewerResult(chararts)
-    val outfitsResult = rememberViewerResult(skinpack)
-    if ((chararts != null && baseResult == null) || (skinpack != null && outfitsResult == null)) return null
-    // A pack that cannot be read is left out.
-    val base = baseResult?.getOrNull()
-    val outfits = outfitsResult?.getOrNull()
+    val results = packs.map { file -> file to key(file.key) { rememberViewerResult(file) } }
+    if (results.any { it.second == null }) return null
 
-    class Outfit(var art: BundleViewer? = null, val images: MutableList<ImageEntry> = ArrayList(), var models: BundleViewer? = null, val spines: MutableList<SpineEntry> = ArrayList(), val dynamic: MutableList<ViewerFile> = ArrayList())
+    class Outfit(
+        val art: MutableMap<BundleViewer, MutableList<ImageEntry>> = LinkedHashMap(),
+        val models: MutableMap<BundleViewer, MutableList<SpineEntry>> = LinkedHashMap(),
+        val dynamic: MutableList<ViewerFile> = ArrayList(),
+    )
     val byKey = LinkedHashMap<String, Outfit>()
-    for (viewer in listOfNotNull(base, outfits)) {
+    for (viewer in results.mapNotNull { it.second?.getOrNull() }) {
         for (image in viewer.contents.images.filter { it.primary }) {
             val outfit = byKey.getOrPut(outfitKey(amr, image.name)) { Outfit() }
-            outfit.art = viewer
-            outfit.images += image
+            outfit.art.getOrPut(viewer) { ArrayList() } += image
         }
         for (spine in viewer.contents.spines.filter { it.role !in ANIMATED }) {
             val outfit = byKey.getOrPut(outfitKey(amr, spine.subject)) { Outfit() }
-            outfit.models = viewer
-            outfit.spines += spine
+            outfit.models.getOrPut(viewer) { ArrayList() } += spine
         }
     }
     for (file in dynamics) byKey.getOrPut(outfitKey(amr, file.title.substringAfterLast('/').substringBeforeLast('.'))) { Outfit() }.dynamic += file
     val pages = ArrayList<PreviewPage>()
-    for (key in outfitOrder(amr, byKey.keys)) {
+    val ordered = outfitOrder(amr, byKey.keys)
+    val defaults = ordered.filter { OPERATOR.matches(it) }
+    for (key in ordered) {
         val outfit = byKey.getValue(key)
-        val choices = outfitChoices(outfit.art, outfit.images, outfit.models, outfit.spines, outfit.dynamic)
+        val choices = outfit.art.flatMap { (viewer, images) -> outfitChoices(viewer, images, null, emptyList(), emptyList()) } +
+            outfit.models.flatMap { (viewer, spines) -> outfitChoices(null, emptyList(), viewer, spines, emptyList()) } +
+            outfitChoices(null, emptyList(), null, emptyList(), outfit.dynamic)
         if (choices.isEmpty()) continue
-        pages += PreviewPage("outfit:$key", outfitName(key)) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
+        val label = outfitName(key) + if (defaults.size > 1 && key in defaults) " ${defaults.indexOf(key) + 1}" else ""
+        pages += PreviewPage("outfit:$key", label) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
+    }
+    for ((file, result) in results) {
+        val error = result?.exceptionOrNull() ?: continue
+        pages += PreviewPage(file.key, fileTabLabel(file)) { PreviewReadError(error) }
     }
     for (file in files.filter { it.type != ContentTypes.ORIGINAL && it.type != ContentTypes.SKIN && it.type != ContentTypes.DYNAMIC }) {
         pages += PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) }

@@ -64,7 +64,7 @@ enum class Scenario {
 class FakeController(private val scope: CoroutineScope, scenario: Scenario, dataDir: File) : AmrController {
     private val library = File(dataDir, "library")
     private val samples: List<LibraryMod> = if (scenario == Scenario.FRESH || scenario == Scenario.EMPTY) emptyList() else SampleData.mods(library)
-    private val operatorIndex = SampleData.operators.associateBy { it.id }
+    private val operatorIndex = org.qaqrevival.amr.catalog.indexOperators(SampleData.operators)
     private val skinIndex = SampleData.operators.flatMap { it.skins }.associateBy { it.id }
 
     override val info = AppInfo("1.0.0", 1, "359dc41a2b7c", "QAQ-Revival/AMR", "16", 36)
@@ -143,7 +143,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     private var shizuku = ShizukuStatus(installed = true, running = true, granted = false, version = 13)
 
-    override fun operator(id: String): Operator? = operatorIndex[id]
+    override fun operator(id: String): Operator? = operatorIndex[id.lowercase()]
     override fun skin(id: String): Skin? = skinIndex[id]
     override fun preview(modId: String, name: String): File = File(library, "$modId/previews/$name")
     override fun shizukuStatus(): ShizukuStatus = shizuku

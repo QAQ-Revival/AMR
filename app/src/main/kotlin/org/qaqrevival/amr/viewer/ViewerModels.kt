@@ -7,6 +7,21 @@ import org.qaqrevival.amr.unity.assets.TextureData
 import org.qaqrevival.amr.unity.audio.AudioDecoder
 import org.qaqrevival.amr.unity.spine.SpineBatch
 
+/** Files of all forms of an operator, in the viewer's content order. */
+fun gameBundlePatterns(operatorIds: Set<String>): List<Regex> {
+    val id = operatorIds.joinToString("|", "(?:", ")") { Regex.escape(it.lowercase()) }
+    val story = operatorIds.joinToString("|", "(?:", ")") { Regex.escape(it.lowercase().removePrefix("char_")) }
+    return listOf(
+        Regex("chararts/$id\\.ab"),
+        Regex("skinpack/$id\\.ab"),
+        Regex("arts/dynchars/$id(_.*)?\\.ab"),
+        Regex("avg/characters/avg_$story(_.*)?\\.ab"),
+        Regex("audio/.*/voice_cn/$id(_.*)?\\.ab"),
+        Regex("audio/.*/voice/$id(_.*)?\\.ab"),
+        Regex("audio/.*/voice[^/]*/$id(_.*)?\\.ab"),
+    )
+}
+
 /**
  * What the viewer opens: a mod's files ([MOD]), the game's own files of one operator ([GAME]),
  * or files picked in the system picker ([PICKED]).

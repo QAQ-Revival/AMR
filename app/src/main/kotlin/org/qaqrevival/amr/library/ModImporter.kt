@@ -553,7 +553,20 @@ class ModImporter(
     private fun operatorsOf(logical: String?, summary: () -> BundleSummary?): List<String> {
         val named = logical?.let { LogicalPath.characterIds(it) }.orEmpty()
         val ids = named.ifEmpty { summary()?.characterIds.orEmpty().takeIf { it.size <= SHARED_LIMIT }.orEmpty() }
-        return ids.filter { catalog.operator(it) != null }
+        return ids.mapNotNull { catalog.operator(it)?.id }.distinct()
+    }
+
+    /**
+     * Reconciles stored operator IDs and game paths with the current catalog, including forms.
+     * Unknown stored associations are retained; only changed records are written.
+     */
+    suspend fun assignOperators() = withContext(Dispatchers.IO) {
+        for (mod in library.mods.value) {
+            val stored = mod.info.characters.map { catalog.operator(it)?.id ?: it }
+            val named = mod.info.files.flatMap { file -> file.logical?.let { operatorsOf(it) { null } }.orEmpty() }
+            val found = (stored + named).distinct()
+            if (found != mod.info.characters) library.update(mod.id) { it.copy(characters = found) }
+        }
     }
 
     /** Only a bundle made for one outfit (animated artwork) names it; `skinpack/` holds them all. */

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,20 +67,23 @@ fun OperatorPage(id: String) {
     val navigator = LocalNavigator.current
     val operators by amr.operators.collectAsState()
     val operator = remember(id, operators) { amr.operator(id) }
+    val operatorId = operator?.id ?: id
     val mods by amr.mods.collectAsState()
     val settings by amr.settings.collectAsState()
     val update by amr.update.collectAsState()
     val applied by amr.applied.collectAsState()
     var type by rememberSaveable { mutableStateOf<String?>(null) }
-    val own = remember(mods, id) { mods.filter { id in it.info.characters } }
+    val own = remember(mods, operatorId) { mods.filter { operatorId in it.info.characters } }
     // The client keeps one kind of content per bundle, so an operator's mods fall into types:
     // default outfit, outfits, each animated artwork, each voice language.
     val groups = remember(own) {
         ContentTypes.ALL.mapNotNull { t -> own.filter { t in it.info.tags }.takeIf { it.isNotEmpty() }?.let { t to it } }
     }
-    val shown = remember(groups, type) { groups.filter { type == null || it.first == type } }
-    val favorite = id in settings.favoriteCharacters
-    val hidden = id in settings.hiddenCharacters
+    val currentType = type?.takeIf { selected -> groups.any { it.first == selected } }
+    LaunchedEffect(groups) { if (groups.none { it.first == type }) type = null }
+    val shown = remember(groups, currentType) { groups.filter { currentType == null || it.first == currentType } }
+    val favorite = operatorId in settings.favoriteCharacters
+    val hidden = operatorId in settings.hiddenCharacters
 
     PageScaffold(
         title = operator?.let { operatorName(it) } ?: id,
@@ -88,18 +92,18 @@ fun OperatorPage(id: String) {
             TopBarButton(
                 if (hidden) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide,
                 stringResource(if (hidden) R.string.action_unhide else R.string.action_hide),
-            ) { amr.toggleHidden(id) }
+            ) { amr.toggleHidden(operatorId) }
             TopBarButton(
                 MiuixIcons.Symbol.Favorites,
                 stringResource(R.string.action_favorite),
                 tint = if (favorite) AmrColors.Favorite else MiuixTheme.colorScheme.onBackground,
-            ) { amr.toggleFavorite(id) }
+            ) { amr.toggleFavorite(operatorId) }
         },
         pinned = {
             if (groups.size > 1) {
                 PageTabs(
                     listOf(stringResource(R.string.filter_all)) + groups.map { stringResource(R.string.group_count, stringResource(ContentTypes.label(it.first)), it.second.size) },
-                    selected = groups.indexOfFirst { it.first == type } + 1,
+                    selected = groups.indexOfFirst { it.first == currentType } + 1,
                     onSelect = { type = groups.getOrNull(it - 1)?.first },
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
@@ -115,7 +119,7 @@ fun OperatorPage(id: String) {
                     ArrowPreference(
                         title = stringResource(R.string.viewer_game_open),
                         summary = stringResource(R.string.viewer_game_open_summary),
-                        onClick = { navigator.push(Route.Viewer(ViewerTarget.game(id))) },
+                        onClick = { navigator.push(Route.Viewer(ViewerTarget.game(operatorId))) },
                     )
                 }
             }

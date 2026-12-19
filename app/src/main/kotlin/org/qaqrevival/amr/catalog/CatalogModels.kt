@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.catalog
 
 import kotlinx.serialization.Serializable
+import org.qaqrevival.amr.unity.ark.LogicalPath
 import java.net.URLEncoder
 
 @Serializable
@@ -43,10 +44,20 @@ data class Operator(
     val branch: String = "",
     val skins: List<Skin> = emptyList(),
 ) {
+    /** Forms share one catalog entry, but keep their own IDs in game bundles (e.g. Amiya). */
+    val resourceIds: Set<String>
+        get() = setOf(id.lowercase()) + skins.flatMap { LogicalPath.characterIds(it.id) }
+
     companion object {
         val PROFESSIONS = listOf("PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL")
     }
 }
+
+/** Primary IDs win; form IDs also lead to the operator that owns their outfits. */
+fun indexOperators(operators: List<Operator>): Map<String, Operator> =
+    operators.associateBy { it.id.lowercase() }.toMutableMap().apply {
+        for (operator in operators) for (id in operator.resourceIds) putIfAbsent(id, operator)
+    }
 
 /** Pictures of operators and outfits, loaded from the community asset mirror. */
 object OperatorImages {

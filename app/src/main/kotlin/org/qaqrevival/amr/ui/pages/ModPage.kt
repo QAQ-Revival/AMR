@@ -173,14 +173,16 @@ fun ModPage(id: String) {
                             val separator = listSeparator()
                             info.characters.forEach { operatorId ->
                                 val op = amr.operator(operatorId)
-                                val outfits = info.skins.filter { it.startsWith(operatorId) }.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }
+                                val ids = op?.resourceIds ?: setOf(operatorId)
+                                val outfits = info.skins.filter { skin -> org.qaqrevival.amr.unity.ark.LogicalPath.characterIds(skin).any { it in ids } }
+                                    .mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }
                                 ArrowPreference(
                                     title = op?.let { operatorName(it) } ?: operatorId,
                                     summary = outfits.joinToString(separator).ifEmpty { null },
                                     startAction = {
-                                        OperatorAvatar(operatorId, op?.name ?: operatorId.substringAfterLast('_'), 40.dp, settings.onlineImages, Modifier.padding(end = 12.dp))
+                                        OperatorAvatar(op?.id ?: operatorId, op?.name ?: operatorId.substringAfterLast('_'), 40.dp, settings.onlineImages, Modifier.padding(end = 12.dp))
                                     },
-                                    onClick = { navigator.push(Route.Operator(operatorId)) },
+                                    onClick = { navigator.push(Route.Operator(op?.id ?: operatorId)) },
                                 )
                             }
                         }

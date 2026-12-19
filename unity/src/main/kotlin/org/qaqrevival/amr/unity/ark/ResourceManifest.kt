@@ -18,7 +18,12 @@ object LogicalPath {
     /** Operator id in a path, e.g. `char_002_amiya`. */
     private val characterId = Regex("""char_\d+_[a-z0-9]+""", RegexOption.IGNORE_CASE)
 
-    fun characterIds(text: String): Set<String> = characterId.findAll(text).map { it.value.lowercase() }.toSet()
+    /** Story portraits name the operator without `char`: `avg_252_bibeak_1` is `char_252_bibeak`; NPCs (`avg_npc_…`) are no one's. */
+    private val storyId = Regex("""(?<![a-z0-9])avg_(\d+_[a-z0-9]+)""", RegexOption.IGNORE_CASE)
+
+    fun characterIds(text: String): Set<String> =
+        characterId.findAll(text).map { it.value.lowercase() }.toSet() +
+            storyId.findAll(text).map { "char_" + it.groupValues[1].lowercase() }
 }
 
 /**

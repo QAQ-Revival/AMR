@@ -41,7 +41,7 @@ class CharacterCatalog(private val context: Context) {
     private fun publish(file: CatalogFile) {
         _operators.value = file.operators
         _generatedAt.value = file.generatedAt
-        byId = file.operators.associateBy { it.id.lowercase() }
+        byId = indexOperators(file.operators)
         skinOwner = buildMap {
             for (op in file.operators) for (skin in op.skins) {
                 for (alias in skin.aliases) put(alias, op to skin)

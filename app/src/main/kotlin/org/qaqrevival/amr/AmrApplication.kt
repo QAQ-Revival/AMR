@@ -26,6 +26,7 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
             graph.catalog.load()
             graph.library.load()
             graph.importer.cleanupStale()
+            graph.importer.assignOperators()
             graph.operations.upgradeLibrary()
             graph.operations.redrawPreviews()
         }

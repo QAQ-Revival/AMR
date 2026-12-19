@@ -193,18 +193,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
     /** The game's bundles of one operator, in the order the viewer lists them. */
     private suspend fun gameFiles(operatorId: String): List<ViewerFile> {
         val session = graph.games.session()
-        val id = Regex.escape(operatorId.lowercase())
-        val story = Regex.escape(operatorId.lowercase().removePrefix("char_"))
         // `charpack/` holds only the battle prefab; its models are in `chararts/` and `skinpack/`.
-        val patterns = listOf(
-            Regex("chararts/$id\\.ab"),
-            Regex("skinpack/$id\\.ab"),
-            Regex("arts/dynchars/$id(_.*)?\\.ab"),
-            Regex("avg/characters/avg_$story(_.*)?\\.ab"),
-            Regex("audio/.*/voice_cn/$id(_.*)?\\.ab"),
-            Regex("audio/.*/voice/$id(_.*)?\\.ab"),
-            Regex("audio/.*/voice[^/]*/$id(_.*)?\\.ab"),
-        )
+        val patterns = org.qaqrevival.amr.viewer.gameBundlePatterns(graph.catalog.operator(operatorId)?.resourceIds ?: setOf(operatorId))
         val infos = withContext(Dispatchers.IO) {
             session.index.all.mapNotNull { info ->
                 val logical = info.logical.lowercase()
@@ -354,6 +344,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override suspend fun refreshCatalog(): Result<Int> = graph.catalog.refresh()
         .onSuccess {
+            graph.importer.assignOperators()
             graph.settings.setCatalogUpdated(System.currentTimeMillis())
             graph.log.info(app.getString(R.string.log_catalog_updated, it))
         }
