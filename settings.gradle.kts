@@ -33,3 +33,4 @@ rootProject.name = "AMR"
 
 include(":app")
 include(":unity")
+include(":preview")

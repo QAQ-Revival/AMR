@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.core.AppGraph
+import org.qaqrevival.amr.core.GraphController
 import org.qaqrevival.amr.work.Notifications
 import org.qaqrevival.amr.work.UpdateCheckWorker
 
@@ -19,6 +20,7 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
+        controller = GraphController(graph)
         Notifications.createChannels(this)
         graph.scope.launch {
             graph.catalog.load()
@@ -41,6 +43,8 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
 
     companion object {
         lateinit var graph: AppGraph
+            private set
+        lateinit var controller: GraphController
             private set
     }
 }

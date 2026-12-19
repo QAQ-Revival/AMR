@@ -1,17 +1,13 @@
 package org.qaqrevival.amr.ui.pages
 
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
-import org.qaqrevival.amr.R
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,231 +18,184 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import org.qaqrevival.amr.AmrApplication
-import org.qaqrevival.amr.library.ImportSource
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.core.isNewerVersion
+import org.qaqrevival.amr.game.GameStatus
+import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.privileged.AccessState
+import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
-import org.qaqrevival.amr.ui.LocalMainTabs
+import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.LocalAmr
+import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.LocalNavigator
+import org.qaqrevival.amr.ui.MainTab
 import org.qaqrevival.amr.ui.ModThumbnail
-import org.qaqrevival.amr.ui.NavBarSpace
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Route
-import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.StatusDot
-import org.qaqrevival.amr.ui.rememberAppliedState
+import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.symbol
-import org.qaqrevival.amr.ui.accessLabel
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Layers
-import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Import
+import top.yukonga.miuix.kmp.icon.symbol.Key
+import top.yukonga.miuix.kmp.icon.symbol.Notifications
+import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Repair1
-import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.Scan
-import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Update
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-
-/** Opens the system picker for archives or bundles and imports the result. */
-@Composable
-fun rememberImportLauncher(): () -> Unit {
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            AmrApplication.graph.operations.import(uris.map { ImportSource.Document(it, it.lastPathSegment ?: "mod") })
-        }
-    }
-    return remember(launcher) { { launcher.launch(arrayOf("*/*")) } }
-}
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
-fun HomePage(importLauncher: () -> Unit) {
-    val graph = AmrApplication.graph
+fun HomePage() {
+    val amr = LocalAmr.current
     val navigator = LocalNavigator.current
-    val tabs = LocalMainTabs.current
-    val context = LocalContext.current
-    val game by graph.games.status.collectAsState()
-    val access by graph.access.state.collectAsState()
-    val progress by graph.operations.progress.collectAsState()
-    val update by graph.operations.update.collectAsState()
-    val mods by graph.library.mods.collectAsState()
-    val settings by graph.settings.settings.collectAsState()
-    val applied by rememberAppliedState()
-    val release by graph.appUpdates.latest.collectAsState()
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val notificationsGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val chrome = LocalMainChrome.current
+    val game by amr.game.collectAsState()
+    val access by amr.access.collectAsState()
+    val progress by amr.progress.collectAsState()
+    val update by amr.update.collectAsState()
+    val mods by amr.mods.collectAsState()
+    val applied by amr.applied.collectAsState()
+    val release by amr.release.collectAsState()
+    val notifications by amr.notificationsGranted.collectAsState()
+    val busy = progress != null
+    val enabledCount = remember(mods) { mods.count { it.enabled } }
 
-    val server = game.server
-    val installed = game.game
     PageScaffold(
-        title = "AMR",
-        subtitle = server?.let { s ->
-            val short = stringResource(s.shortLabel)
-            installed?.let { "$short · ${it.versionName}" } ?: stringResource(R.string.home_not_installed_subtitle, short)
-        } ?: stringResource(R.string.app_description),
-        inPager = true,
-        extraBottom = NavBarSpace,
-        actions = {
-            GlassIconButton(onClick = { graph.scope.launch { graph.games.refresh(); graph.operations.checkForUpdates() } }) {
-                Icon(symbol(MiuixIcons.Symbol.Refresh), contentDescription = stringResource(R.string.action_refresh), tint = MiuixTheme.colorScheme.onBackground)
-            }
-            Spacer(Modifier.width(8.dp))
-            GlassIconButton(onClick = importLauncher) {
-                Icon(symbol(MiuixIcons.Symbol.Add), contentDescription = stringResource(R.string.action_import), tint = MiuixTheme.colorScheme.onBackground)
-            }
-        },
+        title = stringResource(R.string.app_name),
+        subtitle = stringResource(R.string.app_description),
+        main = true,
+        actions = { TopBarButton(MiuixIcons.Symbol.Refresh, stringResource(R.string.action_refresh)) { amr.refresh() } },
     ) { padding, modifier ->
-        LazyColumn(modifier = modifier, contentPadding = padding) {
-            progress?.let { p ->
-                item("progress") {
-                    Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(p.title, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(4.dp))
-                            Text(p.step.ifEmpty { stringResource(R.string.progress_working) }, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(10.dp))
-                            LinearProgressIndicator(progress = if (p.total > 0) p.fraction else null, modifier = Modifier.fillMaxWidth())
-                        }
+        LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
+            item("game") {
+                GameCard(
+                    game = game,
+                    access = access,
+                    enabled = enabledCount,
+                    replaced = applied.bundles.size,
+                    busy = busy,
+                    onLaunch = { amr.launchGame() },
+                    onRepair = { amr.repair() },
+                    onEnabled = { chrome.select(MainTab.MODS) },
+                    onReplaced = { navigator.push(Route.Applied) },
+                    onAccess = { navigator.push(Route.Access) },
+                )
+            }
+
+            if (access !is AccessState.Ready && access !is AccessState.Connecting) {
+                item("access") {
+                    Notice(
+                        icon = MiuixIcons.Symbol.Key,
+                        tint = AmrColors.Warning,
+                        title = stringResource(R.string.home_access_needed),
+                        text = (access as? AccessState.Unavailable)?.reason ?: stringResource(R.string.setup_needed),
+                        action = stringResource(R.string.home_access_action),
+                        primary = true,
+                        onAction = { navigator.push(Route.Access) },
+                    )
+                }
+            }
+
+            update?.takeIf { it.needsRepair }?.let { report ->
+                item("repair") {
+                    val lines = buildList {
+                        if (report.versionChanged) add(stringResource(R.string.home_version_change, report.oldVersion, report.newVersion))
+                        if (report.overwritten.isNotEmpty()) add(pluralStringResource(R.plurals.home_overwritten, report.overwritten.size, report.overwritten.size))
+                        if (report.affectedMods.isNotEmpty()) add(pluralStringResource(R.plurals.home_affected, report.affectedMods.size, report.affectedMods.size))
                     }
+                    Notice(
+                        icon = MiuixIcons.Symbol.Repair1,
+                        tint = AmrColors.Warning,
+                        title = stringResource(if (report.versionChanged) R.string.home_game_updated else R.string.home_mods_pending),
+                        text = lines.joinToString("\n"),
+                        action = stringResource(R.string.home_repair_button),
+                        actionEnabled = !busy,
+                        primary = true,
+                        onAction = { amr.repair() },
+                    )
                 }
             }
 
-            if (!settings.onboarded || access !is AccessState.Ready) {
-                item("setup") {
-                    SetupCard(access, onOpen = { navigator.push(Route.Access) })
-                }
-            }
-
-            item("status") {
-                Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusDot(if (installed != null) AmrColors.Success else AmrColors.Danger)
-                            Spacer(Modifier.width(8.dp))
-                            Text(server?.let { stringResource(it.label) } ?: stringResource(R.string.game_name), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                            Spacer(Modifier.weight(1f))
-                            if (game.running) Text(stringResource(R.string.home_running), fontSize = 13.sp, color = AmrColors.Warning)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        StatLine(stringResource(R.string.home_client_version), installed?.let { stringResource(R.string.version_with_code, it.versionName, it.versionCode) } ?: stringResource(R.string.not_installed))
-                        StatLine(stringResource(R.string.home_resource_version), game.versionId ?: "—")
-                        StatLine(stringResource(R.string.home_access), accessLabel(access))
-                        StatLine(stringResource(R.string.home_enabled), stringResource(R.string.home_enabled_value, mods.count { it.enabled }, applied.bundles.size))
-                        game.error?.let {
-                            Spacer(Modifier.height(6.dp))
-                            Text(it, fontSize = 13.sp, color = AmrColors.Danger)
-                        }
-                    }
-                }
-            }
-
-            val report = update
-            if (report != null && report.needsRepair) {
-                item("update") {
-                    Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(stringResource(if (report.versionChanged) R.string.home_game_updated else R.string.home_mods_pending), fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = AmrColors.Warning)
-                            Spacer(Modifier.height(6.dp))
-                            val lines = buildList {
-                                if (report.versionChanged) add(stringResource(R.string.home_version_change, report.oldVersion, report.newVersion))
-                                if (report.overwritten.isNotEmpty()) add(pluralStringResource(R.plurals.home_overwritten, report.overwritten.size, report.overwritten.size))
-                                if (report.affectedMods.isNotEmpty()) add(pluralStringResource(R.plurals.home_affected, report.affectedMods.size, report.affectedMods.size))
-                            }
-                            Text(lines.joinToString("\n"), fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { graph.operations.repair() },
-                                enabled = progress == null,
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(stringResource(R.string.home_repair_button), color = MiuixTheme.colorScheme.onPrimary) }
-                        }
-                    }
-                }
-            }
-
-            release?.takeIf { org.qaqrevival.amr.core.AppUpdates.newer(it.version, org.qaqrevival.amr.BuildConfig.VERSION_NAME) }?.let { r ->
+            release?.takeIf { isNewerVersion(it.version, amr.info.versionName) }?.let { r ->
                 item("app-update") {
-                    Card(
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth(),
-                        onClick = {
-                            context.startActivity(
-                                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(r.apkUrl ?: r.pageUrl))
-                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        },
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(stringResource(R.string.home_app_update, r.version), fontWeight = FontWeight.SemiBold)
-                            Text(r.notes.lines().firstOrNull { it.isNotBlank() } ?: stringResource(R.string.home_app_update_hint), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+                    Notice(
+                        icon = MiuixIcons.Symbol.Update,
+                        tint = MiuixTheme.colorScheme.primary,
+                        title = stringResource(R.string.home_app_update, r.version),
+                        text = r.notes.lines().firstOrNull { it.isNotBlank() }?.trim() ?: stringResource(R.string.home_app_update_hint),
+                        action = stringResource(R.string.action_download),
+                        onAction = { amr.openUrl(r.apkUrl ?: r.pageUrl) },
+                    )
                 }
             }
 
-            item("actions-title") { SmallTitle(stringResource(R.string.home_actions)) }
-            item("actions") {
-                Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ActionTile(stringResource(R.string.action_import_mod), stringResource(R.string.home_import_hint), symbol(MiuixIcons.Symbol.Add), Modifier.weight(1f), onClick = importLauncher)
-                        ActionTile(stringResource(R.string.home_scan), stringResource(R.string.home_scan_hint), symbol(MiuixIcons.Symbol.Scan), Modifier.weight(1f)) { graph.operations.scanDownloads() }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ActionTile(stringResource(R.string.home_launch), stringResource(R.string.home_launch_hint), symbol(MiuixIcons.Symbol.Rocket), Modifier.weight(1f)) { graph.operations.launchGame() }
-                        ActionTile(stringResource(R.string.home_repair), stringResource(R.string.home_repair_hint), symbol(MiuixIcons.Symbol.Repair1), Modifier.weight(1f)) { graph.operations.repair() }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ActionTile(stringResource(R.string.home_applied), pluralStringResource(R.plurals.count_items, applied.bundles.size, applied.bundles.size), symbol(MiuixIcons.Symbol.Reset), Modifier.weight(1f)) { navigator.push(Route.Applied) }
-                        ActionTile(stringResource(R.string.home_all_mods), pluralStringResource(R.plurals.count_items, mods.size, mods.size), symbol(MiuixIcons.Symbol.Layers), Modifier.weight(1f)) { tabs.select(2) }
-                    }
-                }
-            }
-
-            if (!notificationsGranted && Build.VERSION.SDK_INT >= 33) {
+            if (!notifications) {
                 item("notify") {
-                    Spacer(Modifier.height(12.dp))
-                    Section {
-                        org.qaqrevival.amr.ui.ArrowRow(
-                            title = stringResource(R.string.home_enable_notifications),
-                            summary = stringResource(R.string.home_enable_notifications_summary),
-                        ) { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    Notice(
+                        icon = MiuixIcons.Symbol.Notifications,
+                        tint = MiuixTheme.colorScheme.primary,
+                        title = stringResource(R.string.home_enable_notifications),
+                        text = stringResource(R.string.home_enable_notifications_summary),
+                        action = stringResource(R.string.action_allow),
+                        onAction = { amr.requestNotifications() },
+                    )
+                }
+            }
+
+            item("add") {
+                Column {
+                    SmallTitle(stringResource(R.string.home_add_mods))
+                    Row(Modifier.padding(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
+                        ActionTile(MiuixIcons.Symbol.Import, stringResource(R.string.home_import), stringResource(R.string.home_import_hint)) { amr.pickImport() }
+                        ActionTile(MiuixIcons.Symbol.Scan, stringResource(R.string.home_scan), stringResource(R.string.home_scan_hint), enabled = !busy) { amr.scanDownloads() }
                     }
                 }
             }
 
-            val recent = mods.take(10)
+            val recent = mods.take(12)
             if (recent.isNotEmpty()) {
-                item("recent-title") { SmallTitle(stringResource(R.string.home_recent)) }
                 item("recent") {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(recent, key = { it.id }) { mod ->
-                            Column(Modifier.width(132.dp).clickable { navigator.push(Route.Mod(mod.id)) }) {
-                                ModThumbnail(mod, Modifier.fillMaxWidth().aspectRatio(0.8f))
-                                Spacer(Modifier.height(6.dp))
-                                Text(mod.info.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SmallTitle(stringResource(R.string.home_recent), modifier = Modifier.weight(1f))
+                            Row(
+                                Modifier.padding(end = 20.dp).clip(CircleShape).clickable { chrome.select(MainTab.MODS) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(stringResource(R.string.home_all_mods), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, modifier = Modifier.size(14.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantActions)
                             }
                         }
+                        LazyRow(contentPadding = PaddingValues(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(recent, key = { it.id }) { mod -> RecentMod(mod) { navigator.push(Route.Mod(mod.id)) } }
+                        }
                     }
                 }
             }
@@ -255,37 +204,147 @@ fun HomePage(importLauncher: () -> Unit) {
 }
 
 @Composable
-private fun StatLine(title: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Text(title, fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(86.dp))
-        Text(value, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun SetupCard(access: AccessState, onOpen: () -> Unit) {
-    Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth(), onClick = onOpen) {
-        Column(Modifier.padding(16.dp)) {
-            Text(stringResource(R.string.setup_title), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Spacer(Modifier.height(6.dp))
+private fun GameCard(
+    game: GameStatus,
+    access: AccessState,
+    enabled: Int,
+    replaced: Int,
+    busy: Boolean,
+    onLaunch: () -> Unit,
+    onRepair: () -> Unit,
+    onEnabled: () -> Unit,
+    onReplaced: () -> Unit,
+    onAccess: () -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val installed = game.game
+    Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
+        Column(Modifier.padding(AmrDimens.Card)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    game.server?.let { stringResource(it.label) } ?: stringResource(R.string.game_name),
+                    style = MiuixTheme.textStyles.title3,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                when {
+                    installed == null -> Tag(stringResource(R.string.not_installed), color = AmrColors.Danger)
+                    game.running -> Tag(stringResource(R.string.home_running), color = AmrColors.Warning)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
-                stringResource(if (access is AccessState.Ready) R.string.setup_ready else R.string.setup_needed),
-                fontSize = 14.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                if (installed == null) {
+                    stringResource(R.string.home_not_installed_hint)
+                } else {
+                    stringResource(R.string.home_versions, installed.versionName, game.versionId ?: "—")
+                },
+                style = MiuixTheme.textStyles.footnote1,
+                color = scheme.onSurfaceVariantSummary,
             )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Stat(enabled.toString(), stringResource(R.string.home_stat_enabled), onClick = onEnabled)
+                Stat(replaced.toString(), stringResource(R.string.home_stat_replaced), onClick = onReplaced)
+                Stat(
+                    value = when (access) {
+                        is AccessState.Ready -> access.mode.label
+                        is AccessState.Connecting -> "…"
+                        else -> stringResource(R.string.access_idle)
+                    },
+                    label = stringResource(R.string.home_access),
+                    color = if (access is AccessState.Ready) AmrColors.Success else if (access is AccessState.Connecting) scheme.onSurface else AmrColors.Warning,
+                    onClick = onAccess,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AmrButton(stringResource(R.string.home_launch), onLaunch, Modifier.weight(1f), primary = true, enabled = installed != null, icon = MiuixIcons.Symbol.Play)
+                AmrButton(stringResource(R.string.home_repair), onRepair, Modifier.weight(1f), enabled = installed != null && !busy, icon = MiuixIcons.Symbol.Repair1)
+            }
+            if (access is AccessState.Ready && game.error != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(game.error, style = MiuixTheme.textStyles.footnote1, color = AmrColors.Danger)
+            }
         }
     }
 }
 
 @Composable
-private fun ActionTile(title: String, summary: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Card(modifier = modifier, onClick = onClick, pressFeedbackType = top.yukonga.miuix.kmp.utils.PressFeedbackType.Sink) {
-        Column(Modifier.padding(14.dp)) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp), tint = MiuixTheme.colorScheme.primary)
-            Spacer(Modifier.height(10.dp))
-            Text(title, fontWeight = FontWeight.Medium)
-            Text(summary, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun RowScope.Stat(value: String, label: String, color: Color = MiuixTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    Column(
+        Modifier.weight(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MiuixTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Something that wants the user's attention, with the one action that settles it. */
+@Composable
+private fun Notice(
+    icon: VariableSymbol,
+    tint: Color,
+    title: String,
+    text: String,
+    action: String,
+    actionEnabled: Boolean = true,
+    primary: Boolean = false,
+    onAction: () -> Unit,
+) {
+    Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
+        Column(Modifier.padding(AmrDimens.Card)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(20.dp), tint = tint)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(text, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            AmrButton(action, onAction, Modifier.fillMaxWidth(), primary = primary, enabled = actionEnabled)
         }
     }
 }
 
+@Composable
+private fun RowScope.ActionTile(icon: VariableSymbol, title: String, hint: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.weight(1f),
+        pressFeedbackType = PressFeedbackType.Sink,
+        onClick = { if (enabled) onClick() },
+    ) {
+        Column(Modifier.padding(AmrDimens.Card)) {
+            Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(26.dp), tint = MiuixTheme.colorScheme.primary)
+            Spacer(Modifier.height(10.dp))
+            Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun RecentMod(mod: LibraryMod, onClick: () -> Unit) {
+    Column(Modifier.width(112.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
+        Box {
+            ModThumbnail(mod, Modifier.fillMaxWidth().aspectRatio(0.8f), corner = 14.dp)
+            if (mod.enabled) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(4.dp),
+                ) { StatusDot(AmrColors.Success) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(mod.info.name, style = MiuixTheme.textStyles.footnote1, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
+    }
+}

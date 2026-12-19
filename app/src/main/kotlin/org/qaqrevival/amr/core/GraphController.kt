@@ -1,0 +1,256 @@
+package org.qaqrevival.amr.core
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.BuildConfig
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.catalog.Operator
+import org.qaqrevival.amr.catalog.Skin
+import org.qaqrevival.amr.engine.AppliedState
+import org.qaqrevival.amr.engine.UpdateReport
+import org.qaqrevival.amr.game.GameServer
+import org.qaqrevival.amr.game.GameStatus
+import org.qaqrevival.amr.library.ImportSource
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.privileged.AccessManager
+import org.qaqrevival.amr.privileged.AccessMode
+import org.qaqrevival.amr.privileged.AccessState
+import org.qaqrevival.amr.privileged.RemoteEntry
+import org.qaqrevival.amr.privileged.ShizukuStatus
+import org.qaqrevival.amr.ui.AmrController
+import org.qaqrevival.amr.ui.AppInfo
+import org.qaqrevival.amr.work.OperationProgress
+import org.qaqrevival.amr.work.OperationResult
+import org.qaqrevival.amr.work.PasswordRequest
+import java.io.File
+
+/** The screens' view of [AppGraph]. */
+class GraphController(private val graph: AppGraph) : AmrController {
+    /** What only an activity can do; set while one exists. */
+    interface Host {
+        fun pickImport()
+        fun requestNotifications()
+    }
+
+    @Volatile var host: Host? = null
+
+    private val app get() = graph.app
+    private val scope get() = graph.scope
+
+    override val info = AppInfo(
+        versionName = BuildConfig.VERSION_NAME,
+        versionCode = BuildConfig.VERSION_CODE.toLong(),
+        commit = BuildConfig.SOURCE_COMMIT,
+        repository = BuildConfig.REPOSITORY,
+        androidRelease = Build.VERSION.RELEASE.orEmpty(),
+        sdk = Build.VERSION.SDK_INT,
+    )
+
+    override val settings: StateFlow<AppSettings> get() = graph.settings.settings
+    override val game: StateFlow<GameStatus> get() = graph.games.status
+    override val access: StateFlow<AccessState> get() = graph.access.state
+    override val mods: StateFlow<List<LibraryMod>> get() = graph.library.mods
+    override val libraryLoaded: StateFlow<Boolean> get() = graph.library.loaded
+    override val operators: StateFlow<List<Operator>> get() = graph.catalog.operators
+    override val catalogDate: StateFlow<String> get() = graph.catalog.generatedAt
+    override val update: StateFlow<UpdateReport?> get() = graph.operations.update
+    override val progress: StateFlow<OperationProgress?> get() = graph.operations.progress
+    override val results: SharedFlow<OperationResult> get() = graph.operations.results
+    override val password: StateFlow<PasswordRequest?> get() = graph.operations.password
+    override val found: StateFlow<List<RemoteEntry>?> get() = graph.operations.found
+    override val release: StateFlow<AppRelease?> get() = graph.appUpdates.latest
+    override val logs: StateFlow<List<LogEntry>> get() = graph.log.entries
+
+    override val applied: StateFlow<AppliedState> = combine(
+        graph.operations.progress.map { it == null }.distinctUntilChanged(),
+        graph.games.status.map { it.server }.distinctUntilChanged(),
+    ) { idle, _ -> idle }
+        .filter { it }
+        .map { withContext(Dispatchers.IO) { graph.engine.appliedState(graph.games.selectedServer()) } }
+        .stateIn(scope, SharingStarted.Eagerly, AppliedState())
+
+    private val _notificationsGranted = MutableStateFlow(notificationsAllowed())
+    override val notificationsGranted: StateFlow<Boolean> = _notificationsGranted.asStateFlow()
+
+    private val _language = MutableStateFlow(AppLanguages.current(app))
+    override val language: StateFlow<AppLanguage> = _language.asStateFlow()
+    override val languageSupported: Boolean get() = AppLanguages.supported
+    override val rootLikely: Boolean by lazy { AccessManager.rootLikelyAvailable() }
+
+    private fun notificationsAllowed(): Boolean = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** Called when the activity comes to the front. */
+    fun onResume() {
+        _notificationsGranted.value = notificationsAllowed()
+        _language.value = AppLanguages.current(app)
+        scope.launch {
+            graph.games.refresh()
+            graph.operations.checkForUpdates()
+            graph.appUpdates.check()
+        }
+    }
+
+    fun onNotificationPermissionResult() {
+        _notificationsGranted.value = notificationsAllowed()
+    }
+
+    override fun operator(id: String): Operator? = graph.catalog.operator(id)
+    override fun skin(id: String): Skin? = graph.catalog.skin(id)?.second
+    override fun preview(modId: String, name: String): File = graph.library.previewOf(modId, name)
+    override fun shizukuStatus(): ShizukuStatus = graph.access.shizukuStatus()
+
+    override fun refresh() {
+        scope.launch {
+            graph.games.refresh()
+            graph.operations.checkForUpdates()
+        }
+    }
+
+    override fun launchGame() = graph.operations.launchGame()
+    override fun repair() = graph.operations.repair()
+    override fun restoreAll() = graph.operations.restoreAll()
+
+    override fun pickImport() {
+        host?.pickImport()
+    }
+
+    override fun scanDownloads() = graph.operations.scanDownloads()
+
+    override fun importFound(paths: List<String>) {
+        graph.operations.clearFound()
+        if (paths.isNotEmpty()) graph.operations.import(paths.map { ImportSource.Remote(it) })
+    }
+
+    override fun dismissFound() = graph.operations.clearFound()
+    override fun answerPassword(password: String?) = graph.operations.answerPassword(password)
+
+    override fun setEnabled(ids: Collection<String>, enabled: Boolean) {
+        if (ids.isNotEmpty()) graph.operations.setEnabled(ids, enabled)
+    }
+
+    override fun bringToFront(id: String) = graph.operations.bringToFront(id)
+
+    override fun rename(id: String, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        scope.launch { graph.library.update(id) { it.copy(name = trimmed) } }
+    }
+
+    override fun delete(ids: Collection<String>) {
+        if (ids.isNotEmpty()) graph.operations.delete(ids)
+    }
+
+    override fun toggleFavorite(operatorId: String) {
+        scope.launch { graph.settings.toggleFavorite(operatorId) }
+    }
+
+    override fun toggleHidden(operatorId: String) {
+        scope.launch { graph.settings.toggleHidden(operatorId) }
+    }
+
+    override fun setAccessMode(mode: AccessMode?) {
+        scope.launch {
+            graph.settings.setAccessMode(mode)
+            graph.access.disconnect()
+            graph.games.refresh()
+            graph.operations.checkForUpdates()
+        }
+    }
+
+    override fun connect(mode: AccessMode) {
+        scope.launch {
+            graph.settings.setAccessMode(mode)
+            runCatching { graph.access.connect(mode) }
+            graph.settings.setOnboarded()
+            graph.games.refresh()
+            graph.operations.checkForUpdates()
+        }
+    }
+
+    override fun setServer(server: GameServer) {
+        scope.launch {
+            graph.settings.setServer(server.packageName)
+            graph.games.refresh()
+            graph.operations.checkForUpdates()
+        }
+    }
+
+    override fun setStopGame(value: Boolean) { scope.launch { graph.settings.setStopGame(value) } }
+    override fun setBackgroundCheck(value: Boolean) { scope.launch { graph.settings.setBackgroundCheck(value) } }
+    override fun setCheckInterval(hours: Int) { scope.launch { graph.settings.setCheckInterval(hours) } }
+    override fun setAutoRepair(value: Boolean) { scope.launch { graph.settings.setAutoRepair(value) } }
+    override fun setTheme(mode: ThemeMode) { scope.launch { graph.settings.setTheme(mode) } }
+    override fun setGlass(value: Boolean) { scope.launch { graph.settings.setGlass(value) } }
+    override fun setOnlineImages(value: Boolean) { scope.launch { graph.settings.setOnlineImages(value) } }
+    override fun setScanFolders(folders: Set<String>) { scope.launch { graph.settings.setScanFolders(folders) } }
+
+    override fun setLanguage(language: AppLanguage) {
+        AppLanguages.apply(app, language)
+        _language.value = language
+    }
+
+    override suspend fun backupSize(): Long = withContext(Dispatchers.IO) {
+        graph.backups.totalSize(graph.games.selectedServer())
+    }
+
+    override suspend fun clearBackups(): Long = withContext(Dispatchers.IO) {
+        val server = graph.games.selectedServer()
+        val referenced = graph.engine.appliedState(server).bundles.values.map { it.originalMd5 }.toSet()
+        val freed = graph.backups.prune(server, referenced, 0)
+        graph.log.info(app.getString(R.string.log_backups_cleared, formatBytes(freed)))
+        freed
+    }
+
+    override suspend fun refreshCatalog(): Result<Int> = graph.catalog.refresh()
+        .onSuccess {
+            graph.settings.setCatalogUpdated(System.currentTimeMillis())
+            graph.log.info(app.getString(R.string.log_catalog_updated, it))
+        }
+        .onFailure { graph.log.error(app.getString(R.string.log_catalog_failed), it) }
+
+    override suspend fun checkAppUpdate(): Result<AppRelease?> = graph.appUpdates.check(force = true)
+        .onFailure { graph.log.warn(app.getString(R.string.log_app_update_failed, it.message.orEmpty())) }
+
+    override fun clearLogs() {
+        graph.log.clear()
+    }
+
+    override fun openUrl(url: String) {
+        runCatching {
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { graph.log.warn(url) }
+    }
+
+    override fun openNotificationSettings() {
+        runCatching {
+            app.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    override fun requestNotifications() {
+        host?.requestNotifications()
+    }
+}

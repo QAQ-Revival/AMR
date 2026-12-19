@@ -2,11 +2,12 @@ package org.qaqrevival.amr.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalLocale
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.catalog.Operator
-import org.qaqrevival.amr.core.prefersChinese
+import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.library.ModWarning
 import org.qaqrevival.amr.privileged.AccessState
 
@@ -23,20 +24,25 @@ fun professionLabel(key: String): Int = when (key) {
     else -> R.string.profession_unknown
 }
 
-@Composable
-private fun chinese(): Boolean = prefersChinese(LocalConfiguration.current.locales[0])
-
 /** The game data is Chinese; other languages show the English appellation when there is one. */
 @Composable
+@ReadOnlyComposable
+private fun chinese(): Boolean = LocalLocale.current.language == "zh"
+
+@Composable
+@ReadOnlyComposable
 fun operatorName(op: Operator): String = if (chinese()) op.name else op.en.ifEmpty { op.name }
 
 @Composable
-fun operatorSecondaryName(op: Operator): String = if (chinese()) op.en.ifEmpty { op.id } else op.name
+@ReadOnlyComposable
+fun operatorSecondaryName(op: Operator): String = if (chinese()) op.en else op.name
 
 @Composable
+@ReadOnlyComposable
 fun listSeparator(): String = stringResource(R.string.list_join)
 
 @Composable
+@ReadOnlyComposable
 fun warningText(warning: ModWarning): String = when (warning.code) {
     ModWarning.PLATFORM -> stringResource(R.string.warning_platform, warning.file, warning.detail)
     ModWarning.UNRESOLVED -> stringResource(R.string.warning_unresolved, warning.file)
@@ -47,6 +53,7 @@ fun warningText(warning: ModWarning): String = when (warning.code) {
 }
 
 @Composable
+@ReadOnlyComposable
 fun accessLabel(state: AccessState): String = when (state) {
     AccessState.Idle -> stringResource(R.string.access_idle)
     is AccessState.Connecting -> stringResource(R.string.access_connecting, state.mode.label)
@@ -54,3 +61,8 @@ fun accessLabel(state: AccessState): String = when (state) {
     is AccessState.NeedsPermission -> stringResource(R.string.access_waiting_permission, state.mode.label)
     is AccessState.Unavailable -> stringResource(R.string.access_unavailable, state.mode.label, state.reason)
 }
+
+/** Short name of the selected client, e.g. "官服". */
+@Composable
+@ReadOnlyComposable
+fun serverName(game: GameStatus): String = game.server?.let { stringResource(it.shortLabel) } ?: stringResource(R.string.game_name)

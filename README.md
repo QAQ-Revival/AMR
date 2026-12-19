@@ -27,6 +27,15 @@
 
 签名配置从 `local.properties` 或环境变量读取，共四项：`AMR_KEYSTORE_PATH`、`AMR_KEYSTORE_PASSWORD`、`AMR_KEY_ALIAS`、`AMR_KEY_PASSWORD`。
 
+界面可以不装到手机上直接在电脑上预览：`preview` 模块用 Compose Desktop 渲染同一套界面代码，数据是示例数据。
+
+```shell
+./gradlew :preview:run
+./gradlew :preview:run --args="shots build/shots sheets"
+```
+
+第一条打开一个手机大小的窗口（F1 切换语言，F2 切换深浅色，F3 切换场景，Esc 返回）；第二条把各页面渲染成截图，加 `dark`、`en`、`noglass` 可换主题、语言和关闭玻璃效果。
+
 发版时修改 `app/build.gradle.kts` 中的 `versionName`，然后推送 `vX.Y.Z` 标签。GitHub Actions 会构建、签名并发布。
 
 ## 声明

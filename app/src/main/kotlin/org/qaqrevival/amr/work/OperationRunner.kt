@@ -25,15 +25,6 @@ import org.qaqrevival.amr.game.GameInstalls
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.privileged.RemoteEntry
 
-data class OperationResult(
-    val title: String,
-    val message: String,
-    val success: Boolean,
-    val details: List<String> = emptyList(),
-)
-
-data class PasswordRequest(val sessionId: String, val archive: String, val wrong: Boolean)
-
 /**
  * Runs every operation that touches files, one at a time, and reports progress to the UI
  * and to the foreground service.

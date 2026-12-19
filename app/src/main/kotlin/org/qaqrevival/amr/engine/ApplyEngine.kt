@@ -50,21 +50,6 @@ data class SyncReport(
     val ok: Boolean get() = errors.isEmpty()
 }
 
-data class UpdateReport(
-    val oldVersion: String,
-    val newVersion: String,
-    val apkChanged: Boolean,
-    /** Bundles the game replaced since this app wrote them. */
-    val overwritten: List<String>,
-    /** Enabled mods whose files are not in effect. */
-    val affectedMods: List<String>,
-    /** Bundles this app manages that the current game no longer lists. */
-    val missing: List<String>,
-) {
-    val versionChanged: Boolean get() = oldVersion.isNotEmpty() && oldVersion != newVersion
-    val needsRepair: Boolean get() = overwritten.isNotEmpty() || affectedMods.isNotEmpty()
-}
-
 /**
  * Brings the game files in line with the enabled mods.
  *

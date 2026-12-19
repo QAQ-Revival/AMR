@@ -1,0 +1,123 @@
+package org.qaqrevival.amr.ui
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.qaqrevival.amr.catalog.Operator
+import org.qaqrevival.amr.catalog.Skin
+import org.qaqrevival.amr.core.AppLanguage
+import org.qaqrevival.amr.core.AppRelease
+import org.qaqrevival.amr.core.AppSettings
+import org.qaqrevival.amr.core.LogEntry
+import org.qaqrevival.amr.core.ThemeMode
+import org.qaqrevival.amr.engine.AppliedState
+import org.qaqrevival.amr.engine.UpdateReport
+import org.qaqrevival.amr.game.GameServer
+import org.qaqrevival.amr.game.GameStatus
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.privileged.AccessMode
+import org.qaqrevival.amr.privileged.AccessState
+import org.qaqrevival.amr.privileged.RemoteEntry
+import org.qaqrevival.amr.privileged.ShizukuStatus
+import org.qaqrevival.amr.work.OperationProgress
+import org.qaqrevival.amr.work.OperationResult
+import org.qaqrevival.amr.work.PasswordRequest
+import java.io.File
+
+/** Build and device facts shown on the about page. */
+data class AppInfo(
+    val versionName: String,
+    val versionCode: Long,
+    val commit: String,
+    val repository: String,
+    val androidRelease: String,
+    val sdk: Int,
+)
+
+/**
+ * Everything the screens read and do. The app backs it with the real services; the desktop
+ * preview backs it with sample data, which is why nothing here mentions Android.
+ */
+interface AmrController {
+    val info: AppInfo
+
+    // ---- state ---------------------------------------------------------------------------------
+    val settings: StateFlow<AppSettings>
+    val game: StateFlow<GameStatus>
+    val access: StateFlow<AccessState>
+    val mods: StateFlow<List<LibraryMod>>
+    val libraryLoaded: StateFlow<Boolean>
+    val operators: StateFlow<List<Operator>>
+    val catalogDate: StateFlow<String>
+    /** What the game currently holds from this app, reloaded after every operation. */
+    val applied: StateFlow<AppliedState>
+    val update: StateFlow<UpdateReport?>
+    val progress: StateFlow<OperationProgress?>
+    val results: SharedFlow<OperationResult>
+    val password: StateFlow<PasswordRequest?>
+    val found: StateFlow<List<RemoteEntry>?>
+    val release: StateFlow<AppRelease?>
+    val logs: StateFlow<List<LogEntry>>
+    val notificationsGranted: StateFlow<Boolean>
+    val language: StateFlow<AppLanguage>
+    val languageSupported: Boolean
+    val rootLikely: Boolean
+
+    fun operator(id: String): Operator?
+    fun skin(id: String): Skin?
+    fun preview(modId: String, name: String): File
+    fun shizukuStatus(): ShizukuStatus
+
+    // ---- game ----------------------------------------------------------------------------------
+    /** Re-reads the installed clients and the pending-repair report. */
+    fun refresh()
+    fun launchGame()
+    fun repair()
+    fun restoreAll()
+
+    // ---- library -------------------------------------------------------------------------------
+    fun pickImport()
+    fun scanDownloads()
+    fun importFound(paths: List<String>)
+    fun dismissFound()
+    fun answerPassword(password: String?)
+    fun setEnabled(ids: Collection<String>, enabled: Boolean)
+    fun bringToFront(id: String)
+    fun rename(id: String, name: String)
+    fun delete(ids: Collection<String>)
+    fun toggleFavorite(operatorId: String)
+    fun toggleHidden(operatorId: String)
+
+    // ---- access --------------------------------------------------------------------------------
+    /** Picks [mode] (null: automatic) without connecting. */
+    fun setAccessMode(mode: AccessMode?)
+    /** Picks [mode], asks for its permission and connects. */
+    fun connect(mode: AccessMode)
+
+    // ---- settings ------------------------------------------------------------------------------
+    fun setServer(server: GameServer)
+    fun setStopGame(value: Boolean)
+    fun setBackgroundCheck(value: Boolean)
+    fun setCheckInterval(hours: Int)
+    fun setAutoRepair(value: Boolean)
+    fun setTheme(mode: ThemeMode)
+    fun setGlass(value: Boolean)
+    fun setOnlineImages(value: Boolean)
+    fun setLanguage(language: AppLanguage)
+    fun setScanFolders(folders: Set<String>)
+
+    // ---- data ----------------------------------------------------------------------------------
+    suspend fun backupSize(): Long
+    /** Drops backups no enabled mod needs; returns the bytes freed. */
+    suspend fun clearBackups(): Long
+    suspend fun refreshCatalog(): Result<Int>
+    suspend fun checkAppUpdate(): Result<AppRelease?>
+    fun clearLogs()
+
+    // ---- system --------------------------------------------------------------------------------
+    fun openUrl(url: String)
+    fun openNotificationSettings()
+    fun requestNotifications()
+}
+
+val LocalAmr = staticCompositionLocalOf<AmrController> { error("No controller") }

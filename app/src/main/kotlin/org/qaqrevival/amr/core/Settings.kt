@@ -18,45 +18,6 @@ import org.qaqrevival.amr.privileged.AccessMode
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
-enum class ThemeMode(@androidx.annotation.StringRes val label: Int) {
-    SYSTEM(org.qaqrevival.amr.R.string.theme_system),
-    LIGHT(org.qaqrevival.amr.R.string.theme_light),
-    DARK(org.qaqrevival.amr.R.string.theme_dark),
-    MONET_SYSTEM(org.qaqrevival.amr.R.string.theme_monet_system),
-    MONET_LIGHT(org.qaqrevival.amr.R.string.theme_monet_light),
-    MONET_DARK(org.qaqrevival.amr.R.string.theme_monet_dark),
-}
-
-data class AppSettings(
-    val accessMode: AccessMode? = null,
-    val server: String? = null,
-    val autoRepair: Boolean = true,
-    val backgroundCheck: Boolean = true,
-    val checkIntervalHours: Int = 6,
-    val stopGameBeforeApply: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val glassEffects: Boolean = true,
-    val onlineImages: Boolean = true,
-    val favoriteCharacters: Set<String> = emptySet(),
-    val hiddenCharacters: Set<String> = emptySet(),
-    val scanFolders: Set<String> = DEFAULT_SCAN_FOLDERS,
-    val keepBackupVersions: Int = 2,
-    val onboarded: Boolean = false,
-    val lastCatalogUpdate: Long = 0,
-) {
-    companion object {
-        val DEFAULT_SCAN_FOLDERS = setOf(
-            "Download",
-            "Download/QQ",
-            "Download/WeiXin",
-            "Android/data/com.tencent.mobileqq/Tencent/QQfile_recv",
-            "Android/data/com.tencent.tim/Tencent/TIMfile_recv",
-            "Android/data/com.tencent.mm/MicroMsg/Download",
-            "Tencent/QQfile_recv",
-        )
-    }
-}
-
 class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     private object Keys {
         val access = stringPreferencesKey("access_mode")

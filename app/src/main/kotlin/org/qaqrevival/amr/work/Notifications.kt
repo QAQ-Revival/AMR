@@ -14,11 +14,6 @@ import androidx.core.content.ContextCompat
 import org.qaqrevival.amr.MainActivity
 import org.qaqrevival.amr.R
 
-data class OperationProgress(val title: String, val step: String = "", val done: Int = 0, val total: Int = 0) {
-    val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
-    val percent: Int get() = (fraction * 100).toInt()
-}
-
 object Notifications {
     const val CHANNEL_PROGRESS = "operations"
     const val CHANNEL_ALERTS = "alerts"

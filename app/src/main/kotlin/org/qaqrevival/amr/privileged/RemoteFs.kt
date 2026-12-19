@@ -5,8 +5,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-data class RemoteEntry(val name: String, val path: String, val isDirectory: Boolean, val size: Long, val modified: Long)
-
 /** File operations the engine needs on the game's storage. */
 interface GameFs {
     fun stat(path: String): RemoteEntry?

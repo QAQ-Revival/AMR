@@ -1,31 +1,31 @@
 package org.qaqrevival.amr
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import org.qaqrevival.amr.core.GraphController
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.ui.AmrRoot
 import org.qaqrevival.amr.work.AppVisibility
 
-/** Requests that reach the UI from launcher shortcuts, notifications and the share sheet. */
-sealed interface ExternalRequest {
-    data object PickImport : ExternalRequest
-    data object Repair : ExternalRequest
-    data object Launch : ExternalRequest
-}
+class MainActivity : ComponentActivity(), GraphController.Host {
+    private val controller get() = AmrApplication.controller
 
-class MainActivity : ComponentActivity() {
-    private val requests = MutableSharedFlow<ExternalRequest>(replay = 1, extraBufferCapacity = 4)
-    val externalRequests: SharedFlow<ExternalRequest> = requests.asSharedFlow()
+    private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) import(uris)
+    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        controller.onNotificationPermissionResult()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -35,7 +35,8 @@ class MainActivity : ComponentActivity() {
         )
         window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
-        setContent { AmrRoot(externalRequests) }
+        controller.host = this
+        setContent { AmrRoot(controller) }
         if (savedInstanceState == null) handle(intent)
     }
 
@@ -49,27 +50,46 @@ class MainActivity : ComponentActivity() {
         AppVisibility.visible = true
     }
 
+    override fun onResume() {
+        super.onResume()
+        controller.onResume()
+    }
+
     override fun onStop() {
         AppVisibility.visible = false
         super.onStop()
     }
 
+    override fun onDestroy() {
+        if (controller.host === this) controller.host = null
+        super.onDestroy()
+    }
+
+    override fun pickImport() {
+        runCatching { importPicker.launch(arrayOf("*/*")) }
+    }
+
+    override fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun import(uris: List<Uri>) {
+        AmrApplication.graph.operations.import(uris.map { ImportSource.Document(it, it.lastPathSegment ?: "mod") })
+    }
+
+    /** Requests from the launcher shortcuts, notifications and the share sheet. */
     private fun handle(intent: Intent?) {
         intent ?: return
-        val runner = AmrApplication.graph.operations
         when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (uri != null) runner.import(listOf(ImportSource.Document(uri, uri.lastPathSegment ?: "mod")))
-            }
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { import(listOf(it)) }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-                if (uris.isNotEmpty()) runner.import(uris.map { ImportSource.Document(it, it.lastPathSegment ?: "mod") })
+                if (uris.isNotEmpty()) import(uris)
             }
-            Intent.ACTION_VIEW -> intent.data?.let { runner.import(listOf(ImportSource.Document(it, it.lastPathSegment ?: "mod"))) }
-            ACTION_IMPORT -> requests.tryEmit(ExternalRequest.PickImport)
-            ACTION_REPAIR -> requests.tryEmit(ExternalRequest.Repair)
-            ACTION_LAUNCH -> requests.tryEmit(ExternalRequest.Launch)
+            Intent.ACTION_VIEW -> intent.data?.let { import(listOf(it)) }
+            ACTION_IMPORT -> window.decorView.post { pickImport() }
+            ACTION_REPAIR -> controller.repair()
+            ACTION_LAUNCH -> controller.launchGame()
         }
     }
 

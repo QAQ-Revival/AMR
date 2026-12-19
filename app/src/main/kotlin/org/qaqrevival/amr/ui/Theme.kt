@@ -3,17 +3,19 @@ package org.qaqrevival.amr.ui
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import org.qaqrevival.amr.core.ThemeMode
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
-import org.qaqrevival.amr.core.ThemeMode
 
 /** Whether glass surfaces sample their background (needs RuntimeShader, Android 13+). */
 val LocalGlassEnabled = compositionLocalOf { true }
@@ -38,7 +40,8 @@ fun AmrTheme(mode: ThemeMode, glass: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun isDarkSurface(): Boolean = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+@ReadOnlyComposable
+fun isDarkTheme(): Boolean = MiuixTheme.colorScheme.surface.luminance() < 0.5f
 
 /** A backdrop to record page content into, or null when glass is off or unsupported. */
 @Composable
@@ -48,12 +51,33 @@ fun rememberPageBackdrop(): LayerBackdrop? {
     return if (enabled) rememberLayerBackdrop(backgroundColor = color) else null
 }
 
+/** Colors the miuix scheme has no role for. */
 object AmrColors {
-    val Success = Color(0xFF2EAD5B)
-    val Warning = Color(0xFFE59A1A)
+    val Success = Color(0xFF1FA463)
+    val Warning = Color(0xFFE8890C)
     val Danger = Color(0xFFE5484D)
+    val Favorite = Color(0xFFFF4D6A)
+
+    /** Rarity 1–6, as the game tints them. */
     val Rarity = listOf(
-        Color(0xFF9E9E9E), Color(0xFF9E9E9E), Color(0xFFDCE775), Color(0xFF4FC3F7),
-        Color(0xFFCE93D8), Color(0xFFFFCA28), Color(0xFFFF9800),
+        Color(0xFF9E9E9E), Color(0xFF9E9E9E), Color(0xFFB8C24A), Color(0xFF2FA8E8),
+        Color(0xFFB77BD6), Color(0xFFF2B100), Color(0xFFFF7A1A),
     )
+
+    fun rarity(level: Int): Color = Rarity[level.coerceIn(0, Rarity.lastIndex)]
+}
+
+/** Layout constants shared by every page. */
+object AmrDimens {
+    /** Horizontal page margin, the same inset miuix gives its bars and cards. */
+    val Page = 12.dp
+
+    /** Gap between stacked cards. */
+    val Gap = 12.dp
+
+    /** Padding inside cards that lay out their own content. */
+    val Card = 16.dp
+
+    /** Height of the floating navigation bar plus its margins. */
+    val NavBar = 78.dp
 }

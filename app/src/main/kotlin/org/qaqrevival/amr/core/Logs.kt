@@ -4,11 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.Serializable
 import java.io.File
-
-@Serializable
-data class LogEntry(val time: Long, val level: String, val message: String)
 
 /** Operation log shown in the app; the last 2000 entries are kept on disk. */
 class OperationLog(private val file: File) {

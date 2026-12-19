@@ -16,17 +16,6 @@ import org.qaqrevival.amr.privileged.RemoteFs
 import org.qaqrevival.amr.unity.ark.ResourceManifest
 import java.io.IOException
 
-data class GameStatus(
-    val installed: List<InstalledGame> = emptyList(),
-    val server: GameServer? = null,
-    val versionId: String? = null,
-    val bundleCount: Int = 0,
-    val running: Boolean = false,
-    val error: String? = null,
-) {
-    val game: InstalledGame? get() = installed.firstOrNull { it.server == server }
-}
-
 class GameRepository(
     private val context: Context,
     private val settings: SettingsRepository,

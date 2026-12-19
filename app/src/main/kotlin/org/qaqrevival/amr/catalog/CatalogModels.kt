@@ -1,0 +1,58 @@
+package org.qaqrevival.amr.catalog
+
+import kotlinx.serialization.Serializable
+import java.net.URLEncoder
+
+@Serializable
+data class Skin(
+    val id: String,
+    val name: String = "",
+    val group: String = "",
+    val illust: String = "",
+    val dyn: String = "",
+    val portrait: String = "",
+    val avatar: String = "",
+    val building: String = "",
+) {
+    /** Default outfits have no name; their id ends with #1, #1+ or #2 (elite stages). */
+    val eliteStage: String get() = id.substringAfterLast('#', "")
+
+    val isDefault: Boolean get() = name.isEmpty()
+
+    /** Ids that appear in bundle and texture names, lower case, `#`/`@` also as `_`. */
+    val aliases: Set<String>
+        get() = listOf(illust, dyn, portrait, avatar, building).filter { it.isNotBlank() }.flatMap {
+            val lower = it.lowercase()
+            listOf(lower, lower.replace('#', '_').replace('@', '_'))
+        }.toSet()
+}
+
+@Serializable
+data class Operator(
+    val id: String,
+    val name: String,
+    val en: String = "",
+    val rarity: Int = 0,
+    val profession: String = "",
+    val branch: String = "",
+    val skins: List<Skin> = emptyList(),
+) {
+    companion object {
+        val PROFESSIONS = listOf("PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL")
+    }
+}
+
+/** Pictures of operators and outfits, loaded from the community asset mirror. */
+object OperatorImages {
+    private const val ASSETS = "https://raw.githubusercontent.com/ArknightsAssets/ArknightsAssets2/cn/assets/dyn/arts/"
+
+    fun avatarUrl(operatorId: String): String = ASSETS + "charavatars/" + encode(operatorId) + ".png"
+
+    fun skinPortraitUrl(skin: Skin): String? {
+        val id = skin.portrait.ifEmpty { skin.avatar }.ifEmpty { return null }
+        // Default outfits sit beside the folder that holds the purchasable ones.
+        return ASSETS + (if (skin.isDefault) "charportraits/" else "charportraits/skins/") + encode(id) + ".png"
+    }
+
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+}

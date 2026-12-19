@@ -1,183 +1,142 @@
 package org.qaqrevival.amr.ui.pages
 
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
-import org.qaqrevival.amr.R
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import org.qaqrevival.amr.AmrApplication
+import coil3.compose.AsyncImage
+import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.formatBytes
+import org.qaqrevival.amr.engine.AppliedState
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
-import org.qaqrevival.amr.ui.ArrowRow
+import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.InfoRow
 import org.qaqrevival.amr.ui.InputDialog
+import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModStatus
+import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
-import org.qaqrevival.amr.ui.PreviewImage
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
-import org.qaqrevival.amr.ui.SwitchRow
-import org.qaqrevival.amr.ui.TagChip
-import org.qaqrevival.amr.ui.rememberAppliedState
+import org.qaqrevival.amr.ui.StatusTag
+import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.listSeparator
+import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.statusOf
-import org.qaqrevival.amr.ui.symbol
-import top.yukonga.miuix.kmp.basic.Icon
+import org.qaqrevival.amr.ui.warningText
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Rename
+import top.yukonga.miuix.kmp.icon.symbol.Layers
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
 fun ModPage(id: String) {
-    val graph = AmrApplication.graph
+    val amr = LocalAmr.current
     val navigator = LocalNavigator.current
-    val mods by graph.library.mods.collectAsState()
-    val update by graph.operations.update.collectAsState()
-    val applied by rememberAppliedState()
+    val mods by amr.mods.collectAsState()
+    val settings by amr.settings.collectAsState()
+    val update by amr.update.collectAsState()
+    val applied by amr.applied.collectAsState()
     val mod = mods.firstOrNull { it.id == id }
     var rename by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
 
     if (mod == null) {
-        PageScaffold(title = "MOD", onBack = { navigator.pop() }) { padding, modifier ->
-            LazyColumn(modifier, contentPadding = padding) { item { EmptyState(stringResource(R.string.mod_deleted)) } }
+        PageScaffold(title = stringResource(R.string.tab_mods), onBack = { navigator.pop() }) { padding, modifier ->
+            LazyColumn(modifier, contentPadding = padding) {
+                item { EmptyState(stringResource(R.string.mod_deleted), icon = MiuixIcons.Symbol.Layers) }
+            }
         }
         return
     }
     val info = mod.info
     val status = statusOf(mod, applied, update)
+    val stacked = remember(applied, id) {
+        info.files.any { file -> file.logical?.lowercase()?.let { applied.bundles[it] }?.layers?.let { it.size > 1 } == true }
+    }
 
     PageScaffold(
         title = info.name,
-        subtitle = status?.let { stringResource(it.label) } ?: stringResource(if (mod.enabled) R.string.state_enabled else R.string.state_disabled),
         onBack = { navigator.pop() },
         actions = {
-            GlassIconButton(onClick = { rename = true }) {
-                Icon(symbol(MiuixIcons.Symbol.Rename), contentDescription = stringResource(R.string.action_rename), tint = MiuixTheme.colorScheme.onBackground)
-            }
+            TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_rename)) { rename = true }
             Spacer(Modifier.width(8.dp))
-            GlassIconButton(onClick = { delete = true }) {
-                Icon(symbol(MiuixIcons.Symbol.Delete), contentDescription = stringResource(R.string.action_delete), tint = AmrColors.Danger)
-            }
+            TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), tint = AmrColors.Danger) { delete = true }
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
-            item("previews") {
-                val pager = rememberPagerState(pageCount = { info.previews.size.coerceAtLeast(1) })
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    HorizontalPager(state = pager, pageSpacing = 10.dp, modifier = Modifier.fillMaxWidth().aspectRatio(1.25f).clip(RoundedCornerShape(16.dp))) { page ->
-                        PreviewImage(info.previews.getOrNull(page)?.let { graph.library.previewOf(id, it) }, Modifier.fillMaxWidth().aspectRatio(1.25f))
-                    }
-                    if (info.previews.size > 1) {
-                        Text(
-                            "${pager.currentPage + 1} / ${info.previews.size}",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
-                        )
-                    }
-                }
+            if (info.previews.isNotEmpty()) {
+                item("previews") { Previews(mod) }
             }
             item("switch") {
                 Section {
-                    SwitchRow(
-                        title = stringResource(R.string.action_enable),
-                        summary = stringResource(
-                            when (status) {
-                                ModStatus.ACTIVE -> R.string.mod_status_active
-                                ModStatus.PENDING -> R.string.mod_status_pending
-                                ModStatus.BROKEN -> R.string.mod_status_broken
-                                ModStatus.UNRESOLVED -> R.string.mod_status_unresolved
-                                null -> R.string.mod_status_off
-                            },
-                        ),
+                    SwitchPreference(
                         checked = mod.enabled,
+                        onCheckedChange = { amr.setEnabled(listOf(id), it) },
+                        title = stringResource(R.string.action_enable),
+                        summary = stringResource(status?.detail ?: R.string.mod_status_off),
                         enabled = status != ModStatus.UNRESOLVED || mod.enabled,
-                    ) { graph.operations.setEnabled(listOf(id), it) }
-                    ArrowRow(title = stringResource(R.string.mod_priority), summary = stringResource(R.string.mod_priority_summary)) { graph.operations.bringToFront(id) }
-                }
-            }
-            item("info") {
-                Section(stringResource(R.string.mod_info)) {
-                    if (info.author.isNotEmpty()) InfoRow(stringResource(R.string.mod_author), info.author)
-                    InfoRow(stringResource(R.string.mod_source), info.source.ifEmpty { "—" })
-                    InfoRow(stringResource(R.string.mod_imported), DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.importedAt)))
-                    InfoRow(stringResource(R.string.mod_size), formatBytes(info.totalSize))
-                    if (info.tags.isNotEmpty()) {
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(stringResource(R.string.mod_type), fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(88.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                info.tags.forEach { TagChip(stringResource(org.qaqrevival.amr.library.ContentTypes.label(it))) }
-                            }
-                        }
-                    }
-                }
-            }
-            if (info.characters.isNotEmpty()) {
-                item("characters") {
-                    Section(stringResource(R.string.tab_operators)) {
-                        val separator = org.qaqrevival.amr.ui.listSeparator()
-                        info.characters.forEach { charId ->
-                            val op = graph.catalog.operator(charId)
-                            val skins = info.skins.mapNotNull { graph.catalog.skin(it)?.second }.filter { it.id.startsWith(charId) }
-                            ArrowRow(
-                                title = op?.let { org.qaqrevival.amr.ui.operatorName(it) } ?: charId,
-                                summary = skins.joinToString(separator) { it.name }.ifEmpty { null },
-                            ) { navigator.push(Route.Character(charId)) }
-                        }
-                    }
-                }
-            }
-            item("files") {
-                Section(stringResource(R.string.mod_files, info.files.size)) {
-                    info.files.forEach { file ->
-                        val record = file.logical?.lowercase()?.let { applied.bundles[it] }
-                        val active = record?.layers?.any { it.startsWith("$id:") } == true
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(file.logical ?: file.origin, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            val detail = buildList {
-                                add(formatBytes(file.size))
-                                if (file.delta != null) add(stringResource(R.string.mod_file_delta, file.delta.size, file.added)) else add(stringResource(R.string.mod_file_delta_unknown))
-                                if (mod.enabled) add(stringResource(if (active) R.string.mod_file_active else R.string.mod_file_inactive))
-                                if (record != null && record.layers.size > 1) add(pluralStringResource(R.plurals.mod_file_stacked, record.layers.size - 1, record.layers.size - 1))
-                            }
-                            Text(detail.joinToString(" · "), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            record?.conflicts?.takeIf { it.isNotEmpty() && active }?.let { conflicts ->
-                                Spacer(Modifier.height(4.dp))
-                                conflicts.take(3).forEach { Text(it, fontSize = 12.sp, color = AmrColors.Warning) }
-                            }
+                    )
+                    if (mod.enabled && stacked) {
+                        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.mod_priority_summary),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            AmrButton(stringResource(R.string.mod_priority), { amr.bringToFront(id) })
                         }
                     }
                 }
@@ -185,16 +144,63 @@ fun ModPage(id: String) {
             if (info.warnings.isNotEmpty()) {
                 item("warnings") {
                     Section(stringResource(R.string.tag_attention)) {
-                        info.warnings.forEach { warning ->
-                            Text(org.qaqrevival.amr.ui.warningText(warning), fontSize = 14.sp, color = AmrColors.Warning, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        Column(Modifier.padding(AmrDimens.Card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            info.warnings.forEach { warning ->
+                                Text(warningText(warning), style = MiuixTheme.textStyles.body2, color = AmrColors.Warning)
+                            }
                         }
+                    }
+                }
+            }
+            if (info.characters.isNotEmpty()) {
+                item("operators") {
+                    Section(stringResource(R.string.tab_operators)) {
+                        val separator = listSeparator()
+                        info.characters.forEach { operatorId ->
+                            val op = amr.operator(operatorId)
+                            val outfits = info.skins.filter { it.startsWith(operatorId) }.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }
+                            ArrowPreference(
+                                title = op?.let { operatorName(it) } ?: operatorId,
+                                summary = outfits.joinToString(separator).ifEmpty { null },
+                                startAction = {
+                                    OperatorAvatar(operatorId, op?.name ?: operatorId.substringAfterLast('_'), 40.dp, settings.onlineImages, Modifier.padding(end = 12.dp))
+                                },
+                                onClick = { navigator.push(Route.Operator(operatorId)) },
+                            )
+                        }
+                    }
+                }
+            }
+            item("info") {
+                Section(stringResource(R.string.mod_info)) {
+                    Column(Modifier.padding(vertical = 5.dp)) {
+                        if (status != null || info.tags.isNotEmpty()) {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                                Text(stringResource(R.string.mod_type), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(96.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (status != null) StatusTag(status)
+                                    info.tags.forEach { Tag(stringResource(ContentTypes.label(it))) }
+                                }
+                            }
+                        }
+                        if (info.author.isNotEmpty()) InfoRow(stringResource(R.string.mod_author), info.author)
+                        if (info.source.isNotEmpty()) InfoRow(stringResource(R.string.mod_source), info.source)
+                        InfoRow(stringResource(R.string.mod_imported), remember(info.importedAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.importedAt)) })
+                        InfoRow(stringResource(R.string.mod_size), formatBytes(info.totalSize))
+                    }
+                }
+            }
+            item("files") {
+                Section(stringResource(R.string.mod_files, info.files.size)) {
+                    Column(Modifier.padding(vertical = 5.dp)) {
+                        info.files.forEach { file -> FileRow(mod, file, applied) }
                     }
                 }
             }
             if (info.description.isNotBlank()) {
                 item("description") {
                     Section(stringResource(R.string.mod_description)) {
-                        Text(info.description, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+                        Text(info.description.trim(), style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(AmrDimens.Card))
                     }
                 }
             }
@@ -206,7 +212,10 @@ fun ModPage(id: String) {
         label = stringResource(R.string.mod_name),
         initial = info.name,
         onDismiss = { rename = false },
-        onConfirm = { name -> if (name.isNotBlank()) graph.scope.launch { graph.library.update(id) { it.copy(name = name.trim()) } } },
+        onConfirm = { name ->
+            amr.rename(id, name)
+            rename = false
+        },
     )
     ConfirmDialog(
         show = delete,
@@ -216,8 +225,72 @@ fun ModPage(id: String) {
         danger = true,
         onDismiss = { delete = false },
         onConfirm = {
-            graph.operations.delete(listOf(id))
             navigator.pop()
+            amr.delete(listOf(id))
         },
     )
+}
+
+@Composable
+private fun Previews(mod: LibraryMod) {
+    val amr = LocalAmr.current
+    val previews = mod.info.previews
+    val pager = rememberPagerState(pageCount = { previews.size })
+    val shape = RoundedCornerShape(16.dp)
+    // The frame takes the first picture's proportions, within what still leaves room for the page.
+    var ratio by rememberSaveable(mod.id) { mutableFloatStateOf(1.2f) }
+    BoxWithConstraints(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).animateContentSize()) {
+        // Tall artwork may not push the switch off the first screen.
+        val limit = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.5f
+        val height = minOf(maxWidth / ratio, limit)
+        HorizontalPager(state = pager, pageSpacing = 10.dp, modifier = Modifier.fillMaxWidth().height(height).clip(shape)) { page ->
+            AsyncImage(
+                model = remember(mod.id, previews[page]) { amr.preview(mod.id, previews[page]) },
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                onSuccess = { state ->
+                    val size = state.painter.intrinsicSize
+                    if (page == 0 && size.isSpecified && size.height > 0f) ratio = (size.width / size.height).coerceIn(0.8f, 1.78f)
+                },
+                modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surfaceContainer),
+            )
+        }
+        if (previews.size > 1) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                    .clip(CircleShape).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                repeat(previews.size.coerceAtMost(12)) { index ->
+                    val current = index == pager.currentPage.coerceAtMost(11)
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = if (current) 1f else 0.45f)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileRow(mod: LibraryMod, file: org.qaqrevival.amr.library.ModFile, applied: AppliedState) {
+    val record = file.logical?.lowercase()?.let { applied.bundles[it] }
+    val active = record?.layers?.any { it.startsWith("${mod.id}:") } == true
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
+        Text(file.logical ?: file.origin.ifEmpty { file.path }, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
+        val detail = buildList {
+            add(formatBytes(file.size))
+            when {
+                file.logical == null -> add(stringResource(R.string.status_unresolved))
+                file.delta != null -> add(stringResource(R.string.mod_file_delta, file.delta.size, file.added))
+                else -> add(stringResource(R.string.mod_file_delta_unknown))
+            }
+            if (mod.enabled && file.logical != null) add(stringResource(if (active) R.string.mod_file_active else R.string.mod_file_inactive))
+            if (record != null && active && record.layers.size > 1) add(pluralStringResource(R.plurals.mod_file_stacked, record.layers.size - 1, record.layers.size - 1))
+        }
+        Text(detail.joinToString(" · "), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        if (active) {
+            record.conflicts.take(3).forEach {
+                Text(it, style = MiuixTheme.textStyles.footnote1, color = AmrColors.Warning, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
 }
