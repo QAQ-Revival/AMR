@@ -52,6 +52,7 @@ import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.InputDialog
 import org.qaqrevival.amr.ui.LocalAmr
+import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.LocalRootBackdrop
 import org.qaqrevival.amr.ui.rememberLast
 import org.qaqrevival.amr.ui.symbol
@@ -66,7 +67,11 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.DateFormat
 import java.util.Date
@@ -164,6 +169,52 @@ fun GlobalOverlays(bottomBar: Dp) {
         onDismiss = { amr.dismissFound() },
         onImport = { amr.importFound(it) },
     )
+
+    val chrome = LocalMainChrome.current
+    ImportSheet(
+        show = chrome.importChooser,
+        onDismiss = { chrome.importChooser = false },
+        onPick = { folder ->
+            chrome.importChooser = false
+            amr.pickImport(folder)
+        },
+    )
+}
+
+/** Asks whether to import files and archives or a whole folder. */
+@Composable
+private fun ImportSheet(show: Boolean, onDismiss: () -> Unit, onPick: (folder: Boolean) -> Unit) {
+    GlassBottomSheet(
+        onDismissRequest = onDismiss,
+        show = show,
+        backdrop = LocalRootBackdrop.current,
+        title = stringResource(R.string.action_import_mod),
+    ) { _ ->
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ImportChoice(MiuixIcons.Symbol.Import, stringResource(R.string.import_pick_files), stringResource(R.string.import_pick_files_hint)) { onPick(false) }
+            ImportChoice(MiuixIcons.Symbol.Folder, stringResource(R.string.import_pick_folder), stringResource(R.string.import_pick_folder_hint)) { onPick(true) }
+        }
+    }
+}
+
+@Composable
+private fun ImportChoice(icon: VariableSymbol, title: String, summary: String, onClick: () -> Unit) {
+    val scheme = MiuixTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(22.dp), tint = scheme.primary)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
+            Text(summary, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary)
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, modifier = Modifier.size(16.dp), tint = scheme.onSurfaceVariantActions)
+    }
 }
 
 @Composable

@@ -46,7 +46,7 @@ import java.io.File
 class GraphController(private val graph: AppGraph) : AmrController {
     /** What only an activity can do; set while one exists. */
     interface Host {
-        fun pickImport()
+        fun pickImport(folder: Boolean)
         fun requestNotifications()
     }
 
@@ -129,8 +129,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun repair() = graph.operations.repair()
     override fun restoreAll() = graph.operations.restoreAll()
 
-    override fun pickImport() {
-        host?.pickImport()
+    override fun pickImport(folder: Boolean) {
+        host?.pickImport(folder)
     }
 
     override fun scanDownloads() = graph.operations.scanDownloads()

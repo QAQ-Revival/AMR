@@ -173,7 +173,7 @@ fun HomePage() {
                 Column {
                     SmallTitle(stringResource(R.string.home_add_mods))
                     Row(Modifier.padding(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
-                        ActionTile(MiuixIcons.Symbol.Import, stringResource(R.string.home_import), stringResource(R.string.home_import_hint)) { amr.pickImport() }
+                        ActionTile(MiuixIcons.Symbol.Import, stringResource(R.string.home_import), stringResource(R.string.home_import_hint)) { chrome.importChooser = true }
                         ActionTile(MiuixIcons.Symbol.Scan, stringResource(R.string.home_scan), stringResource(R.string.home_scan_hint), enabled = !busy) { amr.scanDownloads() }
                     }
                 }

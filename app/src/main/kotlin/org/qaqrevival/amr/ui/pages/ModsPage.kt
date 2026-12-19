@@ -140,7 +140,7 @@ fun ModsPage() {
                     TopBarButton(MiuixIcons.Symbol.MultiSelect, stringResource(R.string.action_multiselect)) { selecting = true }
                     Spacer(Modifier.width(8.dp))
                 }
-                TopBarButton(MiuixIcons.Symbol.Add, stringResource(R.string.action_import)) { amr.pickImport() }
+                TopBarButton(MiuixIcons.Symbol.Add, stringResource(R.string.action_import)) { chrome.importChooser = true }
             }
         },
         pinned = {
@@ -195,7 +195,7 @@ fun ModsPage() {
                             title = stringResource(R.string.mods_empty),
                             summary = stringResource(R.string.mods_empty_hint),
                             icon = MiuixIcons.Symbol.Layers,
-                            action = { AmrButton(stringResource(R.string.action_import_mod), { amr.pickImport() }, primary = true, icon = MiuixIcons.Symbol.Add) },
+                            action = { AmrButton(stringResource(R.string.action_import_mod), { chrome.importChooser = true }, primary = true, icon = MiuixIcons.Symbol.Add) },
                         )
                     } else {
                         EmptyState(title = stringResource(R.string.mods_empty_filtered), icon = MiuixIcons.Symbol.Layers)

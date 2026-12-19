@@ -144,7 +144,7 @@
     <string name="home_repair_button">一键恢复</string>
     <string name="home_app_update">AMR %1$s 已发布</string>
     <string name="home_app_update_hint">点此下载新版本</string>
-    <string name="home_import_hint">压缩包 / .ab</string>
+    <string name="home_import_hint">压缩包 / .ab / 文件夹</string>
     <string name="home_scan">扫描下载</string>
     <string name="home_scan_hint">QQ、微信、下载目录</string>
     <string name="home_launch">启动游戏</string>
@@ -302,6 +302,11 @@
     <string name="import_failed_log">导入 %1$s 失败</string>
     <string name="import_cannot_read">无法读取 %1$s</string>
     <string name="import_needs_access">需要 Root 或 Shizuku 才能读取 %1$s</string>
+    <string name="import_folder_too_many_files">文件夹里的文件超过 20000 个</string>
+    <string name="import_pick_files">文件或压缩包</string>
+    <string name="import_pick_files_hint">zip、7z、rar 或 .ab，可多选</string>
+    <string name="import_pick_folder">文件夹</string>
+    <string name="import_pick_folder_hint">导入里面的全部内容，包括子文件夹</string>
     <string name="import_missing_file">文件不存在：%1$s</string>
     <string name="import_skip_inner">跳过内层压缩包 %1$s：%2$s</string>
     <string name="import_duplicate">%1$s（已存在：%2$s）</string>

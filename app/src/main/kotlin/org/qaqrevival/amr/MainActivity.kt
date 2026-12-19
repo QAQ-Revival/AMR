@@ -23,6 +23,12 @@ class MainActivity : ComponentActivity(), GraphController.Host {
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) import(uris)
     }
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val name = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { null } ?: "mod"
+            AmrApplication.graph.operations.import(listOf(ImportSource.Folder(uri, name)))
+        }
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         controller.onNotificationPermissionResult()
     }
@@ -65,8 +71,8 @@ class MainActivity : ComponentActivity(), GraphController.Host {
         super.onDestroy()
     }
 
-    override fun pickImport() {
-        runCatching { importPicker.launch(arrayOf("*/*")) }
+    override fun pickImport(folder: Boolean) {
+        runCatching { if (folder) folderPicker.launch(null) else importPicker.launch(arrayOf("*/*")) }
     }
 
     override fun requestNotifications() {
@@ -87,7 +93,7 @@ class MainActivity : ComponentActivity(), GraphController.Host {
                 if (uris.isNotEmpty()) import(uris)
             }
             Intent.ACTION_VIEW -> intent.data?.let { import(listOf(it)) }
-            ACTION_IMPORT -> window.decorView.post { pickImport() }
+            ACTION_IMPORT -> window.decorView.post { pickImport(folder = false) }
             ACTION_REPAIR -> controller.repair()
             ACTION_LAUNCH -> controller.launchGame()
         }

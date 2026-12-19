@@ -72,6 +72,9 @@ class MainChrome(tab: Int = MainTab.HOME) {
     /** Set while a page shows its own bottom bar (multi-select), which replaces the tabs. */
     var barHidden by mutableStateOf(false)
 
+    /** Set while the sheet that asks between files and a folder to import is open. */
+    var importChooser by mutableStateOf(false)
+
     fun select(tab: Int) {
         this.tab = tab
     }

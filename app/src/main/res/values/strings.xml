@@ -145,7 +145,7 @@
     <string name="home_repair_button">Repair now</string>
     <string name="home_app_update">AMR %1$s is available</string>
     <string name="home_app_update_hint">Tap to download</string>
-    <string name="home_import_hint">Archives or .ab files</string>
+    <string name="home_import_hint">Archives, .ab or folders</string>
     <string name="home_scan">Scan downloads</string>
     <string name="home_scan_hint">QQ, WeChat and Download</string>
     <string name="home_launch">Launch game</string>
@@ -303,6 +303,11 @@
     <string name="import_failed_log">Importing %1$s failed</string>
     <string name="import_cannot_read">Cannot read %1$s</string>
     <string name="import_needs_access">Root or Shizuku is needed to read %1$s</string>
+    <string name="import_folder_too_many_files">The folder holds more than 20,000 files</string>
+    <string name="import_pick_files">Files or archives</string>
+    <string name="import_pick_files_hint">zip, 7z, rar or .ab; pick several at once</string>
+    <string name="import_pick_folder">A folder</string>
+    <string name="import_pick_folder_hint">Everything inside it, subfolders included</string>
     <string name="import_missing_file">File not found: %1$s</string>
     <string name="import_skip_inner">Skipped inner archive %1$s: %2$s</string>
     <string name="import_duplicate">%1$s (already imported as %2$s)</string>

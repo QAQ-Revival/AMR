@@ -76,7 +76,8 @@ interface AmrController {
     fun restoreAll()
 
     // ---- library -------------------------------------------------------------------------------
-    fun pickImport()
+    /** Opens the system picker: files and archives, or one folder when [folder]. */
+    fun pickImport(folder: Boolean)
     fun scanDownloads()
     fun importFound(paths: List<String>)
     fun dismissFound()

@@ -165,6 +165,7 @@ object Shots {
         Shot("mods-empty", Scenario.EMPTY, tab = MainTab.MODS),
         Shot("mods-select", tab = MainTab.MODS) { hold(180, 400); tap(180, 500) },
         Shot("mods-updated", Scenario.UPDATED, tab = MainTab.MODS),
+        Shot("import-chooser", tab = MainTab.MODS) { tap(376, 26) },
         Shot("mod", routes = listOf(Route.Mod("mod000"))),
         Shot("mod-scrolled", routes = listOf(Route.Mod("mod000"))) { scroll(520) },
         Shot("mod-warning", routes = listOf(Route.Mod("mod037"))),
@@ -191,7 +192,7 @@ object Shots {
         Shot("scan-folders", routes = listOf(Route.ScanFolders)),
         Shot("about", routes = listOf(Route.About)),
         Shot("found", prepare = { it.found.value = SampleData.found }),
-        Shot("password", prepare = { it.pickImport() }),
+        Shot("password", prepare = { it.pickImport(folder = false) }),
     )
 
     fun run(args: List<String>) {

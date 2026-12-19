@@ -142,7 +142,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         mods.update { list -> list.map { it.copy(state = it.state.copy(enabled = false)) } }
     }
 
-    override fun pickImport() {
+    override fun pickImport(folder: Boolean) {
         password.value = PasswordRequest("session", "加密的压缩包.7z", wrong = false)
     }
 

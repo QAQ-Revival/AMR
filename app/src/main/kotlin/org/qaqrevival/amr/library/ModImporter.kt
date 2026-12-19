@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -28,6 +29,8 @@ sealed interface ImportSource {
     val name: String
 
     data class Document(val uri: Uri, override val name: String) : ImportSource
+    /** A folder picked with the system's folder picker (a document tree), imported with all it holds. */
+    data class Folder(val uri: Uri, override val name: String) : ImportSource
     data class Remote(val path: String) : ImportSource {
         override val name: String get() = path.substringAfterLast('/')
     }
@@ -99,12 +102,12 @@ class ModImporter(
                 }
             }
             val roots = inbox.listFiles()?.sortedBy { it.name.toIntOrNull() ?: 0 }.orEmpty()
-            val units = ArrayList<Pair<String, File>>()
+            val units = ArrayList<Pair<File, File>>()
             for (slot in roots) {
                 val item = slot.listFiles()?.firstOrNull() ?: continue
                 progress.update(t(R.string.import_step_extract, item.name), units.size, roots.size)
                 when (val expanded = expand(item, File(sessionDir, "x/${slot.name}"), passwords, 0)) {
-                    is Expanded.Done -> units += item.name to expanded.root
+                    is Expanded.Done -> units += item to expanded.root
                     is Expanded.Password -> return@withContext ImportOutcome(passwordFor = expanded.archive, wrongPassword = expanded.wrong, sessionId = sessionId)
                     is Expanded.Failed -> return@withContext ImportOutcome(failures = listOf(t(R.string.item_detail, item.name, expanded.message)))
                 }
@@ -114,9 +117,12 @@ class ModImporter(
             val failures = ArrayList<String>()
             for ((index, unit) in units.withIndex()) {
                 coroutineContext.ensureActive()
-                val (sourceName, root) = unit
+                val (item, root) = unit
+                val sourceName = item.name
+                // Folder names keep their dots ("skin v1.2"); only files lose the extension.
+                val title = (if (item.isDirectory) sourceName else sourceName.substringBeforeLast('.')).ifBlank { sourceName }
                 progress.update(t(R.string.import_step_analyze, sourceName), index, units.size)
-                runCatching { analyze(sourceName, root, game, progress) }
+                runCatching { analyze(sourceName, title, root, game, progress) }
                     .onSuccess { result ->
                         imported += result.first
                         duplicates += result.second
@@ -145,6 +151,11 @@ class ModImporter(
                     target.outputStream().use { input.copyTo(it, 256 * 1024) }
                 } ?: throw java.io.IOException(t(R.string.import_cannot_read, name))
             }
+            is ImportSource.Folder -> {
+                val rootId = DocumentsContract.getTreeDocumentId(source.uri)
+                val name = displayName(DocumentsContract.buildDocumentUriUsingTree(source.uri, rootId)) ?: source.name
+                copyTree(source.uri, rootId, File(slot, sanitize(name)), depth = 0, copied = IntArray(1))
+            }
             is ImportSource.Remote -> {
                 val fs = remote ?: throw java.io.IOException(t(R.string.import_needs_access, source.path))
                 val entry = fs.stat(source.path) ?: throw java.io.IOException(t(R.string.import_missing_file, source.path))
@@ -161,6 +172,28 @@ class ModImporter(
                     fs.read(source.path) { input -> target.outputStream().use { input.copyTo(it, 256 * 1024) } }
                 }
             }
+        }
+    }
+
+    /** Copies folder [documentId] of the picked [tree] into [target], as deep and as many files as a remote folder. */
+    private fun copyTree(tree: Uri, documentId: String, target: File, depth: Int, copied: IntArray) {
+        target.mkdirs()
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val children = context.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId), columns, null, null, null)?.use { cursor ->
+            buildList<Triple<String, String?, String?>> {
+                while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
+            }
+        } ?: throw java.io.IOException(t(R.string.import_cannot_read, target.name))
+        for ((id, name, mime) in children) {
+            val out = File(target, sanitize(name ?: id))
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                if (depth < 12) copyTree(tree, id, out, depth + 1, copied)
+                continue
+            }
+            if (++copied[0] > 20000) throw java.io.IOException(t(R.string.import_folder_too_many_files))
+            context.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))?.use { input ->
+                out.outputStream().use { input.copyTo(it, 256 * 1024) }
+            } ?: throw java.io.IOException(t(R.string.import_cannot_read, name ?: id))
         }
     }
 
@@ -221,7 +254,7 @@ class ModImporter(
 
     private val images = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 
-    private suspend fun analyze(sourceName: String, root: File, game: GameSession?, progress: Progress): Pair<List<ModInfo>, List<String>> {
+    private suspend fun analyze(sourceName: String, archiveTitle: String, root: File, game: GameSession?, progress: Progress): Pair<List<ModInfo>, List<String>> {
         val base = if (root.isFile) root.parentFile!! else root
         val files = if (root.isFile) listOf(root) else root.walkTopDown().filter { it.isFile }.toList()
         val candidates = ArrayList<BundleCandidate>()
@@ -262,7 +295,6 @@ class ModImporter(
         candidates.forEach { it.modRoot = merged[it.modRoot] ?: it.modRoot }
         val groups = candidates.groupBy { it.modRoot }
 
-        val archiveTitle = sourceName.substringBeforeLast('.').ifBlank { sourceName }
         val imported = ArrayList<ModInfo>()
         val duplicates = ArrayList<String>()
         for ((modRoot, members) in groups) {
