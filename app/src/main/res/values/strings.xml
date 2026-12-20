@@ -57,6 +57,7 @@
     <string name="filter_all_professions">All classes</string>
     <string name="filter_profession">Class</string>
     <string name="filter_all_types">All types</string>
+    <string name="filter_type">Type</string>
     <string name="profession_vanguard">Vanguard</string>
     <string name="profession_guard">Guard</string>
     <string name="profession_defender">Defender</string>
@@ -634,6 +635,9 @@
     <string name="resource_loop">Loop</string>
     <string name="resource_story_sound">Story sound effects</string>
     <string name="story_shared_count">%1$d stories</string>
+    <string name="resource_enemy_sound">Enemy sounds</string>
+    <string name="resource_operator_sound">Operator sounds</string>
+    <string name="resource_activity_sound">Event sounds</string>
     <string name="category_audio">Music &amp; sound</string>
     <string name="category_interface">Interface</string>
     <string name="category_other">Other</string>

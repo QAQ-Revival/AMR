@@ -358,7 +358,10 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         if (!gameReadable) return emptyList()
         val known = resources.cards.keys.map { "arts/ui/namecardskin/[uc]$it.ab" } +
             resources.backgrounds.keys.map { "arts/ui/homebackground/$it.ab" } + resources.themes.keys.map { "arts/ui/hometheme/$it.ab" } +
-            resources.enemies.keys.map { "battle/prefabs/enemies/$it.ab" } + resources.music.keys.map { "audio/sound_beta_2/music/$it.ab" }
+            resources.enemies.keys.map { "battle/prefabs/enemies/$it.ab" } + resources.music.keys.map { "audio/sound_beta_2/music/$it.ab" } +
+            // Sounds of each kind the game keeps apart, named as it names them.
+            listOf("avg_se_0", "avg_se_1", "enmy_snd_atk_1", "enmy_snd_skill_2", "player/p_skill_1", "player/p_atk_3", "ambience", "cnstrct_snd_1").map { "audio/sound_beta_2/$it.ab" } +
+            listOf("audio/custom_se/act25side.ab", "audio/persist_se/persist_se_0.ab")
         return (known + sampleFiles().map { it.title.lowercase() }).filter { ContentTypes.classify(it) in types }.distinct()
     }
 

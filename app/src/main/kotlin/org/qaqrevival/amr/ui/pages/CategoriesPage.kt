@@ -51,7 +51,7 @@ import org.qaqrevival.amr.ui.ModThumbnail
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageSwitch
-import org.qaqrevival.amr.ui.PageTabs
+import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Subject
 import org.qaqrevival.amr.ui.Tag
@@ -150,10 +150,10 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     val all = remember(mods, category, operators) { subjectsOf(mods, category, operators.mapTo(HashSet()) { it.id }) }
     // A category without a mod opens on what the game has; there is nothing else to show.
     var filter by rememberSaveable(category) { mutableStateOf(if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS) }
-    val kinds = remember(category) { category.types - ContentTypes.OTHER }
-    val game by produceState(emptyList<String>(), kinds, access, status.versionId) {
+    val types = remember(category) { category.types - ContentTypes.OTHER }
+    val game by produceState(emptyList<String>(), types, access, status.versionId) {
         value = try {
-            amr.gameSubjects(kinds)
+            amr.gameSubjects(types)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -165,15 +165,23 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
         val rest = game.filter { it !in known }.sortedBy { path -> digits.replace(path) { it.value.padStart(8, '0') } }
         all + rest.map { Subject(it, it, ContentTypes.classify(it), emptyList()) }
     }
-    val visible = remember(all, everything, filter) {
+    // What kinds the list has (music, story sounds, enemy sounds…), to keep to one of them.
+    var section by rememberSaveable(category) { mutableStateOf<Int?>(null) }
+    val kinds = remember(all, everything, filter) {
+        (if (filter == ListFilter.ALL) everything else all).distinctBy(::subjectSection)
+            .sortedWith(compareBy({ ContentTypes.ALL.indexOf(it.type) }, { subjectSection(it) })).map(::subjectSection)
+    }
+    val current = section?.takeIf { it in kinds }
+    val visible = remember(all, everything, filter, current) {
         when (filter) {
             ListFilter.WITH_MODS -> all
             ListFilter.ALL -> everything
             ListFilter.ENABLED -> all.filter { it.enabled > 0 }
             ListFilter.STACKED -> all.filter { it.stacked }
-        }
+        }.filter { current == null || subjectSection(it) == current }
     }
-    val sections = remember(visible) { visible.groupBy(::subjectSection) }
+    // The sections stand in the order the menu names them, whichever file a switch brings to the top.
+    val sections = remember(visible, kinds) { visible.groupBy(::subjectSection).let { found -> kinds.mapNotNull { kind -> found[kind]?.let { kind to it } } } }
     // Names of the files with mods, which are few; the others are named as their rows are drawn.
     val names = HashMap<String, String>(all.size)
     for (subject in all) names[subject.key] = subjectName(subject)
@@ -184,7 +192,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
             else stringResource(R.string.subjects_all_subtitle, everything.size, all.size),
         main = true,
         startAlignedTitle = true,
-        scrollKey = category to filter,
+        scrollKey = Triple(category, filter, current),
         switch = switch,
         search = PageSearch(stringResource(R.string.subjects_search_hint)) { query ->
             val q = query.trim().lowercase()
@@ -197,13 +205,19 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
             items(found, key = { it.key }) { SubjectRow(it, names[it.key], Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(it.key)) } }
         },
         pinned = {
-            PageTabs(ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] }, Modifier.padding(bottom = 8.dp))
+            PageFilters(
+                ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] },
+                options = listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it) },
+                picked = kinds.indexOf(current) + 1,
+                onPick = { section = kinds.getOrNull(it - 1) },
+                defaultLabel = stringResource(R.string.filter_type),
+            )
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (visible.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
-            for ((section, files) in sections) {
-                item("section:$section") { SmallTitle(stringResource(section)) }
+            for ((title, files) in sections) {
+                if (current == null) item("section:$title") { SmallTitle(stringResource(title)) }
                 items(files, key = { it.key }) { subject ->
                     SubjectRow(subject, names[subject.key], Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(subject.key)) }
                 }

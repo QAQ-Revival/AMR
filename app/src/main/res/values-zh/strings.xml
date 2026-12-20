@@ -56,6 +56,7 @@
     <string name="filter_all_professions">全部职业</string>
     <string name="filter_profession">职业</string>
     <string name="filter_all_types">全部类型</string>
+    <string name="filter_type">类型</string>
     <string name="profession_vanguard">先锋</string>
     <string name="profession_guard">近卫</string>
     <string name="profession_defender">重装</string>
@@ -608,6 +609,9 @@
     <string name="resource_loop">循环</string>
     <string name="resource_story_sound">剧情音效</string>
     <string name="story_shared_count">%1$d 个剧情共用</string>
+    <string name="resource_enemy_sound">敌人音效</string>
+    <string name="resource_operator_sound">干员音效</string>
+    <string name="resource_activity_sound">活动音效</string>
     <string name="category_audio">音乐音效</string>
     <string name="category_interface">界面主题</string>
     <string name="category_other">其他</string>

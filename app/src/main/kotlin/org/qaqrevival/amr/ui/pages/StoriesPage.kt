@@ -52,7 +52,7 @@ import org.qaqrevival.amr.ui.ModThumbnail
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageSwitch
-import org.qaqrevival.amr.ui.PageTabs
+import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.StoryGroup
 import org.qaqrevival.amr.ui.StoryKind
@@ -139,13 +139,14 @@ fun StoriesPage(switch: PageSwitch?) {
             items(found, key = { it.id }) { StoryRow(it) }
         },
         pinned = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                PageTabs(ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] })
-                if (kinds.size > 1) PageTabs(
-                    listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it.label) },
-                    kinds.indexOfFirst { it == current } + 1, { kind = kinds.getOrNull(it - 1) }, neutral = true,
-                )
-            }
+            // One row, as the operators have: the filters, then the kind of story as a menu at its end.
+            PageFilters(
+                ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] },
+                options = listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it.label) },
+                picked = kinds.indexOfFirst { it == current } + 1,
+                onPick = { kind = kinds.getOrNull(it - 1) },
+                defaultLabel = stringResource(R.string.filter_type),
+            )
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {

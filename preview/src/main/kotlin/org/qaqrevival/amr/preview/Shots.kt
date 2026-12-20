@@ -429,6 +429,31 @@ object Shots {
             settle(1500)
         },
         Shot("story-bare", routes = listOf(Route.Story("main_3"))) { settle(2500) },
+        // The kind of story, and of a category's files, is a menu at the end of the filters, as an operator's class is.
+        Shot("stories-kinds", tab = MainTab.OPERATORS) {
+            tap(70, 76)
+            tap(120, 208)
+            tap(365, 139)
+            snap("stories-kinds-menu")
+            tap(300, 260)
+            settle(800)
+        },
+        Shot("categories-audio", tab = MainTab.OPERATORS) {
+            tap(70, 76)
+            tap(120, 400)
+            settle(1500)
+            snap("categories-audio-list")
+            tap(365, 139)
+            snap("categories-audio-menu")
+            tap(300, 320)
+            settle(800)
+        },
+        // A story as the game has it now: its pictures, backgrounds and portraits in one place.
+        Shot("story-game", routes = listOf(Route.Viewer(org.qaqrevival.amr.viewer.ViewerTarget.story("story_lunacu_set_1")))) {
+            settle(2000)
+            tap(150, 139)
+            settle(3000)
+        },
         Shot("professions-menu", tab = MainTab.OPERATORS) { tap(350, 130) },
         Shot("operators-filter-edge", tab = MainTab.OPERATORS) { swipe(245, 130, 40, 130) },
         Shot("subject-stacked", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },

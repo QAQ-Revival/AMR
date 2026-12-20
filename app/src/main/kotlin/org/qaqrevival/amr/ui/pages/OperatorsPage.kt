@@ -3,8 +3,6 @@ package org.qaqrevival.amr.ui.pages
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.clipScrollableContainer
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,8 +54,7 @@ import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
-import org.qaqrevival.amr.ui.PageTabs
-import org.qaqrevival.amr.ui.PageChoice
+import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.PageSwitch
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Tag
@@ -72,7 +69,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Contacts
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
-import top.yukonga.miuix.kmp.icon.symbol.Filter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
@@ -136,17 +132,13 @@ fun OperatorsPage(switch: PageSwitch? = null) {
         },
         pinned = {
             // One row: the filters, then the profession as a menu at its end.
-            Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PageTabs(OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = OperatorFilter.entries[it] }, Modifier.weight(1f).clipScrollableContainer(Orientation.Horizontal))
-                PageChoice(
-                    listOf(stringResource(R.string.filter_all_professions)) + Operator.PROFESSIONS.map { stringResource(professionLabel(it)) },
-                    selected = Operator.PROFESSIONS.indexOf(profession) + 1,
-                    onSelect = { profession = Operator.PROFESSIONS.getOrNull(it - 1) },
-                    icon = MiuixIcons.Symbol.Filter,
-                    modifier = Modifier.padding(start = 2.dp, end = 12.dp),
-                    defaultLabel = stringResource(R.string.filter_profession),
-                )
-            }
+            PageFilters(
+                OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = OperatorFilter.entries[it] },
+                options = listOf(stringResource(R.string.filter_all_professions)) + Operator.PROFESSIONS.map { stringResource(professionLabel(it)) },
+                picked = Operator.PROFESSIONS.indexOf(profession) + 1,
+                onPick = { profession = Operator.PROFESSIONS.getOrNull(it - 1) },
+                defaultLabel = stringResource(R.string.filter_profession),
+            )
         },
     ) { padding, modifier ->
         val direction = LocalLayoutDirection.current

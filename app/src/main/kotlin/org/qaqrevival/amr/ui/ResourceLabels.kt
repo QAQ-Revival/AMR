@@ -15,8 +15,21 @@ fun subjectSection(subject: Subject): Int = when {
     subject.key.startsWith("avg/effects/") -> R.string.resource_story_effect
     subject.key.startsWith("battle/prefabs/effects/") -> R.string.resource_battle_effect
     subject.key.startsWith("activity/") -> R.string.story_activity
-    subject.type == ContentTypes.SOUND && subject.key.substringAfterLast('/').startsWith("avg_se_") -> R.string.resource_story_sound
+    subject.type == ContentTypes.SOUND -> soundSection(subject.key)
     else -> ContentTypes.label(subject.type)
+}
+
+/** Whose sounds a sound bank holds, by where the game keeps it and what it calls it. */
+@StringRes
+private fun soundSection(key: String): Int {
+    val name = key.substringAfterLast('/')
+    return when {
+        name.startsWith("avg_se_") -> R.string.resource_story_sound
+        "/enemy/" in key || name.startsWith("enmy_") -> R.string.resource_enemy_sound
+        "/player/" in key -> R.string.resource_operator_sound
+        "/custom_se/" in key -> R.string.resource_activity_sound
+        else -> ContentTypes.label(ContentTypes.SOUND)
+    }
 }
 
 @Composable

@@ -1,5 +1,12 @@
 package org.qaqrevival.amr.ui
 
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clipScrollableContainer
+import androidx.compose.foundation.gestures.Orientation
+import top.yukonga.miuix.kmp.icon.symbol.Filter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -401,7 +408,7 @@ fun PageChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, ic
                 Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = color, modifier = Modifier.padding(start = 2.dp).size(12.dp).rotate(90f))
             }
             WindowListPopup(show = open, alignment = PopupPositionProvider.Align.End, onDismissRequest = { open = false }) {
-                ListPopupColumn {
+                MenuColumn {
                     options.forEachIndexed { i, option ->
                         DropdownImpl(text = option, optionSize = options.size, isSelected = i == selected, index = i, onSelectedIndexChange = {
                             onSelect(it)
@@ -411,6 +418,50 @@ fun PageChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, ic
                 }
             }
         }
+    }
+}
+
+/**
+ * A menu's items, all of them. miuix's own column stops at eight and scrolls for the rest, which
+ * hides the last of the nine a profession menu has; this one is as tall as its items and scrolls
+ * only where the window cannot hold them.
+ */
+@Composable
+private fun MenuColumn(content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.verticalScroll(rememberScrollState())) { measurables, constraints ->
+        val widest = measurables.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
+        val upper = maxOf(288.dp.roundToPx(), constraints.minWidth).coerceAtMost(constraints.maxWidth)
+        val lower = maxOf(200.dp.roundToPx(), constraints.minWidth).coerceAtMost(upper)
+        val width = widest.coerceIn(lower, upper)
+        val items = measurables.map { it.measure(Constraints.fixedWidth(width)) }
+        layout(width, items.sumOf { it.height }) {
+            var y = 0
+            for (item in items) {
+                item.placeRelative(0, y)
+                y += item.height
+            }
+        }
+    }
+}
+
+/**
+ * A page's filters in one row: its tabs, and at their end a filter of another kind as a menu (an
+ * operator's class, a story's kind, a file's type). The menu is left out while it would have
+ * nothing to choose between.
+ *
+ * @param options the menu's choices, the first of which means all of them.
+ * @param defaultLabel what the menu is called while all are shown.
+ */
+@Composable
+fun PageFilters(
+    tabs: List<String>, selected: Int, onSelect: (Int) -> Unit,
+    options: List<String>, picked: Int, onPick: (Int) -> Unit, defaultLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val menu = options.size > 2
+    Row(modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        PageTabs(tabs, selected, onSelect, Modifier.weight(1f).then(if (menu) Modifier.clipScrollableContainer(Orientation.Horizontal) else Modifier))
+        if (menu) PageChoice(options, picked, onPick, icon = MiuixIcons.Symbol.Filter, modifier = Modifier.padding(start = 2.dp, end = 12.dp), defaultLabel = defaultLabel)
     }
 }
 
