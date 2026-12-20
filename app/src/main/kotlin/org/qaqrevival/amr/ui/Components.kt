@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -156,6 +157,7 @@ fun PageScaffold(
     subtitle: String = "",
     onBack: (() -> Unit)? = null,
     main: Boolean = false,
+    scrollKey: Any? = null,
     extraBottom: Dp = 0.dp,
     switch: PageSwitch? = null,
     search: PageSearch? = null,
@@ -166,7 +168,7 @@ fun PageScaffold(
     body: @Composable (PaddingValues, Modifier) -> Unit,
 ) {
     val backdrop = rememberPageBackdrop()
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = key(scrollKey) { MiuixScrollBehavior() }
     var searching by rememberSaveable { mutableStateOf(false) }
     val barAlpha = rememberGlassSearchBarAlpha(searching)
     var menuOpen by remember { mutableStateOf(false) }
@@ -237,7 +239,7 @@ fun PageScaffold(
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .background(MiuixTheme.colorScheme.surface)
-            CompositionLocalProvider(LocalPageBackdrop provides backdrop) { body(content, scrolling) }
+            CompositionLocalProvider(LocalPageBackdrop provides backdrop) { key(scrollKey) { body(content, scrolling) } }
         }
         if (switch != null) {
             GlassIconDropdownMenu(

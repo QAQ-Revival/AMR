@@ -131,6 +131,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
         title = stringResource(category.label),
         subtitle = stringResource(R.string.subjects_subtitle, all.size, all.flatMap { it.mods }.distinctBy { it.id }.size),
         main = true,
+        scrollKey = category to filter,
         switch = switch,
         search = PageSearch(stringResource(R.string.subjects_search_hint)) { query ->
             val q = query.trim().lowercase()

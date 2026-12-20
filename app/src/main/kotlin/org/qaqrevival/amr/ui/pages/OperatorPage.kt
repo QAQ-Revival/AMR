@@ -87,6 +87,7 @@ fun OperatorPage(id: String) {
 
     PageScaffold(
         title = operator?.let { operatorName(it) } ?: id,
+        scrollKey = currentType,
         onBack = { navigator.pop() },
         actions = {
             TopBarButton(

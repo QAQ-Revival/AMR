@@ -207,6 +207,7 @@ fun ModsPage() {
         title = if (selecting) pluralStringResource(R.plurals.mods_selected, chosen.size, chosen.size) else stringResource(R.string.tab_mods),
         subtitle = if (selecting) "" else stringResource(R.string.mods_subtitle, mods.size, enabledCount),
         main = true,
+        scrollKey = filter to currentType,
         search = search.takeIf { !selecting && mods.isNotEmpty() },
         menu = if (selecting) emptyList() else menu,
         actions = {
