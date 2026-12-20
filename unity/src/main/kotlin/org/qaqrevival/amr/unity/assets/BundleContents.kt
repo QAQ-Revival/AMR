@@ -334,6 +334,15 @@ class BundleContents private constructor(
                 mat.alpha?.let { alphaOf[main] = it; isAlpha += it }
                 if (mat.name.startsWith("illust_", true)) illustration += main
             }
+            // Reserve Sprite masks too, even when their names differ from the colour texture.
+            // The per-Sprite reference below takes precedence over texture-level fallbacks.
+            val spriteAlphaColors = HashSet<ObjectRef>()
+            for (sprite in sprites) {
+                val main = sprite.texture ?: continue
+                val alpha = sprite.alpha ?: continue
+                spriteAlphaColors += main
+                isAlpha += alpha
+            }
             // A portrait can share one face mask named just `alpha`; only the group links it.
             val spriteByRef = sprites.associateBy { it.ref }
             for ((gi, group) in faceGroups.withIndex()) {
@@ -353,7 +362,11 @@ class BundleContents private constructor(
             }
             val byName = textures.values.groupBy { it.name.lowercase() }
             for (tex in textures.values) {
-                if (tex.ref in alphaOf || tex.ref in isAlpha) continue
+                if (tex.ref in alphaOf || tex.ref in spriteAlphaColors || tex.ref in isAlpha) continue
+                // Both sides must be unambiguous; two equal-sized colour textures must not
+                // claim one mask according to the order in which Unity serialized them.
+                val colors = byName[tex.name.lowercase()].orEmpty().filter { it.ref !in isAlpha && it.width == tex.width && it.height == tex.height }
+                if (colors.size != 1) continue
                 val named = byName[tex.name.lowercase() + "[alpha]"] ?: byName[tex.name.lowercase() + "_alpha"] ?: continue
                 // Artwork and its battle atlas can have the same name. Never borrow a mask
                 // already bound to another material, or guess across different texture sizes.
@@ -364,6 +377,8 @@ class BundleContents private constructor(
             for (tex in textures.values) if (ALPHA_NAME.containsMatchIn(tex.name)) isAlpha += tex.ref
 
             val spriteSheets = sprites.groupBy { it.texture }
+            val spriteTextureNames = sprites.mapNotNull { textures[it.texture]?.name?.lowercase() }.toSet()
+            val materialTextures = materials.values.mapNotNull { it.main }.toSet()
             val animated = spines.any { it.role == SpineRole.DYNAMIC || it.role == SpineRole.ENTRANCE || it.role == SpineRole.PORTRAIT }
             val images = ArrayList<ImageEntry>()
             val spriteImage = HashMap<ObjectRef, ImageEntry>()
@@ -371,8 +386,11 @@ class BundleContents private constructor(
                 if (tex.ref in spineTextures || tex.ref in isAlpha) continue
                 val pair = TexturePair(tex.ref, alphaOf[tex.ref])
                 val onSheet = spriteSheets[tex.ref].orEmpty()
+                // A missing Spine component must not promote a same-named material atlas
+                // over the texture actually referenced by the artwork Sprite.
+                val materialAtlas = onSheet.isEmpty() && tex.ref in materialTextures && tex.name.lowercase() in spriteTextureNames
                 // Next to animated artwork the other textures are its particle effects.
-                val primary = tex.ref in illustration || (!animated && (maxOf(tex.width, tex.height) >= 512 || onSheet.isNotEmpty()))
+                val primary = !materialAtlas && (tex.ref in illustration || (!animated && (maxOf(tex.width, tex.height) >= 512 || onSheet.isNotEmpty())))
                 if (onSheet.size > 1) {
                     for (s in onSheet) {
                         val w = s.rect[2].toInt().coerceAtLeast(1)

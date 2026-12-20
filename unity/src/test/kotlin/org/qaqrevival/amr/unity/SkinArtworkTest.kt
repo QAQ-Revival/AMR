@@ -4,11 +4,100 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.assets.ClassId
+import org.qaqrevival.amr.unity.assets.ParsedObject
 import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.unity.serialized.int
+import org.qaqrevival.amr.unity.serialized.list
+import org.qaqrevival.amr.unity.serialized.map
+import org.qaqrevival.amr.unity.serialized.string
 import java.io.File
 
 class SkinArtworkTest {
+    private val artwork = "char_1012_skadi2_boc#4"
+
+    private fun editedSkadi(edit: (SerializedFile) -> Unit): BundleContents {
+        val file = System.getProperty("amr.samples")?.let { File(it, "skinpack__char_1012_skadi2.ab") }
+        assumeTrue("set -Pamr.samples to the skin samples", file?.isFile == true)
+        val bundle = BundleFile.read(file!!.readBytes())
+        for (node in bundle.serializedNodes) {
+            val sf = SerializedFile.read(node.data)
+            edit(sf)
+            node.data = sf.write()
+        }
+        return BundleContents.read(bundle)
+    }
+
+    private fun SerializedFile.texture(name: String, width: Int) = objects.first {
+        it.classId == ClassId.TEXTURE_2D && ParsedObject(this, it).let { p -> p.name == name && p.value.int("m_Width") == width }
+    }
+
+    @Test
+    fun doesNotAssignOneFreeMaskToDuplicateColorTextures() {
+        for (reverse in listOf(false, true)) {
+            val contents = editedSkadi { sf ->
+                // Remove explicit bindings, then make both same-named colours 512 x 512.
+                sf.objects.removeAll { it.classId in setOf(ClassId.MATERIAL, ClassId.MONO_BEHAVIOUR, ClassId.TEXT_ASSET) }
+                val info = sf.texture(artwork, 2200)
+                val parsed = ParsedObject(sf, info)
+                parsed.value["m_Width"] = 512L
+                parsed.value["m_Height"] = 512L
+                info.data = parsed.encode()
+                if (reverse) sf.objects.reverse()
+            }
+            val images = contents.images.filter { it.name == artwork }
+            assertEquals(2, images.size)
+            assertTrue(images.all { it.texture.alpha == null })
+        }
+    }
+
+    @Test
+    fun reservesExplicitSpriteMasksEvenWhenTheirSizeDiffers() {
+        var mask = 0L
+        val contents = editedSkadi { sf ->
+            sf.objects.removeAll { it.classId == ClassId.MATERIAL }
+            mask = sf.texture("$artwork[alpha]", 512).pathId
+            val info = sf.objects.first { it.classId == ClassId.SPRITE && ParsedObject(sf, it).name == artwork }
+            val parsed = ParsedObject(sf, info)
+            @Suppress("UNCHECKED_CAST")
+            val render = parsed.value["m_RD"] as MutableMap<String, Any?>
+            render["alphaTexture"] = mapOf("m_FileID" to 0L, "m_PathID" to mask)
+            info.data = parsed.encode()
+        }
+        assertEquals(mask, contents.images.single { it.name == artwork && it.width == 2200 }.texture.alpha?.pathId)
+        assertNull(contents.images.single { it.name == artwork && it.width == 512 }.texture.alpha)
+    }
+
+    @Test
+    fun preservesExplicitMaterialMasksEvenWhenTheirSizeDiffers() {
+        var mask = 0L
+        val contents = editedSkadi { sf ->
+            val color = sf.texture(artwork, 2200).pathId
+            mask = sf.texture("$artwork[alpha]", 512).pathId
+            val info = sf.objects.first { it.classId == ClassId.MATERIAL && ParsedObject(sf, it).name == "${artwork}_Material" }
+            val parsed = ParsedObject(sf, info)
+            @Suppress("UNCHECKED_CAST")
+            val entries = parsed.value.map("m_SavedProperties")!!.list("m_TexEnvs")!! as List<Map<String, Any?>>
+            @Suppress("UNCHECKED_CAST")
+            val main = entries.single { it.string("first") == "_MainTex" }.map("second")!!.map("m_Texture")!! as MutableMap<String, Any?>
+            main["m_PathID"] = color
+            info.data = parsed.encode()
+            sf.objects.removeAll { it.classId in setOf(ClassId.MONO_BEHAVIOUR, ClassId.TEXT_ASSET) }
+        }
+        assertEquals(mask, contents.images.single { it.name == artwork && it.width == 2200 }.texture.alpha?.pathId)
+    }
+
+    @Test
+    fun doesNotPromoteMaterialAtlasesWhenSpineMetadataIsMissing() {
+        val contents = editedSkadi { sf ->
+            sf.objects.removeAll { it.classId in setOf(ClassId.MONO_BEHAVIOUR, ClassId.TEXT_ASSET) }
+        }
+        assertTrue(contents.images.single { it.name == artwork && it.width == 2200 }.primary)
+        assertFalse(contents.images.single { it.name == artwork && it.width == 512 }.primary)
+    }
+
     @Test
     fun keepsBattleMasksOutOfSameNamedArtwork() {
         val root = System.getProperty("amr.samples")?.let(::File)
