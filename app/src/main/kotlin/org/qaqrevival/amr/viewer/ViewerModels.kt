@@ -54,6 +54,8 @@ class ViewerFile(
     /** A [org.qaqrevival.amr.library.ContentTypes] key. */
     val type: String,
     val size: Long,
+    /** The objects a mod's file is known to change, so its preview can open on one of them; empty when unknown. */
+    val changed: Set<Long> = emptySet(),
     val read: suspend () -> ByteArray,
 )
 

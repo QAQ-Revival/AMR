@@ -190,12 +190,14 @@ internal fun PreviewChoices(
     labels: List<String>,
     modifier: Modifier = Modifier,
     tabsBelow: Boolean = false,
+    /** The choice shown first, where that is not the first one. */
+    initial: Int = 0,
     content: @Composable (Int) -> Unit,
 ) {
     if (labels.isEmpty()) return
     val owner = LocalSlot.current
     val fromRight = owner?.parent?.let { owner.index < it.current.index } == true
-    val pager = rememberPagerState(initialPage = if (fromRight) labels.lastIndex else 0) { labels.size }
+    val pager = rememberPagerState(initialPage = if (fromRight) labels.lastIndex else initial.coerceIn(labels.indices)) { labels.size }
     val scope = rememberCoroutineScope()
     val tabs: @Composable () -> Unit = {
         if (labels.size > 1) ChoiceStrip(labels, pager.currentPage) { i ->

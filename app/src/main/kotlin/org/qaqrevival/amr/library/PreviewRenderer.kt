@@ -34,8 +34,12 @@ object PreviewRenderer {
      * Pictures of what [bundle] shows, up to [limit]: a still of animated artwork, else the
      * artwork pictures, else a still of a model. Atlas pages (the pieces a Spine skeleton is cut
      * into) are never picked.
+     *
+     * @param changed the objects a mod is known to change. Of an album's pictures, one that the
+     * mod changes comes first: two mods for the same album that differ elsewhere would otherwise
+     * both show its first picture, unchanged in either.
      */
-    fun render(bundle: BundleFile, limit: Int, media: ViewerMedia): List<Bitmap> {
+    fun render(bundle: BundleFile, limit: Int, media: ViewerMedia, changed: Set<Long> = emptySet()): List<Bitmap> {
         val contents = runCatching { BundleContents.read(bundle) }.getOrNull() ?: return renderTextures(bundle, limit)
         val results = ArrayList<Bitmap>()
         fun spines(roles: Set<SpineRole>) {
@@ -46,7 +50,9 @@ object PreviewRenderer {
             }
         }
         spines(setOf(SpineRole.DYNAMIC))
-        for (image in contents.images.filter { it.primary }.sortedByDescending { score(it.name) }) {
+        fun touched(image: org.qaqrevival.amr.unity.assets.ImageEntry) =
+            image.texture.color.pathId in changed || image.texture.alpha?.pathId?.let { it in changed } == true
+        for (image in contents.images.filter { it.primary }.sortedWith(compareByDescending<org.qaqrevival.amr.unity.assets.ImageEntry> { touched(it) }.thenByDescending { score(it.name) })) {
             if (results.size >= limit) break
             runCatching { ViewerDecode.image(contents, image, MAX_SIDE, media) }.getOrNull()?.asAndroidBitmap()?.let { results += it }
         }
@@ -81,6 +87,8 @@ object PreviewRenderer {
     private fun score(name: String): Int {
         val n = name.lowercase()
         return when {
+            // A name card's own picture, ahead of the strips and side panels cut for its layouts.
+            n == "bg" -> 4
             n.startsWith("char_") || n.startsWith("illust_") -> 3
             n.startsWith("dyn_") || n.startsWith("avg_") || n.startsWith("bg_") -> 2
             n.startsWith("build_") || n.startsWith("front_") || n.startsWith("back_") -> 0

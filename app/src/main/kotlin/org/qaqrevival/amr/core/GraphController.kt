@@ -187,7 +187,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
         target.startsWith(ViewerTarget.MOD) -> {
             val id = target.removePrefix(ViewerTarget.MOD)
             graph.library.get(id)?.info?.files.orEmpty().filter { it.kind == FileKind.BUNDLE }.map { file ->
-                ViewerFile("$id/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical), file.size) {
+                ViewerFile("$id/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical), file.size, file.delta.orEmpty().toSet()) {
                     withContext(Dispatchers.IO) { graph.library.fileOf(id, file).readBytes() }
                 }
             }

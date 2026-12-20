@@ -536,7 +536,7 @@ class ModImporter(
                 .take(8).forEachIndexed { i, (_, picture) ->
                     savePreview(picture, File(previewDir, "image$i.webp"))?.let { previews += it.name }
                 }
-            if (previews.isEmpty() && bundle != null) previews += renderPreviews(bundle, previewDir, renders)
+            if (previews.isEmpty() && bundle != null) previews += renderPreviews(bundle, previewDir, renders, changed = file.delta)
             val description = note?.let { readText(it) }.orEmpty()
             val author = Regex("""(?:作者|制作|author)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE).find(description)?.groupValues?.get(1)?.trim().orEmpty()
 
@@ -582,11 +582,13 @@ class ModImporter(
     private fun skinsOf(logical: String?): List<String> = logical?.let { catalog.skinsIn(listOf(it)) }.orEmpty().toList()
 
     /** Renders up to [limit] textures of [bundle] into [dir]; returns the file names. */
-    private fun renderPreviews(bundle: BundleFile, dir: File, limit: Int, prefix: String = "render${PREVIEW_VERSION}"): List<String> {
+    private fun renderPreviews(
+        bundle: BundleFile, dir: File, limit: Int, prefix: String = "render${PREVIEW_VERSION}", changed: List<Long>? = null,
+    ): List<String> {
         dir.mkdirs()
         val names = ArrayList<String>()
         runCatching {
-            PreviewRenderer.render(bundle, limit, media).forEachIndexed { i, bitmap ->
+            PreviewRenderer.render(bundle, limit, media, changed.orEmpty().toSet()).forEachIndexed { i, bitmap ->
                 val out = File(dir, "${prefix}_$i.webp")
                 try {
                     out.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it)) }
@@ -757,7 +759,7 @@ class ModImporter(
                     file.path, source.name, file.origin, logical, bytes, sha1, bundle, summary, game, warnings, previous = file,
                 )
                 if (bundle != null && generated.isEmpty()) {
-                    generated += renderPreviews(bundle, File(dir, "previews"), 2, "render${PREVIEW_VERSION}_${newId()}")
+                    generated += renderPreviews(bundle, File(dir, "previews"), 2, "render${PREVIEW_VERSION}_${newId()}", refreshed.delta)
                 }
                 refreshed
             }
@@ -791,7 +793,7 @@ class ModImporter(
             val file = info.files.firstOrNull { it.kind == FileKind.BUNDLE && it.size <= REDRAW_LIMIT } ?: return@forEachIndexed
             val source = library.fileOf(info.id, file)
             val pictures = if (source.isFile) {
-                runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media) }.getOrDefault(emptyList())
+                runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media, file.delta.orEmpty().toSet()) }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
@@ -824,14 +826,16 @@ class ModImporter(
 
     companion object {
         /** Bumped when rendered pictures change enough to redraw old ones. */
-        const val PREVIEW_VERSION = 4
+        const val PREVIEW_VERSION = 5
         private const val REDRAW_LIMIT = 96L * 1024 * 1024
 
         internal fun needsPreviewRedraw(info: ModInfo): Boolean {
             // Audio-only bundles intentionally have no generated image.
             if (info.tags.isNotEmpty() && info.tags.all { it in setOf(ContentTypes.VOICE, ContentTypes.MUSIC, ContentTypes.SOUND) }) return false
             val required = when {
-                info.previews.isEmpty() || info.tags.any { it in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.STORY) } -> PREVIEW_VERSION
+                // Version 5 shows a picture the mod changes, which only an album known to be changed in part can gain from.
+                info.tags.any { it == ContentTypes.CG } && info.files.any { !it.delta.isNullOrEmpty() } -> 5
+                info.previews.isEmpty() || info.tags.any { it in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.STORY) } -> 4
                 // Version 3 already fixed animated/model thumbnails; don't redraw them again
                 // for version 4's static-artwork transparency correction.
                 info.tags.any { it in setOf(ContentTypes.DYNAMIC, ContentTypes.CHIBI, ContentTypes.ENEMY) } -> 3

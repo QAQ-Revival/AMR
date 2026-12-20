@@ -15,6 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.ui.backgroundName
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -55,13 +61,13 @@ import org.qaqrevival.amr.ui.storyTitle
 import org.qaqrevival.amr.ui.resourceName
 import org.qaqrevival.amr.ui.subjectsOf
 import org.qaqrevival.amr.ui.viewer.ModdedAction
+import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.ui.viewer.ModdedSheet
 import org.qaqrevival.amr.ui.viewer.rememberModded
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
@@ -153,7 +159,7 @@ private fun StoryRow(group: StoryGroup) {
         onClick = { navigator.push(Route.Story(group.id)) },
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ModThumbnail(lead, Modifier.size(52.dp), corner = 10.dp)
+            StoryCover(group, lead, Modifier.size(52.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(storyTitle(group.id), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -169,6 +175,38 @@ private fun StoryRow(group: StoryGroup) {
             }
         }
     }
+}
+
+/**
+ * A picture this story shows, from one of its mods. An album's first picture would do for one
+ * story only: the chapters that share the album would all show it, whatever they use of it.
+ */
+@Composable
+private fun StoryCover(group: StoryGroup, lead: LibraryMod, modifier: Modifier) {
+    val amr = LocalAmr.current
+    val albums = group.types[ContentTypes.CG].orEmpty()
+    val cover by produceState<Triple<String, String, String>?>(null, group.id, albums.map { it.id to it.info.files.firstOrNull()?.sha1 }) {
+        value = withContext(Dispatchers.IO) {
+            for (mod in albums.take(4)) {
+                val logical = mod.partFile()?.logical?.lowercase() ?: continue
+                val keys = try {
+                    amr.modParts(mod).flatMap { it.linked }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    continue
+                }
+                val own = keys.filter { group.id in keyStories(amr, logical, it) }
+                // A scene drawn for the story, before a background it has in common with others.
+                val key = own.firstOrNull { backgroundName(it.substringAfter(':'), logical) == null } ?: own.firstOrNull() ?: continue
+                return@withContext Triple(mod.id, logical, key)
+            }
+            null
+        }
+    }
+    val found = cover
+    if (found == null) ModThumbnail(lead, modifier, corner = 10.dp)
+    else PartThumbnail(found.first, found.second, found.third, modifier, corner = 10.dp)
 }
 
 /** Like an operator, one story exposes its mods directly. Shared files keep the same mod ID. */

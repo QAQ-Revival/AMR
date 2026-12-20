@@ -509,6 +509,20 @@ private fun ImageRow(viewer: BundleViewer, entry: ImageEntry) {
     }
 }
 
+private val numbers = Regex("""\d+""")
+
+/** Which of a name card's pictures [name] is: the card itself, its long or short strip, the panel beside a profile, or something else. */
+private fun cardPart(name: String): Int {
+    val n = name.lowercase()
+    return when {
+        n == "bg" -> 0
+        "long" in n -> 1
+        "short" in n -> 2
+        n.startsWith("sdk") -> 3
+        else -> 4
+    }
+}
+
 /** The stage an operator's default artwork is for, from its name: `_1` default, `_1+` elite 1, `_2` elite 2. */
 private val STAGE = Regex("^(?:illust_)?char_\\d+_[a-z0-9]+_(1\\+|1|2)$")
 
@@ -542,6 +556,21 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
         TextureGrid(viewer, images)
         return
     }
+    if (viewer.file.type == ContentTypes.NAMECARD) {
+        // A name card is one picture and the strips cut from it for each place it is shown.
+        val ordered = remember(images) { images.sortedWith(compareBy({ cardPart(it.name) }, { numbers.replace(it.name.lowercase()) { n -> n.value.padStart(4, '0') } })) }
+        val titles = ordered.map { image ->
+            when (cardPart(image.name)) {
+                0 -> stringResource(R.string.viewer_card_main)
+                1 -> stringResource(R.string.viewer_card_long)
+                2 -> stringResource(R.string.viewer_card_short)
+                3 -> stringResource(R.string.viewer_card_side)
+                else -> stringResource(R.string.viewer_image_label, 0).substringBefore('0').trim()
+            }
+        }
+        PreviewChoices(numberedLabels(titles), Modifier.padding(vertical = 8.dp)) { ImageRow(viewer, ordered[it]) }
+        return
+    }
     // 默认 / 精一 / 精二 only mean something in a default-look pack; story bundles use the same names.
     val stages = viewer.file.type == ContentTypes.ORIGINAL
     val ordered = remember(images) { images.sortedWith(compareBy({ (if (stages) stageOf(it.name) else null) ?: 3 }, { it.name.lowercase() })) }
@@ -555,7 +584,13 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
     }
     // Two pictures of one outfit get numbered rather than sharing a name.
     val shown = numberedLabels(labels)
-    PreviewChoices(shown, Modifier.padding(vertical = 8.dp)) { ImageRow(viewer, ordered[it]) }
+    // An album a mod changes in part opens on a picture it changes, the one its cover shows, and
+    // marks those: the first picture is often one the mod leaves as the game has it.
+    val changed = viewer.file.changed
+    fun touched(image: ImageEntry) = image.texture.color.pathId in changed || image.texture.alpha?.pathId?.let { it in changed } == true
+    val marked = if (changed.isEmpty() || ordered.all(::touched) || ordered.none(::touched)) shown
+        else shown.mapIndexed { i, label -> if (touched(ordered[i])) "• $label" else label }
+    PreviewChoices(marked, Modifier.padding(vertical = 8.dp), initial = ordered.indexOfFirst(::touched).coerceAtLeast(0)) { ImageRow(viewer, ordered[it]) }
 }
 
 @Composable

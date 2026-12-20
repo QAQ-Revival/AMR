@@ -142,7 +142,7 @@ private fun category(key: String): String = when (key.substringBefore(':')) {
 }
 
 /** The stories that show a part; a picture several stories share changes in all of them. */
-private fun keyStories(amr: AmrController, logical: String, key: String): List<String> = when (key.substringBefore(':')) {
+internal fun keyStories(amr: AmrController, logical: String, key: String): List<String> = when (key.substringBefore(':')) {
     BundleParts.CG -> amr.resources.pictureStories(key.substringAfter(':')).ifEmpty { amr.resources.storyIds(logical) }
     BundleParts.STORY -> amr.resources.storyIds(logical)
     else -> emptyList()
