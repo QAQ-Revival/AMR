@@ -450,6 +450,12 @@
     <string name="viewer_pick_hint">可選一個或多個 .ab 檔案，只讀取，不做改動。</string>
     <string name="viewer_loading">正在讀取…</string>
     <string name="viewer_show_all">展開全部</string>
+    <string name="viewer_card_main">主圖</string>
+    <string name="viewer_card_long">長版</string>
+    <string name="viewer_card_short">短版</string>
+    <string name="viewer_card_side">豎圖</string>
+    <string name="category_namecard">名片</string>
+    <string name="categories_switch">切換分類</string>
     <string name="viewer_failed">無法讀取</string>
     <string name="viewer_amiya_caster">術士</string>
     <string name="viewer_no_files">沒有可預覽的檔案</string>

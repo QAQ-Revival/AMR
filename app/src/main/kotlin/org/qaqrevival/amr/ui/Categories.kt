@@ -14,8 +14,9 @@ import org.qaqrevival.amr.library.ModFile
 enum class Category(@StringRes val label: Int, val types: Set<String>) {
     OPERATORS(R.string.category_operators, emptySet()),
     STORY(R.string.category_story, setOf(ContentTypes.STORY, ContentTypes.CG)),
+    NAMECARDS(R.string.category_namecard, setOf(ContentTypes.NAMECARD)),
+    INTERFACE(R.string.category_interface, setOf(ContentTypes.HOME, ContentTypes.AVATAR, ContentTypes.UI)),
     AUDIO(R.string.category_audio, setOf(ContentTypes.MUSIC, ContentTypes.SOUND)),
-    INTERFACE(R.string.category_interface, setOf(ContentTypes.HOME, ContentTypes.NAMECARD, ContentTypes.AVATAR, ContentTypes.UI)),
     OTHER(R.string.category_other, setOf(ContentTypes.CHIBI, ContentTypes.ENEMY, ContentTypes.EFFECT, ContentTypes.OTHER)),
 }
 

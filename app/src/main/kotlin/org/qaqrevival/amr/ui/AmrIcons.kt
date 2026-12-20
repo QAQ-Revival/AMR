@@ -23,6 +23,14 @@ object AmrIcons {
         }.build()
     }
 
+    /** Two straight arrows past each other: what it sits beside can be exchanged for another. */
+    val Swap: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
+        ImageVector.Builder("AmrSwap", 24.dp, 24.dp, 24f, 24f).apply {
+            line { moveTo(4f, 9f); lineTo(20f, 9f); moveTo(16f, 5f); lineTo(20f, 9f) }
+            line { moveTo(20f, 15f); lineTo(4f, 15f); moveTo(8f, 19f); lineTo(4f, 15f) }
+        }.build()
+    }
+
     private fun ImageVector.Builder.line(alpha: Float = 1f, width: Float = 1.8f, block: PathBuilder.() -> Unit) {
         path(
             stroke = SolidColor(Color.Black),

@@ -63,7 +63,6 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
-import top.yukonga.miuix.kmp.icon.symbol.Tags
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
@@ -88,13 +87,13 @@ fun CategoriesPage() {
         Category.entries.associateWith { categoryCount(mods, it, ids, amr.resources) }
     }
     var category by rememberSaveable { mutableStateOf(Category.OPERATORS) }
-    val shown = remember(counts) { Category.entries.filter { it == Category.OPERATORS || counts.getValue(it).subjects > 0 } }
-    val current = if (category in shown) category else Category.OPERATORS
-    // The categories are changed from the top bar, which keeps the filters to one row.
-    val switch = if (shown.size > 1) {
+    // Every category is offered, also one without a mod yet: the list says what kinds there are.
+    val shown = Category.entries
+    val current = category
+    // The categories are changed from the title itself, which keeps the filters to one row.
+    val switch = run {
         PageSwitch(
-            MiuixIcons.Symbol.Tags,
-            stringResource(R.string.tab_categories),
+            stringResource(R.string.categories_switch),
             shown.map { c ->
                 val count = counts.getValue(c).let {
                     val label = when (c) {
@@ -107,8 +106,6 @@ fun CategoriesPage() {
                 DropdownItem(text = stringResource(c.label), selected = c == current, summary = count, onClick = { category = c })
             },
         )
-    } else {
-        null
     }
     // Each category starts at the top instead of inheriting another category's collapsed title.
     key(current) {

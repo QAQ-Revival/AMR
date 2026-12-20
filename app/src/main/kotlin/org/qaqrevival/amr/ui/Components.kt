@@ -4,6 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -58,6 +69,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -138,8 +150,12 @@ fun <T : Any> rememberLast(value: T?): T? {
 /** A search a page offers from its top bar: [results] lists what matches the typed query. */
 class PageSearch(val hint: String, val results: LazyListScope.(query: String) -> Unit)
 
-/** A button in the top bar that lists other views of the page (its [items], the current one selected) to change to. */
-class PageSwitch(val icon: VariableSymbol, val label: String, val items: List<DropdownItem>)
+/**
+ * Other views of the page to change to (its [items], the current one selected). The page's title
+ * is what changes them: it carries two arrows and opens the list when tapped. [label] says so to
+ * a screen reader.
+ */
+class PageSwitch(val label: String, val items: List<DropdownItem>)
 
 /**
  * Page with a collapsing glass top bar. [body] gets the content padding and the modifier that
@@ -176,8 +192,6 @@ fun PageScaffold(
     val barAlpha = rememberGlassSearchBarAlpha(searching)
     var menuOpen by remember { mutableStateOf(false) }
     val menuAnchor = rememberGlassPopupAnchor()
-    var switchOpen by remember { mutableStateOf(false) }
-    val switchAnchor = rememberGlassPopupAnchor()
     val moreIcon = symbol(MiuixIcons.Symbol.More)
     val moreLabel = stringResource(R.string.action_more)
     if (main) {
@@ -193,6 +207,8 @@ fun PageScaffold(
             topBar = {
                 GlassTopAppBar(
                     title = title,
+                    // With views to change to, the large title is drawn by [TitleSwitch] in the same place.
+                    largeTitle = if (switch != null) "" else title,
                     subtitle = subtitle,
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
@@ -205,14 +221,6 @@ fun PageScaffold(
                     },
                     actions = {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (switch != null) {
-                                GlassIconButton(
-                                    onClick = { switchOpen = true },
-                                    modifier = Modifier.glassPopupAnchor(switchAnchor, GlassTopAppBarDefaults.ButtonSize / 2),
-                                ) {
-                                    Icon(symbol(switch.icon), contentDescription = switch.label, tint = MiuixTheme.colorScheme.onBackground, modifier = Modifier.glassPopupAnchorContent(switchAnchor))
-                                }
-                            }
                             if (search != null) TopBarButton(MiuixIcons.Symbol.Search, stringResource(R.string.action_search)) { searching = true }
                             actions()
                             if (menu.isNotEmpty()) {
@@ -248,14 +256,9 @@ fun PageScaffold(
             CompositionLocalProvider(LocalPageBackdrop provides backdrop) { key(scrollKey) { body(content, scrolling) } }
         }
         if (switch != null) {
-            GlassIconDropdownMenu(
-                show = switchOpen,
-                onDismissRequest = { switchOpen = false },
-                anchor = switchAnchor,
-                anchorContent = { Icon(symbol(switch.icon), contentDescription = null, tint = MiuixTheme.colorScheme.onBackground) },
-                entries = listOf(DropdownEntry(switch.items)),
-                backdrop = backdrop,
-                collapseOnSelection = true,
+            TitleSwitch(
+                title, switch, scrollBehavior, startAlignedTitle, subtitle.isNotEmpty(),
+                Modifier.glassSearchBarTransition(searching, blurEnabled = backdrop != null) { barAlpha.value },
             )
         }
         if (menu.isNotEmpty()) {
@@ -292,6 +295,66 @@ fun PageScaffold(
                     search.results(this, query)
                 }
             }
+        }
+    }
+}
+
+/**
+ * The large title of a page whose views can be changed, with two arrows after it: the whole of it
+ * is the button that lists them. It lies where the bar has its large title, moves and fades with
+ * it as the page scrolls, and leaves the collapsed bar a strip in the middle to tap instead.
+ */
+@Composable
+private fun BoxScope.TitleSwitch(
+    title: String, switch: PageSwitch, behavior: ScrollBehavior, startAligned: Boolean, subtitled: Boolean, modifier: Modifier,
+) {
+    var open by remember { mutableStateOf(false) }
+    val state = behavior.state
+    val large by remember(state) { derivedStateOf { state.collapsedFraction * 3f < 1f } }
+    val list: @Composable () -> Unit = {
+        WindowListPopup(show = open, alignment = PopupPositionProvider.Align.Start, onDismissRequest = { open = false }) {
+            ListPopupColumn {
+                switch.items.forEachIndexed { index, item ->
+                    DropdownImpl(item = item, optionSize = switch.items.size, isSelected = item.selected, index = index, onSelectedIndexChange = {
+                        open = false
+                        item.onClick?.invoke()
+                    })
+                }
+            }
+        }
+    }
+    val insets = Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+    Box(
+        modifier.align(Alignment.TopStart).then(insets)
+            // Where the bar puts its large title, and how it lets it go.
+            .padding(top = 52.dp, start = 26.dp, end = 26.dp)
+            .offset { IntOffset(0, state.heightOffset.roundToInt()) }
+            .graphicsLayer { alpha = 1f - (state.collapsedFraction * 3f).coerceIn(0f, 1f) },
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = large, onClickLabel = switch.label, role = Role.Button) { open = true },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, color = MiuixTheme.colorScheme.onSurface, fontSize = MiuixTheme.textStyles.title1.fontSize, fontWeight = FontWeight.Normal, maxLines = 1)
+            Icon(AmrIcons.Swap, contentDescription = switch.label, tint = MiuixTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, end = 4.dp).size(26.dp))
+        }
+        if (large) list()
+    }
+    if (!large) {
+        // The bar draws its small title itself: at the start on a tab page, else in the middle.
+        val small = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.Medium)
+        val measurer = rememberTextMeasurer()
+        val width = with(LocalDensity.current) { remember(title, small) { measurer.measure(title, small, maxLines = 1).size.width }.toDp() }
+        Row(
+            modifier.align(if (startAligned) Alignment.TopStart else Alignment.TopCenter).then(insets)
+                .padding(start = if (startAligned) 12.dp else 0.dp).height(52.dp)
+                .clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = switch.label, role = Role.Button) { open = true },
+            verticalAlignment = if (subtitled) Alignment.Top else Alignment.CenterVertically,
+        ) {
+            // Room for the title, then the arrows where it ends.
+            Spacer(Modifier.width(width + if (startAligned) 14.dp + 6.dp else 0.dp))
+            if (startAligned) Icon(AmrIcons.Swap, contentDescription = switch.label, tint = MiuixTheme.colorScheme.primary, modifier = Modifier.padding(top = if (subtitled) 9.dp else 0.dp, end = 6.dp).size(20.dp))
+            list()
         }
     }
 }
@@ -358,7 +421,7 @@ fun PageChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, ic
  * @param rule sets it apart from tabs before it.
  */
 @Composable
-fun PageToggle(label: String, onClick: () -> Unit, icon: VariableSymbol, modifier: Modifier = Modifier, rule: Boolean = true) {
+fun PageToggle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector = AmrIcons.Swap, rule: Boolean = true) {
     val scheme = MiuixTheme.colorScheme
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (rule) Box(Modifier.padding(end = 6.dp).width(1.dp).height(18.dp).background(scheme.dividerLine))
@@ -367,7 +430,7 @@ fun PageToggle(label: String, onClick: () -> Unit, icon: VariableSymbol, modifie
                 .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(symbol(icon), contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = scheme.primary, maxLines = 1)
         }

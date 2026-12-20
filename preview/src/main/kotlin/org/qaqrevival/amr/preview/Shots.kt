@@ -374,7 +374,7 @@ object Shots {
             snap("operators-filter-reset-before")
             tap(128, 70)
         },
-        Shot("stories", tab = MainTab.OPERATORS) { tap(325, 26); tap(250, 100) },
+        Shot("stories", tab = MainTab.OPERATORS) { tap(70, 76); tap(120, 208) },
         Shot("story-mixed", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }),
         Shot("story-rogue", routes = listOf(Route.Story("rogue_6")), prepare = { it.setByPart(false) }),
         Shot("story-links", pick = { c -> listOf(Route.Mod(c.mods.value.first { "char_1013_chen2" in it.info.characters && "story" in it.info.tags }.id)) }),
@@ -397,15 +397,15 @@ object Shots {
         Shot("story-single", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "rogue" }.id)) }) {
             tap(180, 498)
         },
-        Shot("categories-menu", tab = MainTab.OPERATORS) { tap(325, 26) },
+        Shot("categories-menu", tab = MainTab.OPERATORS) { tap(70, 76) },
         Shot("categories-other-after-scroll", tab = MainTab.OPERATORS) {
-            tap(325, 26)
-            tap(250, 100)
+            tap(70, 76)
+            tap(120, 208)
             scroll(300)
             snap("categories-story-scrolled")
-            tap(325, 26)
-            tap(250, 280)
-            scroll(600)
+            // Collapsed, the small title opens the list as the large one does.
+            tap(40, 20)
+            snap("categories-menu-collapsed")
         },
         Shot("professions-menu", tab = MainTab.OPERATORS) { tap(350, 130) },
         Shot("operators-filter-edge", tab = MainTab.OPERATORS) { swipe(245, 130, 40, 130) },

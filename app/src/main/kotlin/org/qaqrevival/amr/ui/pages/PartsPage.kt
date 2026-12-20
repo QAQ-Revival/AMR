@@ -105,7 +105,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Replace
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
@@ -123,7 +122,7 @@ internal fun PartModeRow(tabs: List<String>, selected: Int, onSelect: (Int) -> U
         else Spacer(Modifier.weight(1f))
         if (parts != null) PageToggle(
             stringResource(if (parts) R.string.parts_by else R.string.parts_whole), { onMode(!parts) },
-            icon = MiuixIcons.Symbol.Replace, modifier = Modifier.padding(start = 2.dp, end = 12.dp), rule = tabs.size > 1,
+            modifier = Modifier.padding(start = 2.dp, end = 12.dp), rule = tabs.size > 1,
         )
     }
 }
