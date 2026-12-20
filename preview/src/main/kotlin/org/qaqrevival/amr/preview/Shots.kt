@@ -414,7 +414,13 @@ object Shots {
             settle(3000)
             snap("categories-namecards-list")
         },
-        Shot("subject-original", routes = listOf(Route.Subject("arts/ui/namecardskin/[uc]nc_as2024_dreamer.ab"))) { settle(3000) },
+        Shot("subject-original", routes = listOf(Route.Subject("arts/ui/namecardskin/[uc]nc_as2024_dreamer.ab"))) {
+            settle(3000)
+            // The place a strip is for is picked above the picture, which of its strips below.
+            tap(105, 296)
+            settle(1500)
+            snap("subject-card-strips")
+        },
         // Every story the game has, and one nothing was made for yet opened on what the game has of it.
         Shot("stories-all", tab = MainTab.OPERATORS) {
             tap(70, 76)

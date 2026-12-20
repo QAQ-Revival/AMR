@@ -557,10 +557,14 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
         return
     }
     if (viewer.file.type == ContentTypes.NAMECARD) {
-        // A name card is one picture and the strips cut from it for each place it is shown.
-        val ordered = remember(images) { images.sortedWith(compareBy({ cardPart(it.name) }, { numbers.replace(it.name.lowercase()) { n -> n.value.padStart(4, '0') } })) }
-        val titles = ordered.map { image ->
-            when (cardPart(image.name)) {
+        // A name card is one picture and the strips cut from it for each place it is shown. The
+        // place is picked above the picture and which of its strips below, as a portrait's
+        // expressions are: five strips of three kinds in one row say little.
+        val groups = remember(images) {
+            images.sortedBy { numbers.replace(it.name.lowercase()) { n -> n.value.padStart(4, '0') } }.groupBy { cardPart(it.name) }.toSortedMap().values.toList()
+        }
+        val titles = groups.map { group ->
+            when (cardPart(group.first().name)) {
                 0 -> stringResource(R.string.viewer_card_main)
                 1 -> stringResource(R.string.viewer_card_long)
                 2 -> stringResource(R.string.viewer_card_short)
@@ -568,7 +572,10 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
                 else -> stringResource(R.string.viewer_image_label, 0).substringBefore('0').trim()
             }
         }
-        PreviewChoices(numberedLabels(titles), Modifier.padding(vertical = 8.dp)) { ImageRow(viewer, ordered[it]) }
+        PreviewChoices(titles, Modifier.padding(vertical = 8.dp)) { kind ->
+            val group = groups[kind]
+            PreviewChoices(group.indices.map { "${titles[kind]} ${it + 1}" }, tabsBelow = true) { ImageRow(viewer, group[it]) }
+        }
         return
     }
     // 默认 / 精一 / 精二 only mean something in a default-look pack; story bundles use the same names.
