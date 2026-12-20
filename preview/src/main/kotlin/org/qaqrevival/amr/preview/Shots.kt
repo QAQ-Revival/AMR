@@ -243,6 +243,15 @@ object Shots {
         c.applied.value = SampleData.applied(c.mods.value)
     }
 
+    /** [partsSample] with both packs for the default look switched on whole: every part of it is contested. */
+    private fun partsConflict(c: FakeController) {
+        partsSample(c)
+        c.mods.value = c.mods.value.mapIndexed { i, mod ->
+            if (i == 1) mod.copy(state = org.qaqrevival.amr.library.ModState(enabled = true, priority = 5)) else mod
+        }
+        c.applied.value = SampleData.applied(c.mods.value)
+    }
+
     private fun angelSample(controller: FakeController, dynamic: Boolean) {
         val logical = if (dynamic) "arts/dynchars/char_1041_angel2_iteration#6.ab" else "skinpack/char_1041_angel2.ab"
         val id = if (dynamic) "sample-angel-dynamic" else "sample-angel-skin"
@@ -417,6 +426,24 @@ object Shots {
         },
         // A part no mod changes opens all the same, on the game's own.
         Shot("parts-original", routes = listOf(Route.Part("skinpack/char_1014_nearl2.ab", "battle:char_1014_nearl2_epoque#17"))) { settle(3000) },
+        Shot("parts-conflict", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsConflict) {
+            settle(2500)
+            snap("parts-conflict-list")
+            tap(362, 361)
+            settle(1500)
+            snap("parts-conflict-sheet")
+            // Keeps the older pack for the first part only and saves: that part alone changes hands.
+            tap(350, 274)
+            tap(379, 132)
+            settle(800)
+            val id = "char_1012_skadi2"
+            val list = controller.mods.value
+            check(list[0].state.parts == setOf("art:${id}_1")) { "${list[0].state}" }
+            check(list[1].state.parts == setOf("art:${id}_2", "battle:$id", "base:$id")) { "${list[1].state}" }
+        },
+        Shot("parts-conflict-page", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "battle:char_1012_skadi2")), prepare = ::partsConflict) {
+            settle(3000)
+        },
         Shot("parts-toggle", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) {
             settle(1500)
             tap(360, 116)

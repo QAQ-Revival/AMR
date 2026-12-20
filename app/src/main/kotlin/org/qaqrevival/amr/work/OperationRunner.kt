@@ -139,8 +139,14 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     val mods = graph.library.mods.value
                     val indexed = mods.associateBy { it.id }
                     val paths = changes.mapValues { (id, change) ->
-                        val file = indexed[id]?.partFile()
-                        check(file != null && file.sha1 == change.fileSha1) { t(R.string.parts_refresh) }
+                        val mod = indexed[id]
+                        val file = mod?.partFile()
+                        check(mod != null && file != null && file.sha1 == change.fileSha1) { t(R.string.parts_refresh) }
+                        // Worked out before another switch of this mod landed: applying it would undo that switch.
+                        if (change.from != null) {
+                            val now = if (!mod.enabled) emptySet() else mod.state.parts ?: graph.parts.options(mod).flatMapTo(hashSetOf()) { it.linked }
+                            check(now == change.from) { t(R.string.parts_stale) }
+                        }
                         file.logical!!.lowercase()
                     }
                     val top = (mods.maxOfOrNull { it.state.priority } ?: 0) + 1
@@ -155,11 +161,21 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     prepare(session)
                     val report = graph.engine.sync(session, enabled, progress = progress, targets = paths.values.toSet())
                     val accepted = projected.filter { it.id in changes && paths[it.id] !in report.rejected }
+                    // A switch made while the files were written stands: this one is not laid over it,
+                    // and the files are brought in line with it right after.
+                    fun switches(state: org.qaqrevival.amr.library.ModState) = Triple(state.enabled, state.parts, state.priority)
+                    val overtaken = hashSetOf<String>()
                     if (accepted.isNotEmpty()) graph.library.setStates(accepted.associate { mod ->
                         mod.id to { state: org.qaqrevival.amr.library.ModState ->
-                            state.copy(enabled = mod.enabled, parts = mod.state.parts, priority = mod.state.priority)
+                            if (indexed[mod.id]?.let { switches(it.state) } == switches(state)) {
+                                state.copy(enabled = mod.enabled, parts = mod.state.parts, priority = mod.state.priority)
+                            } else {
+                                paths[mod.id]?.let { overtaken += it }
+                                state
+                            }
                         }
                     })
+                    if (overtaken.isNotEmpty()) applyQueue.request(overtaken)
                     _update.value = graph.engine.check(session, graph.library.enabledInOrder(), report.targets, _update.value)
                     report
                 }
@@ -273,23 +289,34 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
+    /**
+     * Takes mods out of the game's files and then out of the library, in the one turn every
+     * operation takes: nothing can lay them back in between, and a deletion that cannot reach the
+     * game leaves the mods as they were rather than files changed by mods that no longer exist.
+     */
     fun delete(ids: Collection<String>) {
         scope.launch {
             val title = t(R.string.op_delete)
-            val wasEnabled = graph.library.mods.value.any { it.id in ids && it.enabled }
+            val gone = ids.toSet()
             runCatching {
-                if (wasEnabled) {
-                    graph.library.setStates(ids.associateWith { { s: org.qaqrevival.amr.library.ModState -> s.copy(enabled = false) } })
-                    exclusive(title) { progress ->
+                exclusive(title) { progress ->
+                    val mods = graph.library.mods.value.filter { it.id in gone }
+                    val files = mods.flatMap { mod -> mod.info.files.mapNotNull { it.logical?.lowercase() } }.toSet()
+                    // Also a mod switched off whose files have not been put back yet. With the game
+                    // gone from the device there are no files of its to keep right.
+                    val server = graph.games.selectedServer()
+                    val laid = GameInstalls.find(context, server) != null && (mods.any { it.enabled } ||
+                        graph.engine.appliedState(server).bundles.values.any { record -> record.layers.any { it.substringBefore(':') in gone } })
+                    if (laid) {
                         val session = graph.games.session()
                         prepare(session)
-                        graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress)
+                        val staying = graph.library.enabledInOrder().filter { it.id !in gone }
+                        graph.engine.sync(session, staying, progress = progress, targets = files.takeIf { it.isNotEmpty() })
                     }
+                    graph.library.delete(ids)
+                    // What the last check said about these mods went with them.
+                    _update.value = _update.value?.let { it.copy(affectedMods = it.affectedMods - gone, absent = it.absent - gone) }
                 }
-                graph.library.delete(ids)
-                // What the last check said about these mods went with them.
-                val gone = ids.toSet()
-                _update.value = _update.value?.let { it.copy(affectedMods = it.affectedMods - gone, absent = it.absent - gone) }
             }.onSuccess { emit(OperationResult(title, q(R.plurals.deleted_mods, ids.size), true)) }
                 .onFailure { failure(title, it) }
         }

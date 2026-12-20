@@ -49,6 +49,7 @@ import org.qaqrevival.amr.library.PartOption
 import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.PartSlot
 import org.qaqrevival.amr.library.PartVersion
+import org.qaqrevival.amr.library.keepChanges
 import org.qaqrevival.amr.library.partChanges
 import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.library.partOutfit
@@ -58,6 +59,8 @@ import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrController
 import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.AmrSheet
+import org.qaqrevival.amr.ui.ConflictTags
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.InlineAction
@@ -73,7 +76,9 @@ import org.qaqrevival.amr.ui.StatusTag
 import org.qaqrevival.amr.ui.StoryActions
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.UNASSIGNED
+import org.qaqrevival.amr.ui.backgroundName
 import org.qaqrevival.amr.ui.cardSegment
+import org.qaqrevival.amr.ui.conflictHighlight
 import org.qaqrevival.amr.ui.dateTime
 import org.qaqrevival.amr.ui.listSeparator
 import org.qaqrevival.amr.ui.operatorName
@@ -144,15 +149,28 @@ private fun keyStories(amr: AmrController, logical: String, key: String): List<S
     else -> emptyList()
 }
 
+/** Story backgrounds are pictures too, listed apart from the scenes that are drawn for a story. */
+private const val SCENES = "scenes"
+
+private fun PartSlot.isBackground(): Boolean = kind == BundleParts.CG && backgroundName(subject, logical) != null
+
 @Composable
-internal fun partLabel(key: String): String {
+private fun sectionLabel(section: PartSection): String = when (section.key) {
+    SCENES -> stringResource(R.string.content_scene)
+    in categories -> stringResource(ContentTypes.label(section.key))
+    else -> outfitName(section.key)
+}
+
+/** @param logical the bundle the part is in, where a picture's folder says what it is. */
+@Composable
+internal fun partLabel(key: String, logical: String? = null): String {
     val id = key.substringAfter(':')
     return when (key.substringBefore(':')) {
         BundleParts.BATTLE -> stringResource(R.string.parts_battle)
         BundleParts.BASE -> stringResource(R.string.parts_base)
         BundleParts.DYNAMIC -> stringResource(R.string.content_dynamic)
         BundleParts.STORY -> resourceName("avg/characters/$id.ab")
-        BundleParts.CG -> resourceName("avg/images/$id.ab")
+        BundleParts.CG -> resourceName((logical?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() } ?: "avg/images") + "/$id.ab")
         else -> {
             val stage = when (id.substringAfterLast('_')) {
                 "1" -> R.string.viewer_stage_default
@@ -198,6 +216,8 @@ internal class PartSection(val key: String, val category: String, val slots: Lis
  */
 internal class PartsModel(val versions: List<PartVersion>, val sections: List<PartSection>, val covered: Set<String>) {
     val types: Set<String> = sections.mapTo(hashSetOf()) { it.category }
+    /** Parts with several versions in use at once. */
+    val conflicts: List<PartSlot> = sections.flatMap { section -> section.slots.filter { it.conflicting } }
     fun shown(type: String?): List<PartSection> = if (type == null) sections else sections.filter { it.category == type }
 }
 
@@ -266,9 +286,16 @@ internal fun rememberParts(mods: List<LibraryMod>, storyId: String? = null, game
         }
         val known = offered.mapTo(hashSetOf()) { PartRef(it.logical, it.key) }
         val slots = offered + own.filter { it !in known }.map { PartSlot(it.logical, it.key, emptyList()) }
-        val grouped = slots.groupBy { if (it.kind in outfitKinds) outfitKey(amr, partOutfit(it.key)) else category(it.key) }
-        val outfits = outfitOrder(amr, grouped.keys.filter { it !in categories })
-        val sections = (outfits + categories.filter { it in grouped }).map { key ->
+        val grouped = slots.groupBy {
+            when {
+                it.kind in outfitKinds -> outfitKey(amr, partOutfit(it.key))
+                it.isBackground() -> SCENES
+                else -> category(it.key)
+            }
+        }
+        val kinds = categories.flatMap { if (it == ContentTypes.CG) listOf(it, SCENES) else listOf(it) }
+        val outfits = outfitOrder(amr, grouped.keys.filter { it !in kinds })
+        val sections = (outfits + kinds.filter { it in grouped }).map { key ->
             val list = grouped.getValue(key).sortedWith(compareBy({ outfitKinds.indexOf(it.kind) }, { sortPart(it.subject) }, { it.logical }))
             PartSection(key, category(list.first().key), list)
         }.sortedBy { categories.indexOf(it.category) }
@@ -362,6 +389,7 @@ private fun Chevron() {
  */
 internal fun LazyListScope.partSections(parts: PartsModel, type: String?) {
     val sections = parts.shown(type)
+    if (parts.conflicts.isNotEmpty()) item("part-conflicts") { ConflictNotice(parts) }
     for (section in sections) {
         item("part-header:${section.key}") { PartHeader(parts, section) }
         items(section.slots.size, key = { "part:${section.slots[it].logical}|${section.slots[it].key}" }) { i ->
@@ -370,23 +398,23 @@ internal fun LazyListScope.partSections(parts: PartsModel, type: String?) {
             val amr = LocalAmr.current
             val applied by amr.applied.collectAsState()
             val update by amr.update.collectAsState()
-            val selected = slot.selected
-            val current = selected.lastOrNull()
+            val current = slot.effective
             Row(
-                Modifier.cardSegment(i, section.slots.size).clickable { navigator.push(Route.Part(slot.logical, slot.key)) }
+                Modifier.cardSegment(i, section.slots.size).conflictHighlight(slot.conflicting)
+                    .clickable { navigator.push(Route.Part(slot.logical, slot.key)) }
                     .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PartThumbnail(current?.mod?.id, slot.logical, slot.key, Modifier.size(56.dp))
                 Spacer(Modifier.width(12.dp))
                 PartLine(
-                    partLabel(slot.key),
+                    partLabel(slot.key, slot.logical),
                     current?.let { versionName(it.mod, slot.offers) }
                         ?: stringResource(if (slot.offers.isEmpty()) R.string.parts_none else R.string.parts_original),
                     accent = current != null, modifier = Modifier.weight(1f),
                 ) {
                     val status = current?.let { statusOf(it.mod, applied, update) }
-                    if (selected.size > 1) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
+                    if (slot.conflicting) Tag(stringResource(R.string.mod_conflict_tag), color = AmrColors.Danger)
                     else if (status?.needsAttention == true) StatusTag(status)
                 }
                 if (slot.offers.isNotEmpty()) Text(
@@ -406,7 +434,7 @@ private fun PartHeader(parts: PartsModel, section: PartSection) {
     val amr = LocalAmr.current
     val actions = LocalStoryActions.current
     val busy by amr.progress.collectAsState()
-    val label = if (section.key in categories) stringResource(ContentTypes.label(section.key)) else outfitName(section.key)
+    val label = sectionLabel(section)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MiuixTheme.textStyles.subtitle, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.weight(1f))
         val changed = section.slots.filter { it.selected.isNotEmpty() }
@@ -415,6 +443,95 @@ private fun PartHeader(parts: PartsModel, section: PartSection) {
             { apply(amr, actions, changed, restoreChanges(parts.versions, changed)) },
             enabled = changed.isNotEmpty() && busy == null,
         )
+    }
+}
+
+// ---- parts several mods are on for ---------------------------------------------------------------
+
+/** Says how many parts have several mods on at once, and opens the sheet that settles them. */
+@Composable
+private fun ConflictNotice(parts: PartsModel) {
+    var resolving by remember { mutableStateOf(false) }
+    Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().conflictHighlight(true).padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.parts_conflict_count, parts.conflicts.size),
+                style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f),
+            )
+            InlineAction(stringResource(R.string.parts_resolve), { resolving = true }, tone = ActionTone.Danger)
+        }
+    }
+    PartConflictSheet(resolving, parts.versions, parts.conflicts) { resolving = false }
+}
+
+/** The versions of the bundles at [files], and of them the parts several mods are on for; null while read. */
+@Composable
+internal fun rememberPartConflicts(files: Collection<String>): Pair<List<PartVersion>, List<PartSlot>>? {
+    val paths = remember(files) { files.mapTo(hashSetOf()) { it.lowercase() } }
+    val loaded = rememberVersions(paths)
+    return remember(loaded) { loaded?.let { parts -> parts.versions to partSlots(parts.versions).filter { it.conflicting } } }
+}
+
+/**
+ * The parts several mods are on for, each with those mods to pick one from. Unlike the sheet for
+ * whole mods, the ones not picked stay on for their other parts and only give this one up.
+ * Nothing changes until it is saved.
+ */
+@Composable
+internal fun PartConflictSheet(show: Boolean, versions: List<PartVersion>, slots: List<PartSlot>, onDismiss: () -> Unit) {
+    val amr = LocalAmr.current
+    val actions = LocalStoryActions.current
+    val busy by amr.progress.collectAsState()
+    // One keeper a part: to begin with, the one that shows now.
+    val keep = remember(show, slots.map { it.logical to it.key }) {
+        androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+            for (slot in slots) slot.effective?.let { put("${slot.logical}|${slot.key}", it.mod.id) }
+        }
+    }
+    AmrSheet(
+        show = show,
+        title = stringResource(R.string.parts_conflict),
+        onDismissRequest = onDismiss,
+        confirm = stringResource(R.string.action_save),
+        // What is being written now may be one of these mods; the choice is made from where that leaves them.
+        confirmEnabled = busy == null,
+        onConfirm = {
+            val chosen = slots.mapNotNull { slot -> slot.selected.firstOrNull { it.mod.id == keep["${slot.logical}|${slot.key}"] } }
+            apply(amr, actions, slots, keepChanges(versions, chosen))
+            onDismiss()
+        },
+    ) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            item("summary") {
+                Text(
+                    stringResource(R.string.parts_conflict_summary),
+                    style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp),
+                )
+            }
+            items(slots, key = { "${it.logical}|${it.key}" }) { slot ->
+                val id = "${slot.logical}|${slot.key}"
+                Footnote(listOf(partOwner(slot.logical, slot.key), partLabel(slot.key, slot.logical)).filter { it.isNotEmpty() }.distinct().joinToString(" · "), Modifier.padding(top = 6.dp))
+                Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
+                    for (version in slot.selected) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            PartThumbnail(version.mod.id, slot.logical, slot.key, Modifier.size(44.dp), corner = 10.dp)
+                            Spacer(Modifier.width(10.dp))
+                            PartLine(
+                                versionName(version.mod, slot.selected),
+                                listOfNotNull(version.mod.info.author.takeIf { it.isNotBlank() }, dateTime(version.mod.info.importedAt)).joinToString(" · "),
+                                accent = false, modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Switch(checked = keep[id] == version.mod.id, onCheckedChange = { on -> if (on) keep[id] = version.mod.id })
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -436,7 +553,7 @@ internal fun ModParts(mod: LibraryMod) {
     if (count == 0) return
     for (section in parts.sections) {
         val heading = stringResource(R.string.parts_section)
-        val label = if (section.key in categories) stringResource(ContentTypes.label(section.key)) else outfitName(section.key)
+        val label = sectionLabel(section)
         Section(if (parts.sections.size == 1) heading else "$heading · $label") {
             for (slot in section.slots) {
                 val mine = slot.offers.firstOrNull { it.mod.id == mod.id } ?: continue
@@ -450,7 +567,7 @@ internal fun ModParts(mod: LibraryMod) {
                     PartThumbnail(mod.id, slot.logical, slot.key, Modifier.size(56.dp))
                     Spacer(Modifier.width(12.dp))
                     PartLine(
-                        partLabel(slot.key),
+                        partLabel(slot.key, slot.logical),
                         if (used) stringResource(R.string.parts_in_use)
                         else stringResource(R.string.parts_current, other?.let { versionName(it.mod, slot.offers) } ?: stringResource(R.string.parts_original)),
                         accent = used, modifier = Modifier.weight(1f),
@@ -497,7 +614,7 @@ fun PartPage(logical: String, key: String) {
 
     FullscreenHost {
         CompositionLocalProvider(LocalViewerCache provides cache) {
-            PageScaffold(title = partLabel(key), subtitle = partOwner(path, key), onBack = { navigator.pop() }) { padding, modifier ->
+            PageScaffold(title = partLabel(key, path), subtitle = partOwner(path, key), onBack = { navigator.pop() }) { padding, modifier ->
                 LazyColumn(modifier = modifier, contentPadding = padding) {
                     if (loaded == null || slot == null) {
                         item { Footnote(stringResource(R.string.viewer_loading)) }
@@ -505,6 +622,15 @@ fun PartPage(logical: String, key: String) {
                     }
                     val selected = slot.selected
                     val versions = loaded.versions
+                    val conflict = slot.conflicting
+                    val showing = slot.effective
+                    if (conflict) item("conflict") {
+                        Text(
+                            stringResource(R.string.parts_conflict_hint, selected.size),
+                            style = MiuixTheme.textStyles.footnote1, color = AmrColors.Danger,
+                            modifier = Modifier.padding(horizontal = 28.dp).padding(bottom = AmrDimens.Gap),
+                        )
+                    }
                     val original: LazyListScope.() -> Unit = {
                         item("original") {
                             // Going back to the game's own takes along what the version in use shares with other parts.
@@ -527,14 +653,14 @@ fun PartPage(logical: String, key: String) {
                                 title = versionName(version.mod, slot.offers),
                                 summary = listOfNotNull(version.mod.info.author.takeIf { it.isNotBlank() }, dateTime(version.mod.info.importedAt)).joinToString(" · "),
                                 used = used,
+                                // Of several in use, any can be made the only one; the others give this part up.
+                                contested = used && conflict,
+                                showing = version === showing,
                                 enabled = busy == null,
                                 note = linkedNote(version.part.linked - key),
                                 onUse = { apply(amr, actions, listOf(slot), partChanges(versions, version, true)) },
                                 onOpen = { navigator.push(Route.Mod(version.mod.id)) },
-                                tags = {
-                                    if (used && selected.size > 1) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
-                                    if (status?.needsAttention == true) StatusTag(status)
-                                },
+                                tags = { if (status?.needsAttention == true && !conflict) StatusTag(status) },
                             ) { PartPreview(ViewerTarget.mod(version.mod.id), setOf(key)) }
                         }
                     }
@@ -564,6 +690,8 @@ private fun VersionCard(
     summary: String,
     used: Boolean,
     enabled: Boolean,
+    contested: Boolean = false,
+    showing: Boolean = false,
     note: String?,
     onUse: () -> Unit,
     onOpen: (() -> Unit)? = null,
@@ -571,14 +699,20 @@ private fun VersionCard(
     preview: @Composable () -> Unit,
 ) {
     Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
-        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().conflictHighlight(contested).padding(start = 16.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             PartLine(
                 title, summary, accent = false, opens = onOpen != null, tags = tags,
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(enabled = onOpen != null) { onOpen?.invoke() }.padding(vertical = 6.dp),
             )
             Spacer(Modifier.width(8.dp))
-            if (used) Tag(stringResource(R.string.parts_in_use), Modifier.padding(end = 4.dp), color = AmrColors.Success)
-            else InlineAction(stringResource(R.string.parts_use), onUse, enabled = enabled, tone = ActionTone.Primary)
+            when {
+                contested -> {
+                    ConflictTags(conflict = true, active = showing)
+                    InlineAction(stringResource(R.string.parts_keep), onUse, Modifier.padding(start = 6.dp), enabled = enabled, tone = ActionTone.Primary)
+                }
+                used -> Tag(stringResource(R.string.parts_in_use), Modifier.padding(end = 4.dp), color = AmrColors.Success)
+                else -> InlineAction(stringResource(R.string.parts_use), onUse, enabled = enabled, tone = ActionTone.Primary)
+            }
         }
         preview()
         if (note != null) {

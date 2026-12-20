@@ -56,6 +56,22 @@ class PartSelectionTest {
     }
 
     @Test
+    fun ofSeveralInUseTheLastLaidOnShowsAndKeepingOneLeavesTheOthersTheirOtherParts() {
+        val first = mod("a", ModState(enabled = true, priority = 1))
+        val second = mod("b", ModState(enabled = true, priority = 2))
+        val versions = listOf(art, battle, base).flatMap { key -> listOf(PartVersion(first, PartOption(key), all), PartVersion(second, PartOption(key), all)) }
+        val slots = partSlots(versions)
+        assertTrue(slots.all { it.conflicting })
+        assertEquals(listOf("b", "b", "b"), slots.map { it.effective!!.mod.id })
+        // The older one is kept for the artwork alone; the newer keeps the models.
+        val keep = keepChanges(versions, listOf(slots.single { it.key == art }.offers.first { it.mod.id == "a" }))
+        assertEquals(mapOf("b" to setOf(battle, base)), keep.mapValues { it.value.keys })
+        // What a change was worked out from goes with it, to be refused once the mod has moved on.
+        assertEquals(all, keep.getValue("b").from)
+        assertTrue(keepChanges(versions, emptyList()).isEmpty())
+    }
+
+    @Test
     fun changedSharedObjectsBindTheAffectedPartsTogether() {
         val groups = groupParts(mapOf(art to setOf(1L, 2L), battle to setOf(2L, 3L), base to setOf(4L)))
         assertEquals(2, groups.size)

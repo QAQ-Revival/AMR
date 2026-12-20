@@ -10,7 +10,13 @@ data class PartOption(val key: String, val linked: Set<String> = setOf(key)) {
     val subject get() = key.substringAfter(':')
 }
 
-data class PartChange(val fileSha1: String, val keys: Set<String>)
+/**
+ * The parts of one mod to have in use from now on.
+ *
+ * @param from the parts it had in use when this was worked out. A change made from a state that
+ * is no longer the mod's is not applied: it would undo what was switched meanwhile.
+ */
+data class PartChange(val fileSha1: String, val keys: Set<String>, val from: Set<String>? = null)
 
 /** One part of a game file, named as [PartOption] names it. */
 data class PartRef(val logical: String, val key: String)
@@ -70,6 +76,12 @@ class PartSlot(val logical: String, val key: String, val offers: List<PartVersio
 
     /** The versions in use; none means the game's own. */
     val selected: List<PartVersion> get() = offers.filter { it.selected(emptyMap()) }
+
+    /** Several versions are in use at once: they are laid over each other and only one shows. */
+    val conflicting: Boolean get() = selected.size > 1
+
+    /** The version that shows: of several in use, the one laid on last. */
+    val effective: PartVersion? get() = selected.maxWithOrNull(compareBy({ it.mod.state.priority }, { it.mod.info.importedAt }))
 }
 
 fun partSlots(versions: List<PartVersion>): List<PartSlot> {
@@ -91,9 +103,16 @@ fun restoreChanges(versions: List<PartVersion>, slots: Collection<PartSlot>): Ma
     return changesOf(versions, draft)
 }
 
+/** Keeps each of [keep] for its part; whatever else is in use for those parts gives them up. */
+fun keepChanges(versions: List<PartVersion>, keep: Collection<PartVersion>): Map<String, PartChange> {
+    var draft = emptyMap<String, Set<String>>()
+    for (version in keep) draft = selectPart(draft, versions, version, true)
+    return changesOf(versions, draft)
+}
+
 private fun changesOf(versions: List<PartVersion>, draft: Map<String, Set<String>>): Map<String, PartChange> {
-    val mods = versions.associate { it.mod.id to it.mod }
-    return draft.mapNotNull { (id, keys) -> mods[id]?.let { id to PartChange(it.info.files.single().sha1, keys) } }.toMap()
+    val byMod = versions.associateBy { it.mod.id }
+    return draft.mapNotNull { (id, keys) -> byMod[id]?.let { id to PartChange(it.mod.info.files.single().sha1, keys, it.active) } }.toMap()
 }
 
 /** Artwork stages share their outfit's heading, as its models and animated artwork do. */

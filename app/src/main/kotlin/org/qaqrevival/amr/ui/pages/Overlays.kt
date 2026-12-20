@@ -198,7 +198,15 @@ fun GlobalOverlays(bottomBar: Dp?) {
     val conflictGroups = remember(mods, applied, resolving) {
         if (resolving == null) emptyMap() else org.qaqrevival.amr.ui.conflictGroups(mods, applied, resolving)
     }
-    org.qaqrevival.amr.ui.viewer.ModdedSheet(resolving != null, conflictGroups, conflictsOnly = true) { resolving = null }
+    // Where the pages list parts, a conflict is settled part by part: the mods not kept stay on
+    // for their other parts. Mods that cannot be taken apart are settled whole, as before.
+    val settings by amr.settings.collectAsState()
+    val contested = rememberPartConflicts(resolving.orEmpty())
+    val byPart = settings.byPart && contested?.second?.isNotEmpty() == true
+    // Under the report of what went wrong the sheet waits, like every question here.
+    val settling = resolving != null && failure == null && contested != null
+    org.qaqrevival.amr.ui.viewer.ModdedSheet(settling && !byPart, conflictGroups, conflictsOnly = true) { resolving = null }
+    PartConflictSheet(settling && byPart, contested?.first.orEmpty(), contested?.second.orEmpty()) { resolving = null }
     AmrSheet(
         show = failure != null && allDetails,
         title = shownFailure?.title.orEmpty(),
@@ -250,8 +258,12 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onHide = { chrome.progressHidden = true },
     )
 
-    // One question at a time, and not over the report of what went wrong.
-    val asking = chrome.asking && failure == null
+    // One question at a time: not over the report of what went wrong, nor over the sheet that
+    // settles a conflict or anything else that waits for an answer. And never while files are
+    // being written: an answer deletes or imports mods, and what it is asked about (which mods
+    // change nothing, which have no file in the game) is only settled once that is done.
+    val asking = chrome.asking && failure == null && resolving == null && progress == null &&
+        password == null && importRequest == null && found.isNullOrEmpty()
     val shownHeld = rememberLast(held)
     QuestionDialog(
         show = asking && held != null,
