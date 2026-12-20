@@ -91,15 +91,22 @@ jobs:
           rm -f "$RUNNER_TEMP/amr-release.jks"
 
       - name: Publish GitHub Release
-        if: steps.publication.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_TITLE: ${{ steps.release.outputs.title }}
           APK_NAME: ${{ steps.release.outputs.apk }}
+          RELEASE_EXISTS: ${{ steps.publication.outputs.exists }}
         run: |
-          gh release create "$RELEASE_TAG" "release/$APK_NAME" "release/$APK_NAME.sha256" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes ""
+          if [ "$RELEASE_EXISTS" = "true" ]; then
+            gh release upload "$RELEASE_TAG" "release/$APK_NAME" "release/$APK_NAME.sha256" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$RELEASE_TITLE"
+          else
+            gh release create "$RELEASE_TAG" "release/$APK_NAME" "release/$APK_NAME.sha256" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes ""
+          fi
 
   cleanup:
     needs: release
