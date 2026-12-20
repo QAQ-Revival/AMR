@@ -185,8 +185,27 @@ fun BundleContents.part(keys: Set<String>): PartContent {
 object PartStill {
     /** Asks for a still of the bundle as a whole rather than of one part: what a list shows a game file by. */
     const val FILE = "file"
+    const val THEME_GALLERY = "arts/ui/hometheme/common.ab"
+    private val themePath = Regex("""arts/ui/hometheme/(?:\[uc\])?(tm_\w+)\.ab""")
+
+    fun themeId(logical: String): String? = themePath.matchEntire(logical.lowercase())?.groupValues?.get(1)
+
+    // The game puts the wide chooser image and the square emblem in the same
+    // bundle under the same name. Never substitute another theme's artwork.
+    fun themePictures(images: List<ImageEntry>, id: String): List<ImageEntry> {
+        val variants = listOf(id, id + "_all", id + "_form_2")
+        return images.filter { it.name.lowercase() in variants }.sortedWith(
+            compareBy<ImageEntry> { it.width <= it.height }.thenBy { variants.indexOf(it.name.lowercase()) },
+        )
+    }
 
     fun render(contents: BundleContents, key: String, media: ViewerMedia, maxSide: Int): ImageBitmap? {
+        if (key.startsWith("theme:")) {
+            val pictures = themePictures(contents.images, key.removePrefix("theme:"))
+            val icon = pictures.firstOrNull { it.width == it.height } ?: pictures.firstOrNull() ?: return null
+            val pixels = ViewerDecode.pixels(contents, icon.texture, maxSide, icon.crop, media) ?: return null
+            return media.image(trim(pixels))
+        }
         val part = if (key == FILE) PartContent(contents.images.filter { it.primary }, contents.spines, contents.faces) else contents.part(setOf(key))
         // Of a file's pictures the one it is known by: a name card's own, then artwork, then the rest.
         val picture = (if (key == FILE) part.images.maxByOrNull { score(it.name) } else part.images.firstOrNull()) ?: part.faces.firstOrNull()?.body

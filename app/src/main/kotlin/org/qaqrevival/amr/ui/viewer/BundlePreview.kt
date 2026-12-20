@@ -81,6 +81,7 @@ import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.spine.SkeletonBinary
 import org.qaqrevival.amr.viewer.BundleViewer
 import org.qaqrevival.amr.viewer.LoadedSpine
+import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.viewer.animationNames
 import org.qaqrevival.amr.viewer.part
 import org.qaqrevival.amr.viewer.SoundItem
@@ -240,7 +241,23 @@ fun GamePreview(logical: String, title: String? = null) {
         org.qaqrevival.amr.ui.Section(title) { PreviewReadError(result.exceptionOrNull()!!) }
         return
     }
-    val pages = rememberPages(viewer)
+    val theme = PartStill.themeId(logical)
+    val gallery = if (theme != null) {
+        val target = PartStill.THEME_GALLERY
+        val file by produceState<ViewerFile?>(null, applied.bundles[target]) {
+            value = runCatching { amr.viewerFiles(ViewerTarget.bundle(target)).firstOrNull() }.getOrNull()
+        }
+        rememberViewer(file)
+    } else null
+    val pages = buildList {
+        if (theme != null && gallery != null) {
+            val pictures = PartStill.themePictures(gallery.contents.images, theme)
+            if (pictures.isNotEmpty()) add(PreviewPage("theme", stringResource(R.string.viewer_tab_pictures)) {
+                ArtworkPanel(gallery, pictures)
+            })
+        }
+        addAll(rememberPages(viewer))
+    }
     if (pages.isEmpty()) return
     if (title != null) top.yukonga.miuix.kmp.basic.SmallTitle(title)
     PagesCard(pages)

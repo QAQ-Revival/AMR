@@ -52,6 +52,7 @@ import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.FileKind
+import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.viewer.ViewerFile
 import org.qaqrevival.amr.viewer.ViewerMedia
 import org.qaqrevival.amr.viewer.ViewerTarget
@@ -246,6 +247,10 @@ class GraphController(private val graph: AppGraph) : AmrController {
         }
         // A thumbnail never asks for access; the rows keep their icons until the game can be read.
         val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return null
+        if (key == PartStill.FILE) {
+            val theme = PartStill.themeId(logical)
+            if (theme != null) partThumbnail(null, PartStill.THEME_GALLERY, "theme:$theme")?.let { return it }
+        }
         val info = session.index.resolve(logical) ?: return null
         val original = applied.value.bundles[logical.lowercase()]?.originalMd5 ?: info.md5
         return graph.partThumbnails.get("game|${session.server.packageName}|$original", key) { pristine(session, info) }
