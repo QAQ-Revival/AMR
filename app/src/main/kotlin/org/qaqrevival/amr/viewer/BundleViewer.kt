@@ -175,7 +175,10 @@ fun BundleContents.part(keys: Set<String>): PartContent {
             else -> dynamic && spine.role in ANIMATED_ROLES
         }
     }
-    return PartContent(pictures, skeletons, if (keys.any { it.startsWith("story:") }) faces else emptyList())
+    val story = keys.any { it.startsWith("story:") }
+    // A portrait with one expression has no faces to lay over a body: it is the bundle's picture as it stands.
+    val whole = if (story && faces.isEmpty()) images.filter { it.primary }.ifEmpty { images } else emptyList()
+    return PartContent(pictures + whole, skeletons, if (story) faces else emptyList())
 }
 
 /** A small still of one part: its picture, its portrait's body, or its skeleton's starting pose. */

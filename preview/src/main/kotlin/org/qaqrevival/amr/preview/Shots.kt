@@ -472,6 +472,8 @@ object Shots {
             scroll(700)
         },
         // A part no mod changes opens all the same, on the game's own.
+        // A portrait with a single expression is one picture, and is shown as that.
+        Shot("parts-portrait-single", routes = listOf(Route.Part("avg/characters/avg_npc_005.ab", "story:avg_npc_005"))) { settle(3000) },
         Shot("parts-original", routes = listOf(Route.Part("skinpack/char_1014_nearl2.ab", "battle:char_1014_nearl2_epoque#17"))) { settle(3000) },
         Shot("parts-conflict", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsConflict) {
             settle(2500)

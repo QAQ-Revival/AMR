@@ -40,7 +40,8 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
         val folder = File(dir, Hashes.sha256("$VERSION|$stamp").take(32))
         val name = Hashes.sha256(key).take(24)
         val file = File(folder, "$name.webp")
-        val none = File(folder, "$name.none")
+        // What could not be drawn is remembered by what could be drawn at the time, and tried again once that grows.
+        val none = File(folder, "$name.none$DRAWS")
         if (file.isFile) return@withContext file
         if (none.isFile) return@withContext null
         lock.withLock {
@@ -84,6 +85,8 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
 
     private companion object {
         const val VERSION = 1
+        /** Raised when more kinds of part get a still: 2 draws a portrait that is one picture. */
+        const val DRAWS = 2
         const val SIDE = 360
     }
 }
