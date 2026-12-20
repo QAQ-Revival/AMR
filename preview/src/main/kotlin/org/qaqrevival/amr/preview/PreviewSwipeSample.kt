@@ -44,6 +44,24 @@ class PreviewSwipeSample {
             contentAlignment = Alignment.Center) { Text(name) }
     }
 
+    /** A page whose row of choices is longer than the screen, beside another page. */
+    @Composable
+    fun Long(controller: FakeController) {
+        val many = List(7) { "选项 ${it + 1}" }
+        AmrTheme(ThemeMode.LIGHT, glass = false) {
+            CompositionLocalProvider(LocalAmr provides controller) {
+                FullscreenHost {
+                    Box(Modifier.padding(top = 52.dp)) {
+                        PagesCard(listOf(
+                            PreviewPage("many", "甲") { PreviewChoices(many) { panel(many[it]) } },
+                            PreviewPage("other", "乙") { panel("乙") },
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
     @Composable
     fun Content(controller: FakeController, single: Boolean = false) {
         val art = listOf("精一", "精二")

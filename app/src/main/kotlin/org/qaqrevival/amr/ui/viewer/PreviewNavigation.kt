@@ -1,6 +1,19 @@
 package org.qaqrevival.amr.ui.viewer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -197,6 +210,45 @@ internal fun PreviewChoices(
     }
 }
 
+/**
+ * A list that could scroll when the finger came down keeps the whole gesture to itself: reaching
+ * its end does not go on to turn the page or scroll the list around it. Only a drag that starts
+ * where the list has nowhere left to go is passed on.
+ */
+private class EdgeHold(private val horizontal: Boolean, private val forward: () -> Boolean, private val backward: () -> Boolean) : NestedScrollConnection {
+    private var decided = false
+    private var held = false
+
+    fun begin() {
+        decided = false
+        held = false
+    }
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        val delta = if (horizontal) available.x else available.y
+        if (!decided && delta != 0f && source == NestedScrollSource.UserInput) {
+            decided = true
+            held = if (delta < 0) forward() else backward()
+        }
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+        if (!held) Offset.Zero else if (horizontal) Offset(available.x, 0f) else Offset(0f, available.y)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+        if (!held) Velocity.Zero else if (horizontal) Velocity(available.x, 0f) else Velocity(0f, available.y)
+}
+
+private fun Modifier.holdEdges(hold: EdgeHold): Modifier = this
+    .pointerInput(hold) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            hold.begin()
+        }
+    }
+    .nestedScroll(hold)
+
 /** Counts the strips opened to show all their choices, for a host that lays them over its content. */
 internal class StripHost {
     var expanded by mutableIntStateOf(0)
@@ -229,11 +281,20 @@ internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier
         }
     }
     val tone = { index: Int -> if (index == selected) ActionTone.Primary else ActionTone.Neutral }
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+    val all = rememberScrollState()
+    val sideways = remember(state) { EdgeHold(true, { state.canScrollForward }, { state.canScrollBackward }) }
+    val upright = remember(all) { EdgeHold(false, { all.canScrollForward }, { all.canScrollBackward }) }
+    // The whole row is the strip: a drag that starts on the button at its end scrolls it as well,
+    // and none of it turns the page around while the choices have somewhere to go.
+    val row = if (expanded) Modifier else Modifier.holdEdges(sideways).scrollable(
+        state, Orientation.Horizontal,
+        reverseDirection = ScrollableDefaults.reverseDirection(LocalLayoutDirection.current, Orientation.Horizontal, reverseScrolling = false),
+    )
+    Row(modifier.fillMaxWidth().then(row), verticalAlignment = Alignment.Top) {
         if (expanded) {
             val limit = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.42f
             FlowRow(
-                Modifier.weight(1f).heightIn(max = limit).verticalScroll(rememberScrollState()).padding(start = 12.dp),
+                Modifier.weight(1f).heightIn(max = limit).holdEdges(upright).verticalScroll(all).padding(start = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 labels.forEachIndexed { index, label ->
