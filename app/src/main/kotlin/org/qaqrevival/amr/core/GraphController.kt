@@ -277,6 +277,18 @@ class GraphController(private val graph: AppGraph) : AmrController {
     }
 
     private val gamePartLists = java.util.concurrent.ConcurrentHashMap<String, List<PartRef>>()
+    private val gameSubjectLists = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    override suspend fun gameSubjects(types: Set<String>): List<String> {
+        if (types.isEmpty()) return emptyList()
+        // Never asks for access: the list shows the files mods were made for until the game can be read.
+        val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return emptyList()
+        val cacheKey = "${session.server.packageName}|${session.index.versionId}|${types.sorted()}"
+        gameSubjectLists[cacheKey]?.let { return it }
+        return withContext(Dispatchers.Default) {
+            session.index.all.map { it.logical.lowercase() }.filter { ContentTypes.classify(it) in types }.distinct()
+        }.also { gameSubjectLists[cacheKey] = it }
+    }
 
     /**
      * A story's pictures, backgrounds and portraits, from the game's own list of what each bundle

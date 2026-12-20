@@ -407,6 +407,22 @@ object Shots {
             tap(40, 20)
             snap("categories-menu-collapsed")
         },
+        // A category without a mod lists what the game has of the kind, and each file opens on the game's own copy.
+        Shot("categories-namecards", tab = MainTab.OPERATORS) {
+            tap(70, 76)
+            tap(120, 272)
+            settle(3000)
+            snap("categories-namecards-list")
+        },
+        Shot("subject-original", routes = listOf(Route.Subject("arts/ui/namecardskin/[uc]nc_as2024_dreamer.ab"))) { settle(3000) },
+        // Every story the game has, and one nothing was made for yet opened on what the game has of it.
+        Shot("stories-all", tab = MainTab.OPERATORS) {
+            tap(70, 76)
+            tap(120, 208)
+            tap(132, 139)
+            settle(1500)
+        },
+        Shot("story-bare", routes = listOf(Route.Story("main_3"))) { settle(2500) },
         Shot("professions-menu", tab = MainTab.OPERATORS) { tap(350, 130) },
         Shot("operators-filter-edge", tab = MainTab.OPERATORS) { swipe(245, 130, 40, 130) },
         Shot("subject-stacked", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },

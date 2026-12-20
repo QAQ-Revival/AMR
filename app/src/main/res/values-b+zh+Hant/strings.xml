@@ -578,6 +578,7 @@
     <string name="category_operators">幹員</string>
     <string name="category_story">劇情</string>
     <string name="stories_subtitle">%1$d 組劇情 · %2$d 個 MOD</string>
+    <string name="stories_all_subtitle">%1$d 組劇情 · %2$d 組有 MOD</string>
     <string name="stories_search">搜索劇情、人物、MOD 或檔案名稱</string>
     <string name="story_main">主線</string>
     <string name="story_activity">活動</string>
@@ -611,6 +612,7 @@
     <string name="category_interface">介面主題</string>
     <string name="category_other">其他</string>
     <string name="subjects_subtitle">%1$d 個對象 · %2$d 個 MOD</string>
+    <string name="subjects_all_subtitle">%1$d 個對象 · %2$d 個有 MOD</string>
     <string name="operators_category_subtitle">%1$d 名幹員 · %2$d 個 MOD</string>
     <string name="subjects_search_empty">沒有符合的對象</string>
     <string name="subjects_search_hint">搜尋對象</string>

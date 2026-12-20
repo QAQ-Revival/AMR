@@ -604,6 +604,7 @@
     <string name="category_operators">Operators</string>
     <string name="category_story">Stories</string>
     <string name="stories_subtitle">%1$d stories · %2$d mods</string>
+    <string name="stories_all_subtitle">%1$d stories · %2$d with mods</string>
     <string name="stories_search">Search stories, characters, mods or files</string>
     <string name="story_main">Main story</string>
     <string name="story_activity">Events</string>
@@ -637,6 +638,7 @@
     <string name="category_interface">Interface</string>
     <string name="category_other">Other</string>
     <string name="subjects_subtitle">%1$d files · %2$d mods</string>
+    <string name="subjects_all_subtitle">%1$d files · %2$d with mods</string>
     <string name="operators_category_subtitle">%1$d operators · %2$d mods</string>
     <string name="subjects_search_empty">No matching subjects</string>
     <string name="subjects_search_hint">Search files</string>

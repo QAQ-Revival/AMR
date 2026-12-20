@@ -17,6 +17,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.CancellationException
+import org.qaqrevival.amr.catalog.ResourceCatalog
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.ui.Footnote
+import org.qaqrevival.amr.viewer.PartStill
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -66,8 +73,10 @@ import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
-internal enum class SubjectFilter(@StringRes val label: Int) {
-    ALL(R.string.subject_filter_all),
+/** What a list of the game's things shows: those mods were made for, or everything the game has. */
+internal enum class ListFilter(@StringRes val label: Int) {
+    WITH_MODS(R.string.filter_with_mods),
+    ALL(R.string.filter_all),
     ENABLED(R.string.subject_filter_enabled),
     STACKED(R.string.subject_filter_stacked),
 }
@@ -117,27 +126,62 @@ fun CategoriesPage() {
     }
 }
 
-/** The files of [category] with mods, to filter down to those switched on, or on more than once. */
+private val digits = Regex("""\d+""")
+
+/** A name the catalog gives the file, for a search that does not draw every row to ask for it. */
+private fun catalogName(catalog: ResourceCatalog, key: String): String? {
+    val stem = key.substringAfterLast('/').removeSuffix(".ab")
+    return catalog.cardName(stem) ?: catalog.enemyName(stem) ?: catalog.backgroundName(stem) ?: catalog.themeName(stem) ?: catalog.musicName(stem)
+}
+
+/**
+ * The files of [category]: those with mods, or under "all" everything the game has of the kind,
+ * which shows what there is still no mod for. Files of no known kind are not listed without a
+ * mod: that would be every other file of the game.
+ */
 @Composable
 private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val mods by amr.mods.collectAsState()
     val operators by amr.operators.collectAsState()
-    var filter by rememberSaveable(category) { mutableStateOf(SubjectFilter.ALL) }
+    val access by amr.access.collectAsState()
+    val status by amr.game.collectAsState()
     val all = remember(mods, category, operators) { subjectsOf(mods, category, operators.mapTo(HashSet()) { it.id }) }
-    val visible = remember(all, filter) {
-        when (filter) {
-            SubjectFilter.ALL -> all
-            SubjectFilter.ENABLED -> all.filter { it.enabled > 0 }
-            SubjectFilter.STACKED -> all.filter { it.stacked }
+    // A category without a mod opens on what the game has; there is nothing else to show.
+    var filter by rememberSaveable(category) { mutableStateOf(if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS) }
+    val kinds = remember(category) { category.types - ContentTypes.OTHER }
+    val game by produceState(emptyList<String>(), kinds, access, status.versionId) {
+        value = try {
+            amr.gameSubjects(kinds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
+    val everything = remember(all, game) {
+        val known = all.mapTo(hashSetOf()) { it.key }
+        val rest = game.filter { it !in known }.sortedBy { path -> digits.replace(path) { it.value.padStart(8, '0') } }
+        all + rest.map { Subject(it, it, ContentTypes.classify(it), emptyList()) }
+    }
+    val visible = remember(all, everything, filter) {
+        when (filter) {
+            ListFilter.WITH_MODS -> all
+            ListFilter.ALL -> everything
+            ListFilter.ENABLED -> all.filter { it.enabled > 0 }
+            ListFilter.STACKED -> all.filter { it.stacked }
+        }
+    }
+    val sections = remember(visible) { visible.groupBy(::subjectSection) }
+    // Names of the files with mods, which are few; the others are named as their rows are drawn.
     val names = HashMap<String, String>(all.size)
     for (subject in all) names[subject.key] = subjectName(subject)
+    val withMods = all.flatMap { it.mods }.distinctBy { it.id }.size
     PageScaffold(
         title = stringResource(category.label),
-        subtitle = stringResource(R.string.subjects_subtitle, all.size, all.flatMap { it.mods }.distinctBy { it.id }.size),
+        subtitle = if (game.isEmpty()) stringResource(R.string.subjects_subtitle, all.size, withMods)
+            else stringResource(R.string.subjects_all_subtitle, everything.size, all.size),
         main = true,
         startAlignedTitle = true,
         scrollKey = category to filter,
@@ -145,49 +189,71 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
         search = PageSearch(stringResource(R.string.subjects_search_hint)) { query ->
             val q = query.trim().lowercase()
             if (q.isEmpty()) return@PageSearch
-            val found = all.filter { names[it.key].orEmpty().lowercase().contains(q) || it.key.contains(q) || it.mods.any { m -> m.info.name.lowercase().contains(q) } }
+            val found = everything.filter {
+                names[it.key].orEmpty().lowercase().contains(q) || it.key.contains(q) || it.mods.any { m -> m.info.name.lowercase().contains(q) } ||
+                    (it.mods.isEmpty() && catalogName(amr.resources, it.key)?.lowercase()?.contains(q) == true)
+            }
             if (found.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_search_empty), icon = MiuixIcons.Symbol.Backup) }
-            items(found, key = { it.key }) { SubjectRow(it, names[it.key].orEmpty(), Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(it.key)) } }
+            items(found, key = { it.key }) { SubjectRow(it, names[it.key], Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(it.key)) } }
         },
         pinned = {
-            PageTabs(SubjectFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = SubjectFilter.entries[it] }, Modifier.padding(bottom = 8.dp))
+            PageTabs(ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] }, Modifier.padding(bottom = 8.dp))
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (visible.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
-            for ((section, files) in visible.groupBy(::subjectSection)) {
+            for ((section, files) in sections) {
                 item("section:$section") { SmallTitle(stringResource(section)) }
                 items(files, key = { it.key }) { subject ->
-                    SubjectRow(subject, names[subject.key].orEmpty(), Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(subject.key)) }
+                    SubjectRow(subject, names[subject.key], Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(subject.key)) }
                 }
             }
         }
     }
 }
 
-/** A file with mods: a mod's picture, the file's name, how many mods and how many are on; several on at once stand out. */
+/**
+ * A file: a mod's picture (the game's own where there is no mod), its name, how many mods there
+ * are and how many are on; several on at once stand out.
+ */
 @Composable
-private fun SubjectRow(subject: Subject, name: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val lead = subject.mods.firstOrNull { it.enabled } ?: subject.mods.first()
+private fun SubjectRow(subject: Subject, name: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val lead = subject.mods.firstOrNull { it.enabled } ?: subject.mods.firstOrNull()
     Card(
         modifier = modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
         pressFeedbackType = PressFeedbackType.Sink,
         onClick = onClick,
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ModThumbnail(lead, Modifier.size(52.dp), corner = 10.dp)
+            SubjectPicture(subject, lead, Modifier.size(52.dp), corner = 10.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(name, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name ?: subjectName(subject), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tag(pluralStringResource(R.plurals.operator_mods, subject.mods.size, subject.mods.size))
-                    when {
-                        subject.stacked -> Tag(stringResource(R.string.subject_stacked, subject.enabled), color = AmrColors.Warning)
-                        subject.enabled > 0 -> Tag(stringResource(R.string.subject_enabled, subject.enabled), color = AmrColors.Success)
-                    }
-                }
+                SubjectTags(subject)
             }
+        }
+    }
+}
+
+@Composable
+private fun SubjectPicture(subject: Subject, lead: LibraryMod?, modifier: Modifier, corner: Dp) {
+    val logical = subject.logical
+    when {
+        lead != null -> ModThumbnail(lead, modifier, corner = corner)
+        logical != null -> PartThumbnail(null, logical.lowercase(), PartStill.FILE, modifier, corner = corner)
+    }
+}
+
+@Composable
+private fun SubjectTags(subject: Subject, type: Boolean = false) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (type) Tag(stringResource(ContentTypes.label(subject.type)))
+        if (subject.mods.isEmpty()) Tag(stringResource(R.string.parts_none))
+        else Tag(pluralStringResource(R.plurals.operator_mods, subject.mods.size, subject.mods.size))
+        when {
+            subject.stacked -> Tag(stringResource(R.string.subject_stacked, subject.enabled), color = AmrColors.Warning)
+            subject.enabled > 0 -> Tag(stringResource(R.string.subject_enabled, subject.enabled), color = AmrColors.Success)
         }
     }
 }
@@ -205,7 +271,10 @@ fun SubjectPage(key: String) {
     val mods by amr.mods.collectAsState()
     val applied by amr.applied.collectAsState()
     val update by amr.update.collectAsState()
-    val subject = remember(mods, key) { subjectOf(mods, key) }
+    // A file of the game without a mod is still a page: the game's own copy to look at.
+    val subject = remember(mods, key) {
+        subjectOf(mods, key) ?: key.takeIf { !it.startsWith("?") }?.let { Subject(it, it, ContentTypes.classify(it), emptyList()) }
+    }
     val modded = rememberModded(listOfNotNull(subject?.logical))
     var managing by remember(key) { mutableStateOf(false) }
     FullscreenHost {
@@ -224,7 +293,8 @@ fun SubjectPage(key: String) {
                 subject.logical?.let { logical ->
                     item("game") { GamePreview(logical, title = stringResource(R.string.viewer_game_open)) }
                 }
-                item("mods") { SmallTitle(stringResource(R.string.group_count, stringResource(R.string.subject_mods), subject.mods.size)) }
+                if (subject.mods.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
+                else item("mods") { SmallTitle(stringResource(R.string.group_count, stringResource(R.string.subject_mods), subject.mods.size)) }
                 items(subject.mods, key = { it.id }) { mod ->
                     ModCard(
                         mod = mod,
@@ -247,7 +317,7 @@ fun SubjectPage(key: String) {
 private fun SubjectHeader(subject: Subject) {
     Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
         Row(Modifier.padding(AmrDimens.Card), verticalAlignment = Alignment.CenterVertically) {
-            ModThumbnail(subject.mods.firstOrNull { it.enabled } ?: subject.mods.first(), Modifier.size(64.dp))
+            SubjectPicture(subject, subject.mods.firstOrNull { it.enabled } ?: subject.mods.firstOrNull(), Modifier.size(64.dp), corner = 12.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -258,14 +328,7 @@ private fun SubjectHeader(subject: Subject) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tag(stringResource(ContentTypes.label(subject.type)))
-                    Tag(pluralStringResource(R.plurals.operator_mods, subject.mods.size, subject.mods.size))
-                    when {
-                        subject.stacked -> Tag(stringResource(R.string.subject_stacked, subject.enabled), color = AmrColors.Warning)
-                        subject.enabled > 0 -> Tag(stringResource(R.string.subject_enabled, subject.enabled), color = AmrColors.Success)
-                    }
-                }
+                SubjectTags(subject, type = true)
             }
         }
     }

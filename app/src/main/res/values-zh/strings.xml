@@ -578,6 +578,7 @@
     <string name="category_operators">干员</string>
     <string name="category_story">剧情</string>
     <string name="stories_subtitle">%1$d 组剧情 · %2$d 个 MOD</string>
+    <string name="stories_all_subtitle">%1$d 组剧情 · %2$d 组有 MOD</string>
     <string name="stories_search">搜索剧情、人物、MOD 或文件名</string>
     <string name="story_main">主线</string>
     <string name="story_activity">活动</string>
@@ -611,6 +612,7 @@
     <string name="category_interface">界面主题</string>
     <string name="category_other">其他</string>
     <string name="subjects_subtitle">%1$d 个对象 · %2$d 个 MOD</string>
+    <string name="subjects_all_subtitle">%1$d 个对象 · %2$d 个有 MOD</string>
     <string name="operators_category_subtitle">%1$d 名干员 · %2$d 个 MOD</string>
     <string name="subjects_search_empty">没有匹配的对象</string>
     <string name="subjects_search_hint">搜索对象</string>

@@ -58,6 +58,12 @@ class StoryGroup(val id: String, val files: List<Subject>) {
     }
 }
 
+/** Every story the game has, in its own order: those with mods as [groups] has them, the others without files. */
+fun allStories(groups: List<StoryGroup>, catalog: ResourceCatalog): List<StoryGroup> {
+    val known = groups.mapTo(hashSetOf()) { it.id }
+    return (groups + catalog.titles.keys.filter { it !in known }.map { StoryGroup(it, emptyList()) }).sortedWith(compareBy(storyOrder) { it.id })
+}
+
 fun storyGroups(subjects: List<Subject>, catalog: ResourceCatalog): List<StoryGroup> {
     val groups = mutableMapOf<String, MutableList<Subject>>()
     val ordered = subjects.map { naturalKey(it.key) to it }.sortedWith(compareBy({ it.second.type != ContentTypes.CG }, { it.first }))

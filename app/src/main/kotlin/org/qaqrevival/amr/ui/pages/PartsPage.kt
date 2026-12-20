@@ -97,6 +97,7 @@ import org.qaqrevival.amr.ui.viewer.outfitName
 import org.qaqrevival.amr.ui.viewer.outfitOrder
 import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.merge.BundleParts
+import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -331,11 +332,13 @@ internal fun PartThumbnail(modId: String?, logical: String, key: String, modifie
         value = file
     }
     val kind = key.substringBefore(':')
-    val model = kind == BundleParts.BATTLE || kind == BundleParts.BASE
+    // A file shown as a whole is known by its kind: a model or an enemy is small and shown whole too.
+    val whole = if (kind == PartStill.FILE) ContentTypes.classify(logical) else null
+    val model = kind == BundleParts.BATTLE || kind == BundleParts.BASE || whole == ContentTypes.CHIBI || whole == ContentTypes.ENEMY
     Box(modifier.clip(RoundedCornerShape(corner)).background(MiuixTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         val file = picture
         if (file == null) {
-            val type = when (kind) {
+            val type = whole ?: when (kind) {
                 BundleParts.BATTLE, BundleParts.BASE -> ContentTypes.CHIBI
                 BundleParts.DYNAMIC -> ContentTypes.DYNAMIC
                 BundleParts.CG -> ContentTypes.CG

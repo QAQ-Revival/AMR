@@ -20,7 +20,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.library.LibraryMod
-import org.qaqrevival.amr.ui.backgroundName
+import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.ui.allStories
+import org.qaqrevival.amr.viewer.PartStill
+import org.qaqrevival.amr.ui.storyBackground
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -81,20 +84,22 @@ private fun rememberStories(): List<StoryGroup> {
 
 @Composable
 fun StoriesPage(switch: PageSwitch?) {
+    val amr = LocalAmr.current
     val all = rememberStories()
     val count = remember(all) { all.flatMap { it.mods }.distinctBy { it.id }.size }
-    var filter by rememberSaveable { mutableStateOf(SubjectFilter.ALL) }
+    // Under "all", every story the game has: also those nothing was made for yet.
+    val everything = remember(all, amr.resources) { allStories(all, amr.resources) }
+    var filter by rememberSaveable { mutableStateOf(if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS) }
     var kind by rememberSaveable { mutableStateOf<StoryKind?>(null) }
-    val kinds = all.map { it.kind }.distinct()
-    val current = kind?.takeIf { it in kinds }
-    val visible = all.filter {
-        (current == null || it.kind == current) && when (filter) {
-            SubjectFilter.ALL -> true
-            SubjectFilter.ENABLED -> it.enabled > 0
-            SubjectFilter.STACKED -> it.stacked
-        }
+    val listed = when (filter) {
+        ListFilter.WITH_MODS -> all
+        ListFilter.ALL -> everything
+        ListFilter.ENABLED -> all.filter { it.enabled > 0 }
+        ListFilter.STACKED -> all.filter { it.stacked }
     }
-    val amr = LocalAmr.current
+    val kinds = (if (filter == ListFilter.ALL) everything else all).map { it.kind }.distinct().sortedBy { it.ordinal }
+    val current = kind?.takeIf { it in kinds }
+    val visible = listed.filter { current == null || it.kind == current }
     val operators by amr.operators.collectAsState()
     val searchText = remember(all, operators, amr.resources) {
         all.associate { group ->
@@ -117,7 +122,8 @@ fun StoriesPage(switch: PageSwitch?) {
     }
     PageScaffold(
         title = stringResource(R.string.category_story),
-        subtitle = stringResource(R.string.stories_subtitle, all.size, count),
+        subtitle = if (everything.size > all.size) stringResource(R.string.stories_all_subtitle, everything.size, all.size)
+            else stringResource(R.string.stories_subtitle, all.size, count),
         main = true,
         startAlignedTitle = true,
         scrollKey = filter to current,
@@ -125,13 +131,16 @@ fun StoriesPage(switch: PageSwitch?) {
         search = PageSearch(stringResource(R.string.stories_search)) { query ->
             val q = query.trim()
             if (q.isEmpty()) return@PageSearch
-            val found = all.filter { searchText.getValue(it.id).contains(q, ignoreCase = true) }
+            // A story without mods is found by its title or id; there is nothing else of it to search.
+            val found = everything.filter { story ->
+                searchText[story.id]?.contains(q, ignoreCase = true) ?: (amr.resources.titles[story.id].orEmpty().contains(q, ignoreCase = true) || story.id.contains(q, ignoreCase = true))
+            }
             if (found.isEmpty()) item { EmptyState(stringResource(R.string.subjects_search_empty), icon = MiuixIcons.Symbol.Backup) }
             items(found, key = { it.id }) { StoryRow(it) }
         },
         pinned = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                PageTabs(SubjectFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = SubjectFilter.entries[it] })
+                PageTabs(ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] })
                 if (kinds.size > 1) PageTabs(
                     listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it.label) },
                     kinds.indexOfFirst { it == current } + 1, { kind = kinds.getOrNull(it - 1) }, neutral = true,
@@ -152,19 +161,20 @@ fun StoriesPage(switch: PageSwitch?) {
 @Composable
 private fun StoryRow(group: StoryGroup) {
     val navigator = LocalNavigator.current
-    val lead = group.types[ContentTypes.CG]?.firstOrNull() ?: group.mods.first()
+    val lead = group.types[ContentTypes.CG]?.firstOrNull() ?: group.mods.firstOrNull()
     Card(
         modifier = Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp).fillMaxWidth(),
         pressFeedbackType = PressFeedbackType.Sink,
         onClick = { navigator.push(Route.Story(group.id)) },
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            StoryCover(group, lead, Modifier.size(52.dp))
+            if (lead != null) StoryCover(group, lead, Modifier.size(52.dp)) else GameStoryCover(group.id, Modifier.size(52.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(storyTitle(group.id), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (group.mods.isEmpty()) Tag(stringResource(R.string.parts_none))
                     group.types.forEach { (type, mods) ->
                         val label = if (type == ContentTypes.CG) R.string.story_cg_count else R.string.story_portrait_count
                         Tag(stringResource(label, mods.size))
@@ -175,6 +185,27 @@ private fun StoryRow(group: StoryGroup) {
             }
         }
     }
+}
+
+/** A story nothing was made for yet shows a picture of its own from the game, where the game can be read. */
+@Composable
+private fun GameStoryCover(id: String, modifier: Modifier) {
+    val amr = LocalAmr.current
+    val access by amr.access.collectAsState()
+    val cover by produceState<PartRef?>(null, id, access) {
+        value = try {
+            val parts = amr.gameParts(ViewerTarget.story(id))
+            val pictures = parts.filter { it.key.startsWith("cg:") }
+            pictures.firstOrNull { storyBackground(it.key.substringAfter(':'), it.logical) == null } ?: pictures.firstOrNull() ?: parts.firstOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val found = cover
+    // Until then, and for a story without pictures, the same tile every list has for a picture.
+    PartThumbnail(null, found?.logical ?: "avg/images/$id.ab", found?.key ?: PartStill.FILE, modifier, corner = 10.dp)
 }
 
 /**
@@ -228,7 +259,9 @@ fun StoryPage(id: String) {
     // Whole mods or single pictures and portraits: two lists of this one page. By part, a mod
     // that cannot be taken apart is still listed whole under the parts.
     val supportsParts = group?.mods?.any { it.partFile() != null } == true
-    val inParts = settings.byPart && supportsParts
+    // A story nothing was made for yet is its parts as the game has them, and nothing to switch to.
+    val bare = group == null && id in amr.resources.titles
+    val inParts = (settings.byPart && supportsParts) || bare
     // By part everything the story shows is listed, mod or no mod: its pictures, backgrounds and portraits.
     val parts = if (inParts) rememberParts(group?.mods.orEmpty(), storyId = id, game = ViewerTarget.story(id)) else null
     val listed = remember(all, parts, inParts) {
@@ -258,19 +291,20 @@ fun StoryPage(id: String) {
         scrollKey = inParts to current,
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
-            if (group == null) {
+            if (group == null && !bare) {
                 item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
                 return@LazyColumn
             }
             if (inParts) {
                 if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }
+                else if (bare && parts.sections.isEmpty()) item("parts-none") { EmptyState(stringResource(R.string.parts_none), icon = MiuixIcons.Symbol.Backup) }
                 else partSections(parts, current)
             }
             for ((type, list) in listed) {
                 if (current != null && current != type) continue
                 item("header:$type") { SmallTitle(stringResource(R.string.group_count, stringResource(ContentTypes.label(type)), list.size)) }
                 items(list, key = { "$type:${it.id}" }) { mod ->
-                    val files = group.files.filter { it.type == type && mod in it.mods }
+                    val files = group?.files.orEmpty().filter { it.type == type && mod in it.mods }
                     val logical = files.singleOrNull()?.logical
                     val target = if (logical != null) {
                         resourceName(logical, mod.info.files.firstOrNull { it.logical.equals(logical, true) }?.delta)

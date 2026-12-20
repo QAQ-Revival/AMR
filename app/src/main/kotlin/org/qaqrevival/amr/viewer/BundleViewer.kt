@@ -180,9 +180,13 @@ fun BundleContents.part(keys: Set<String>): PartContent {
 
 /** A small still of one part: its picture, its portrait's body, or its skeleton's starting pose. */
 object PartStill {
+    /** Asks for a still of the bundle as a whole rather than of one part: what a list shows a game file by. */
+    const val FILE = "file"
+
     fun render(contents: BundleContents, key: String, media: ViewerMedia, maxSide: Int): ImageBitmap? {
-        val part = contents.part(setOf(key))
-        val picture = part.images.firstOrNull() ?: part.faces.firstOrNull()?.body
+        val part = if (key == FILE) PartContent(contents.images.filter { it.primary }, contents.spines, contents.faces) else contents.part(setOf(key))
+        // Of a file's pictures the one it is known by: a name card's own, then artwork, then the rest.
+        val picture = (if (key == FILE) part.images.maxByOrNull { score(it.name) } else part.images.firstOrNull()) ?: part.faces.firstOrNull()?.body
         if (picture != null) {
             val pixels = ViewerDecode.pixels(contents, picture.texture, maxSide, picture.crop, media) ?: return null
             return media.image(trim(pixels))
@@ -190,6 +194,17 @@ object PartStill {
         // The artwork before its entrance, the front before the back.
         val entry = part.spines.minByOrNull { it.role.ordinal } ?: return null
         return SpineSnapshot.render(ViewerDecode.spine(contents, entry, media), media, maxSide)
+    }
+
+    private fun score(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            n == "bg" -> 4
+            n.startsWith("char_") || n.startsWith("illust_") -> 3
+            n.startsWith("dyn_") || n.startsWith("avg_") || n.startsWith("bg_") -> 2
+            n.startsWith("build_") || n.startsWith("front_") || n.startsWith("back_") -> 0
+            else -> 1
+        }
     }
 
     /** Artwork sits in the middle of a mostly empty square; a thumbnail shows only what is drawn. */

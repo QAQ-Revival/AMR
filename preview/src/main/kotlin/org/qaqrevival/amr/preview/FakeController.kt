@@ -353,6 +353,15 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         return out
     }
 
+    /** What the catalog names of each kind, and the sample bundles of it. */
+    override suspend fun gameSubjects(types: Set<String>): List<String> {
+        if (!gameReadable) return emptyList()
+        val known = resources.cards.keys.map { "arts/ui/namecardskin/[uc]$it.ab" } +
+            resources.backgrounds.keys.map { "arts/ui/homebackground/$it.ab" } + resources.themes.keys.map { "arts/ui/hometheme/$it.ab" } +
+            resources.enemies.keys.map { "battle/prefabs/enemies/$it.ab" } + resources.music.keys.map { "audio/sound_beta_2/music/$it.ab" }
+        return (known + sampleFiles().map { it.title.lowercase() }).filter { ContentTypes.classify(it) in types }.distinct()
+    }
+
     /** Whether the game's files can be read, as with access granted. */
     var gameReadable = true
 

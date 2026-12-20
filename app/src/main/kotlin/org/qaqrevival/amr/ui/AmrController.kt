@@ -128,6 +128,11 @@ interface AmrController {
      * Empty while the game cannot be read.
      */
     suspend fun gameParts(target: String): List<PartRef>
+    /**
+     * The game's files of the content [types], by game path in lower case, with or without a mod
+     * for them. Empty while the game cannot be read.
+     */
+    suspend fun gameSubjects(types: Set<String>): List<String>
     fun delete(ids: Collection<String>)
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)
