@@ -9,7 +9,7 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.unity.ark.LogicalPath
 
 private fun resourceKind(path: String): Int? = when {
-    "/token_" in path || path.endsWith("/[uc]tokens.ab") -> R.string.resource_kind_summons
+    path.startsWith("skinpack/token_") || path.startsWith("chararts/token_") || path.endsWith("/[uc]tokens.ab") -> R.string.resource_kind_summons
     "/trap_" in path || "/trap/" in path -> R.string.resource_kind_devices
     path.startsWith("pkgrps/btl_pfb_fx_enemy") -> R.string.resource_kind_enemy_effects
     "/enemy_" in path || path.startsWith("battle/enm_pfb") -> R.string.resource_kind_enemies
@@ -23,22 +23,25 @@ private fun resourceKind(path: String): Int? = when {
     }
     path.startsWith("building/diy/") || path.startsWith("arts/shop/furngroup/") || path.startsWith("spritepack/fur_") -> R.string.resource_kind_furniture
     path.startsWith("building/") || path.startsWith("arts/building/") -> R.string.resource_kind_base_rooms
-    path.startsWith("arts/shop/") -> R.string.resource_kind_shop
-    path.startsWith("arts/maps/") -> R.string.resource_kind_maps
+    path.startsWith("arts/shop") || path.startsWith("arts/") && "gacha" in path -> R.string.resource_kind_shop
+    path.startsWith("arts/maps/") || "maptestassets" in path -> R.string.resource_kind_maps
+    path == "arts/rglktopic.ab" -> R.string.resource_kind_rogue_scenes
     path.startsWith("activity/") || path.startsWith("retro/") || path.startsWith("arkvent/") ||
         path.startsWith("akvt/") || path.startsWith("crisisv2longterm/") -> R.string.resource_kind_events
     path.startsWith("avg/effects/") || path.startsWith("avg/fx/") -> R.string.resource_kind_story_effects
     path.startsWith("avg/") || path.startsWith("arts/avg/") || path.startsWith("cutin/") -> R.string.resource_kind_story_assets
     path.startsWith("arts/loading") -> R.string.resource_kind_loading
-    path.startsWith("arts/guidebookpages/") -> R.string.resource_kind_guide
-    path.startsWith("arts/items/") -> R.string.resource_kind_items
+    path.startsWith("arts/guidebook") -> R.string.resource_kind_guide
+    path.startsWith("arts/items/") || path.startsWith("arts/ui_item_icons_") -> R.string.resource_kind_items
+    path.startsWith("arts/") && (path.endsWith("_hub.ab") || path.startsWith("arts/skills/") ||
+        path.startsWith("arts/enemies/") || path.startsWith("arts/dynavatars_")) -> R.string.resource_kind_icons
     path.startsWith("battle/prefabs/levelprefabs/") -> R.string.resource_kind_stage_props
     "/effects/" in path || "/fx/" in path || "_fx_" in path -> R.string.resource_kind_effects
     path.startsWith("charpack/") || path.startsWith("npcpack/") -> R.string.resource_kind_characters
     path.startsWith("battle/") || path.startsWith("pkgrps/") -> R.string.resource_kind_battle
     path.startsWith("spritepack/") -> R.string.resource_kind_sprites
-    path.startsWith("shaders/") || path.startsWith("graphics/") || path.endsWith("shaders.ab") -> R.string.resource_kind_shaders
-    path.startsWith("refs/") || path.startsWith("prefabs/") || path.startsWith("config/") || "common" in path -> R.string.resource_kind_common
+    path.startsWith("shaders/") || path.startsWith("graphics/") || path.endsWith("shaders.ab") || "_shader_" in path -> R.string.resource_kind_shaders
+    path.startsWith("refs/") || path.startsWith("prefabs/") || path.startsWith("config/") || "common" in path || path.endsWith("lipsync.ab") -> R.string.resource_kind_common
     else -> null
 }
 

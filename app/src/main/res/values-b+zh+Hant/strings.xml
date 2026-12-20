@@ -668,4 +668,5 @@
     <string name="resource_kind_shaders">著色器與渲染</string>
     <string name="resource_kind_common">公共資源</string>
     <string name="resource_kind_misc">其他資源</string>
+    <string name="resource_kind_icons">圖示與標誌</string>
 </resources>
