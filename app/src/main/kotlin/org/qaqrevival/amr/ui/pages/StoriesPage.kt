@@ -27,11 +27,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Category
 import org.qaqrevival.amr.catalog.StoryPortraits
 import org.qaqrevival.amr.ui.EmptyState
+import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.LocalStoryActions
@@ -178,35 +180,52 @@ fun StoryPage(id: String) {
     val applied by amr.applied.collectAsState()
     val update by amr.update.collectAsState()
     val group = rememberStories().firstOrNull { it.id == id }
-    val types = group?.types.orEmpty()
+    val settings by amr.settings.collectAsState()
+    val all = group?.types.orEmpty()
     var filter by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    val current = filter?.takeIf { it in types }
     val modded = rememberModded(group?.files.orEmpty().mapNotNull { it.logical })
     var managing by remember(id) { mutableStateOf(false) }
     val count = group?.mods?.size ?: 0
+    // Whole mods or single pictures and portraits: two lists of this one page. By part, a mod
+    // that cannot be taken apart is still listed whole under the parts.
+    val supportsParts = group?.mods?.any { it.partFile() != null } == true
+    val inParts = settings.byPart && supportsParts
+    val parts = if (inParts) rememberParts(group?.mods.orEmpty(), storyId = id) else null
+    val listed = remember(all, parts, inParts) {
+        if (!inParts) all
+        else parts?.let { model -> all.mapValues { (_, list) -> list.filter { it.id !in model.covered } }.filterValues { it.isNotEmpty() } }.orEmpty()
+    }
+    val types = remember(listed, parts) { ContentTypes.ALL.filter { it in listed || parts?.types?.contains(it) == true } }
+    val current = filter?.takeIf { it in types }
     PageScaffold(
         title = storyTitle(id),
         subtitle = pluralStringResource(R.plurals.operator_mods, count, count),
         onBack = { navigator.pop() },
         actions = { if (modded.isNotEmpty()) ModdedAction(modded) { managing = true } },
         pinned = {
-            if (types.size > 1) PageTabs(
-                listOf(stringResource(R.string.filter_all)) + types.map { (type, mods) ->
-                    stringResource(R.string.group_count, stringResource(ContentTypes.label(type)), mods.size)
-                },
-                types.keys.indexOfFirst { it == current } + 1,
-                { filter = types.keys.elementAtOrNull(it - 1) },
-                Modifier.padding(bottom = 8.dp),
+            PartModeRow(
+                tabs = listOf(stringResource(R.string.filter_all)) + types.map { type ->
+                    val label = stringResource(ContentTypes.label(type))
+                    if (inParts) label else stringResource(R.string.group_count, label, listed[type]?.size ?: 0)
+                }.takeIf { types.size > 1 }.orEmpty(),
+                selected = types.indexOf(current) + 1,
+                onSelect = { filter = types.getOrNull(it - 1) },
+                parts = if (supportsParts) inParts else null,
+                onMode = { amr.setByPart(it) },
             )
         },
-        scrollKey = current,
+        scrollKey = inParts to current,
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (group == null) {
                 item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
                 return@LazyColumn
             }
-            for ((type, list) in types) {
+            if (inParts) {
+                if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }
+                else partSections(parts, current)
+            }
+            for ((type, list) in listed) {
                 if (current != null && current != type) continue
                 item("header:$type") { SmallTitle(stringResource(R.string.group_count, stringResource(ContentTypes.label(type)), list.size)) }
                 items(list, key = { "$type:${it.id}" }) { mod ->

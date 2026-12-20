@@ -30,17 +30,18 @@ fun statusOf(mod: LibraryMod, applied: AppliedState, update: UpdateReport?): Mod
     if (mod.info.files.isNotEmpty() && mod.info.unresolved.size == mod.info.files.size) return ModStatus.UNRESOLVED
     if (!mod.enabled) return null
     if (update != null && mod.id in update.absent) return ModStatus.ABSENT
-    val files = mod.info.files.filter { it.delta?.isEmpty() != true }.mapNotNull { it.logical?.lowercase() }
+    val files = mod.info.files.filter { it.delta?.isEmpty() != true && it.logical != null }
     if (files.isEmpty() && mod.info.files.any { it.logical != null }) return ModStatus.ACTIVE
     if (files.isEmpty()) return ModStatus.UNRESOLVED
     val overwritten = update?.overwritten?.map { it.lowercase() }?.toSet().orEmpty()
     var pending = false
     var active = false
     var overridden = false
-    for (logical in files) {
+    for (file in files) {
+        val logical = file.logical!!.lowercase()
         if (logical in overwritten) return ModStatus.BROKEN
         val record = applied.bundles[logical]
-        if (record == null || record.layers.none { it.startsWith(mod.id + ":") }) pending = true
+        if (record == null || mod.layerKey(file) !in record.layers) pending = true
         else if (mod.id in record.activeModIds()) active = true else overridden = true
     }
     return if (pending) ModStatus.PENDING else if (overridden && !active) ModStatus.OVERRIDDEN else ModStatus.ACTIVE
@@ -73,8 +74,16 @@ fun initialModSelection(groups: Map<String, List<LibraryMod>>, conflictsOnly: Bo
 }
 
 fun selectModForFiles(draft: MutableMap<String, Boolean>, groups: Map<String, List<LibraryMod>>, id: String, on: Boolean) {
-    if (on) groups.values.filter { group -> group.any { it.id == id } }.flatten()
-        .forEach { other -> if (other.id != id) draft[other.id] = false }
+    if (on) for (group in groups.values) {
+        val selected = group.firstOrNull { it.id == id } ?: continue
+        for (other in group) {
+            if (other.id == id) continue
+            val parts = selected.state.parts
+            val sibling = other.state.parts
+            if (parts != null && sibling != null && parts.none { it in sibling }) continue
+            draft[other.id] = false
+        }
+    }
     draft[id] = on
 }
 

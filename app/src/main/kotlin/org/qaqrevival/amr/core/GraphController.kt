@@ -34,6 +34,7 @@ import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.library.ModImporter
 import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.privileged.AccessManager
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -202,7 +203,50 @@ class GraphController(private val graph: AppGraph) : AmrController {
                 })
             }
         }
+        target.startsWith(ViewerTarget.ORIGINAL) -> {
+            val session = graph.games.session()
+            val info = session.index.resolve(target.removePrefix(ViewerTarget.ORIGINAL))
+            withContext(Dispatchers.IO) {
+                listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
+                    val logical = found.logical.lowercase()
+                    ViewerFile("original/$logical", logical, ContentTypes.classify(logical), found.size) {
+                        withContext(Dispatchers.IO) { pristine(session, found) ?: throw IOException(logical) }
+                    }
+                })
+            }
+        }
         else -> _picked.value
+    }
+
+    /**
+     * The game's own copy of [info]: the file in the game while no mod is laid over it, else the
+     * copy saved before the first one was. Looked up when read, so a switch made meanwhile counts.
+     */
+    private fun pristine(session: org.qaqrevival.amr.engine.GameSession, info: org.qaqrevival.amr.game.AbInfo): ByteArray? {
+        val record = graph.engine.appliedState(session.server).bundles[info.logical.lowercase()]
+        return when {
+            record == null -> session.originals.read(info)
+            record.originalLocation == org.qaqrevival.amr.engine.OriginalLocation.APK -> session.originals.readFromApk(info.name)
+            else -> graph.backups.read(session.server, record.originalMd5)
+        }
+    }
+
+    override suspend fun partThumbnail(modId: String?, logical: String, key: String): File? {
+        if (modId != null) {
+            val mod = graph.library.get(modId) ?: return null
+            val file = mod.partFile() ?: return null
+            // Animated artwork and a story portrait are the whole bundle: the still drawn at import is this picture.
+            if (key.startsWith("dynamic:") || key.startsWith("story:")) {
+                mod.info.previews.firstOrNull { it.startsWith("render") }?.let { name -> graph.library.previewOf(modId, name).takeIf { it.isFile }?.let { return it } }
+            }
+            val source = graph.library.fileOf(modId, file)
+            return graph.partThumbnails.get("mod|$modId|${file.sha1}|${source.length()}", key) { source.readBytes() }
+        }
+        // A thumbnail never asks for access; the rows keep their icons until the game can be read.
+        val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return null
+        val info = session.index.resolve(logical) ?: return null
+        val original = applied.value.bundles[logical.lowercase()]?.originalMd5 ?: info.md5
+        return graph.partThumbnails.get("game|${session.server.packageName}|$original", key) { pristine(session, info) }
     }
 
     /** The game's bundles of one operator, in the order the viewer lists them. */
@@ -310,6 +354,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
     }
 
     override fun refreshMod(id: String) = graph.operations.refreshMod(id)
+    override suspend fun modParts(mod: LibraryMod) = graph.parts.options(mod)
+    override fun applyParts(changes: Map<String, org.qaqrevival.amr.library.PartChange>) = graph.operations.applyParts(changes)
 
     override fun delete(ids: Collection<String>) {
         if (ids.isNotEmpty()) graph.operations.delete(ids)
@@ -358,6 +404,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun setGlass(value: Boolean) { scope.launch { graph.settings.setGlass(value) } }
     override fun setOnlineImages(value: Boolean) { scope.launch { graph.settings.setOnlineImages(value) } }
     override fun setRepeatAnimations(value: Boolean) { scope.launch { graph.settings.setRepeatAnimations(value) } }
+    override fun setByPart(value: Boolean) { scope.launch { graph.settings.setByPart(value) } }
     override fun setScanFolders(folders: Set<String>) { scope.launch { graph.settings.setScanFolders(folders) } }
 
     override fun setLanguage(language: AppLanguage) {

@@ -41,6 +41,7 @@ import org.qaqrevival.amr.ui.pages.LogsPage
 import org.qaqrevival.amr.ui.pages.ModPage
 import org.qaqrevival.amr.ui.pages.ModsPage
 import org.qaqrevival.amr.ui.pages.OperatorPage
+import org.qaqrevival.amr.ui.pages.PartPage
 import org.qaqrevival.amr.ui.pages.CategoriesPage
 import org.qaqrevival.amr.ui.pages.SubjectPage
 import org.qaqrevival.amr.ui.pages.StoryPage
@@ -146,6 +147,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.Main> { MainPage(chrome) }
                         entry<Route.Operator>(swipeDismiss = swipe) { OperatorPage(it.id) }
                         entry<Route.Mod>(swipeDismiss = swipe) { ModPage(it.id) }
+                        entry<Route.Part>(swipeDismiss = swipe) { PartPage(it.logical, it.key) }
                         entry<Route.Story>(swipeDismiss = swipe) { StoryPage(it.id) }
                         entry<Route.Subject>(swipeDismiss = swipe) { SubjectPage(it.key) }
                         entry<Route.Viewer>(swipeDismiss = swipe) { ViewerPage(it.target) }

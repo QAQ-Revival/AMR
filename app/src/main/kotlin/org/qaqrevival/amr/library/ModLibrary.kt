@@ -174,7 +174,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
             val top = (states.values.maxOfOrNull { it.priority } ?: 0) + 1
             for ((id, enabled) in changes) {
                 val state = states[id] ?: ModState()
-                states[id] = state.copy(enabled = enabled, priority = if (enabled && !state.enabled) top else state.priority)
+                states[id] = state.copy(enabled = enabled, parts = null, priority = if (enabled && !state.enabled) top else state.priority)
             }
             writeStates()
             publish(currentInfos())

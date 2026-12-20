@@ -1,0 +1,570 @@
+package org.qaqrevival.amr.ui.pages
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clipScrollableContainer
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.PartChange
+import org.qaqrevival.amr.library.PartOption
+import org.qaqrevival.amr.library.PartSlot
+import org.qaqrevival.amr.library.PartVersion
+import org.qaqrevival.amr.library.partChanges
+import org.qaqrevival.amr.library.partFile
+import org.qaqrevival.amr.library.partOutfit
+import org.qaqrevival.amr.library.partSlots
+import org.qaqrevival.amr.library.restoreChanges
+import org.qaqrevival.amr.ui.ActionTone
+import org.qaqrevival.amr.ui.AmrColors
+import org.qaqrevival.amr.ui.AmrController
+import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.EmptyState
+import org.qaqrevival.amr.ui.Footnote
+import org.qaqrevival.amr.ui.InlineAction
+import org.qaqrevival.amr.ui.LocalAmr
+import org.qaqrevival.amr.ui.LocalNavigator
+import org.qaqrevival.amr.ui.LocalStoryActions
+import org.qaqrevival.amr.ui.PageScaffold
+import org.qaqrevival.amr.ui.PageTabs
+import org.qaqrevival.amr.ui.PageToggle
+import org.qaqrevival.amr.ui.Route
+import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.StatusTag
+import org.qaqrevival.amr.ui.StoryActions
+import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.ui.UNASSIGNED
+import org.qaqrevival.amr.ui.cardSegment
+import org.qaqrevival.amr.ui.dateTime
+import org.qaqrevival.amr.ui.listSeparator
+import org.qaqrevival.amr.ui.operatorName
+import org.qaqrevival.amr.ui.resourceName
+import org.qaqrevival.amr.ui.statusOf
+import org.qaqrevival.amr.ui.storyIds
+import org.qaqrevival.amr.ui.storyTitle
+import org.qaqrevival.amr.ui.symbol
+import org.qaqrevival.amr.ui.typeIcon
+import org.qaqrevival.amr.ui.viewer.FullscreenHost
+import org.qaqrevival.amr.ui.viewer.LocalViewerCache
+import org.qaqrevival.amr.ui.viewer.PartPreview
+import org.qaqrevival.amr.ui.viewer.ViewerCache
+import org.qaqrevival.amr.ui.viewer.outfitKey
+import org.qaqrevival.amr.ui.viewer.outfitName
+import org.qaqrevival.amr.ui.viewer.outfitOrder
+import org.qaqrevival.amr.unity.ark.LogicalPath
+import org.qaqrevival.amr.unity.merge.BundleParts
+import org.qaqrevival.amr.viewer.ViewerTarget
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Backup
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Replace
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
+
+/**
+ * A page's type tabs and, at their end, the switch between whole mods and single parts. Both are
+ * lists of the one page, so turning between them rebuilds nothing else.
+ *
+ * @param parts which list is shown; null on a page that has nothing to take apart.
+ */
+@Composable
+internal fun PartModeRow(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, parts: Boolean?, onMode: (Boolean) -> Unit) {
+    if (tabs.size < 2 && parts == null) return
+    Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tabs.size > 1) PageTabs(tabs, selected, onSelect, Modifier.weight(1f).clipScrollableContainer(Orientation.Horizontal))
+        else Spacer(Modifier.weight(1f))
+        if (parts != null) PageToggle(
+            stringResource(if (parts) R.string.parts_by else R.string.parts_whole), { onMode(!parts) },
+            icon = MiuixIcons.Symbol.Replace, modifier = Modifier.padding(start = 2.dp, end = 12.dp), rule = tabs.size > 1,
+        )
+    }
+}
+
+// ---- what the parts are --------------------------------------------------------------------------
+
+private val numbers = Regex("""\d+""")
+private fun sortPart(name: String) = numbers.replace(name) { it.value.padStart(8, '0') }
+private val outfitKinds = listOf(BundleParts.ART, BundleParts.BATTLE, BundleParts.BASE, BundleParts.DYNAMIC)
+/** In the order the type tabs have them. */
+private val categories = ContentTypes.ALL.filter { it in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.CG, ContentTypes.STORY) }
+
+private fun category(key: String): String = when (key.substringBefore(':')) {
+    BundleParts.CG -> ContentTypes.CG
+    BundleParts.STORY -> ContentTypes.STORY
+    else -> key.substringAfter(':').let { if ('#' in it || '@' in it) ContentTypes.SKIN else ContentTypes.ORIGINAL }
+}
+
+/** The stories that show a part; a picture several stories share changes in all of them. */
+private fun keyStories(amr: AmrController, logical: String, key: String): List<String> = when (key.substringBefore(':')) {
+    BundleParts.CG -> amr.resources.pictureStories(key.substringAfter(':')).ifEmpty { amr.resources.storyIds(logical) }
+    BundleParts.STORY -> amr.resources.storyIds(logical)
+    else -> emptyList()
+}
+
+@Composable
+internal fun partLabel(key: String): String {
+    val id = key.substringAfter(':')
+    return when (key.substringBefore(':')) {
+        BundleParts.BATTLE -> stringResource(R.string.parts_battle)
+        BundleParts.BASE -> stringResource(R.string.parts_base)
+        BundleParts.DYNAMIC -> stringResource(R.string.content_dynamic)
+        BundleParts.STORY -> resourceName("avg/characters/$id.ab")
+        BundleParts.CG -> resourceName("avg/images/$id.ab")
+        else -> {
+            val stage = when (id.substringAfterLast('_')) {
+                "1" -> R.string.viewer_stage_default
+                "1+" -> R.string.viewer_stage_elite1
+                "2" -> R.string.viewer_stage_elite2
+                else -> null
+            }
+            listOfNotNull(stage?.let { stringResource(it) }, stringResource(R.string.parts_art)).joinToString(" · ")
+        }
+    }
+}
+
+/** Whose part it is: the operator and outfit, or the story. */
+@Composable
+private fun partOwner(logical: String, key: String): String {
+    val amr = LocalAmr.current
+    return when (key.substringBefore(':')) {
+        BundleParts.CG -> keyStories(amr, logical, key).singleOrNull()?.let { storyTitle(it) } ?: stringResource(ContentTypes.label(ContentTypes.CG))
+        BundleParts.STORY -> stringResource(ContentTypes.label(ContentTypes.STORY))
+        else -> {
+            val operator = LogicalPath.characterIds(logical).firstNotNullOfOrNull { amr.operator(it) }
+            listOfNotNull(operator?.let { operatorName(it) }, outfitName(outfitKey(amr, partOutfit(key)))).distinct().joinToString(" · ")
+        }
+    }
+}
+
+/** A mod is told from another of the same name by its author, else by when it was imported. */
+@Composable
+private fun versionName(mod: LibraryMod, others: List<PartVersion>): String {
+    val name = mod.info.name
+    if (others.count { it.mod.info.name == name } < 2) return name
+    return "$name · " + mod.info.author.ifEmpty { dateTime(mod.info.importedAt) }
+}
+
+internal class PartSection(val key: String, val category: String, val slots: List<PartSlot>)
+
+/**
+ * The parts a page manages, by outfit (or by kind for story pictures and portraits).
+ *
+ * @param versions every version of every bundle involved, also from mods the page does not list:
+ * switching one part must let the others of that bundle be.
+ * @param covered the page's mods that are listed here part by part; the rest are managed whole.
+ */
+internal class PartsModel(val versions: List<PartVersion>, val sections: List<PartSection>, val covered: Set<String>) {
+    val types: Set<String> = sections.mapTo(hashSetOf()) { it.category }
+    fun shown(type: String?): List<PartSection> = if (type == null) sections else sections.filter { it.category == type }
+}
+
+private class LoadedParts(val versions: List<PartVersion>)
+
+/** Every mod's versions for the bundles at [paths]. Reading is cached, so only a first visit waits. */
+@Composable
+private fun rememberVersions(paths: Set<String>): LoadedParts? {
+    val amr = LocalAmr.current
+    val library by amr.mods.collectAsState()
+    val relevant = remember(library, paths) { library.filter { it.partFile()?.logical?.lowercase() in paths } }
+    val inputs = remember(relevant) { relevant.map { it.id to it.info.files.single() } }
+    var options by remember { mutableStateOf<Map<String, List<PartOption>>?>(null) }
+    LaunchedEffect(inputs) {
+        options = withContext(Dispatchers.IO) {
+            relevant.associate { mod ->
+                mod.id to try {
+                    amr.modParts(mod)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        }
+    }
+    return remember(relevant, options) {
+        val loaded = options ?: return@remember null
+        val versions = relevant.flatMap { mod ->
+            val entries = loaded[mod.id].orEmpty()
+            val all = entries.flatMapTo(linkedSetOf()) { it.linked }
+            entries.map { PartVersion(mod, it, all) }
+        }
+        LoadedParts(versions)
+    }
+}
+
+/** The parts of [mods]; null while their bundles are read for the first time. */
+@Composable
+internal fun rememberParts(mods: List<LibraryMod>, storyId: String? = null): PartsModel? {
+    val amr = LocalAmr.current
+    val ids = remember(mods) { mods.mapTo(hashSetOf()) { it.id } }
+    val paths = remember(mods) { mods.mapNotNullTo(hashSetOf()) { it.partFile()?.logical?.lowercase() } }
+    val loaded = rememberVersions(paths)
+    return remember(loaded, ids, storyId, amr.resources) {
+        loaded ?: return@remember null
+        val slots = partSlots(loaded.versions).filter { slot ->
+            slot.offers.any { it.mod.id in ids } && (storyId == null || storyId == UNASSIGNED ||
+                keyStories(amr, slot.logical, slot.key).let { it.isEmpty() || storyId in it })
+        }
+        val grouped = slots.groupBy { if (it.kind in outfitKinds) outfitKey(amr, partOutfit(it.key)) else category(it.key) }
+        val outfits = outfitOrder(amr, grouped.keys.filter { it !in categories })
+        val sections = (outfits + categories.filter { it in grouped }).map { key ->
+            val list = grouped.getValue(key).sortedWith(compareBy({ outfitKinds.indexOf(it.kind) }, { sortPart(it.subject) }, { it.logical }))
+            PartSection(key, category(list.first().key), list)
+        }.sortedBy { categories.indexOf(it.category) }
+        PartsModel(loaded.versions, sections, slots.flatMapTo(hashSetOf()) { slot -> slot.offers.map { it.mod.id } }.apply { retainAll(ids) })
+    }
+}
+
+private fun apply(amr: AmrController, actions: StoryActions, slots: Collection<PartSlot>, changes: Map<String, PartChange>) {
+    if (changes.isEmpty()) return
+    val shared = slots.flatMapTo(linkedSetOf()) { slot -> keyStories(amr, slot.logical, slot.key).takeIf { it.size > 1 }.orEmpty() }
+    actions.applyParts(changes, shared) {}
+}
+
+// ---- thumbnails ----------------------------------------------------------------------------------
+
+private val drawn = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+/** A still of the part itself, as [modId] has it or as the game does; its kind's icon until it is drawn. */
+@Composable
+internal fun PartThumbnail(modId: String?, logical: String, key: String, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
+    val amr = LocalAmr.current
+    val id = "$modId|$logical|$key"
+    // A row scrolled back into view shows its picture at once; where it is kept is asked again all the same.
+    val picture by produceState(drawn[id], id) {
+        value = drawn[id]
+        val file = try {
+            amr.partThumbnail(modId, logical, key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (file != null) drawn[id] = file else drawn.remove(id)
+        value = file
+    }
+    val kind = key.substringBefore(':')
+    val model = kind == BundleParts.BATTLE || kind == BundleParts.BASE
+    Box(modifier.clip(RoundedCornerShape(corner)).background(MiuixTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        val file = picture
+        if (file == null) {
+            val type = when (kind) {
+                BundleParts.BATTLE, BundleParts.BASE -> ContentTypes.CHIBI
+                BundleParts.DYNAMIC -> ContentTypes.DYNAMIC
+                BundleParts.CG -> ContentTypes.CG
+                BundleParts.STORY -> ContentTypes.STORY
+                else -> ContentTypes.ORIGINAL
+            }
+            Icon(symbol(typeIcon(type)), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceContainerHigh, modifier = Modifier.size(22.dp))
+        } else {
+            // Models are small and shown whole; artwork fills the tile from its head down.
+            AsyncImage(
+                model = file,
+                contentDescription = null,
+                contentScale = if (model) ContentScale.Fit else ContentScale.Crop,
+                alignment = if (kind == BundleParts.ART || kind == BundleParts.STORY) Alignment.TopCenter else Alignment.Center,
+                modifier = Modifier.fillMaxSize().padding(if (model) 3.dp else 0.dp),
+            )
+        }
+    }
+}
+
+// ---- the list of parts ---------------------------------------------------------------------------
+
+@Composable
+private fun PartLine(title: String, summary: String, accent: Boolean, modifier: Modifier = Modifier, opens: Boolean = false, tags: @Composable () -> Unit = {}) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            // A name that leads somewhere carries its arrow, wherever the line ends.
+            if (opens) Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 2.dp).size(14.dp))
+        }
+        Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                summary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (accent) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            tags()
+        }
+    }
+}
+
+@Composable
+private fun Chevron() {
+    Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+}
+
+/**
+ * The parts of [parts] as rows under their outfits. A row shows the part as it is in use now and
+ * opens its page, where the versions are compared and picked.
+ */
+internal fun LazyListScope.partSections(parts: PartsModel, type: String?) {
+    val sections = parts.shown(type)
+    for (section in sections) {
+        item("part-header:${section.key}") { PartHeader(parts, section) }
+        items(section.slots.size, key = { "part:${section.slots[it].logical}|${section.slots[it].key}" }) { i ->
+            val slot = section.slots[i]
+            val navigator = LocalNavigator.current
+            val amr = LocalAmr.current
+            val applied by amr.applied.collectAsState()
+            val update by amr.update.collectAsState()
+            val selected = slot.selected
+            val current = selected.lastOrNull()
+            Row(
+                Modifier.cardSegment(i, section.slots.size).clickable { navigator.push(Route.Part(slot.logical, slot.key)) }
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PartThumbnail(current?.mod?.id, slot.logical, slot.key, Modifier.size(56.dp))
+                Spacer(Modifier.width(12.dp))
+                PartLine(
+                    partLabel(slot.key),
+                    current?.let { versionName(it.mod, slot.offers) } ?: stringResource(R.string.parts_original),
+                    accent = current != null, modifier = Modifier.weight(1f),
+                ) {
+                    val status = current?.let { statusOf(it.mod, applied, update) }
+                    if (selected.size > 1) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
+                    else if (status?.needsAttention == true) StatusTag(status)
+                }
+                Text(
+                    stringResource(R.string.parts_versions, slot.offers.size + 1),
+                    style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+                Chevron()
+            }
+        }
+        item("part-gap:${section.key}") { Spacer(Modifier.size(AmrDimens.Gap)) }
+    }
+}
+
+@Composable
+private fun PartHeader(parts: PartsModel, section: PartSection) {
+    val amr = LocalAmr.current
+    val actions = LocalStoryActions.current
+    val busy by amr.progress.collectAsState()
+    val label = if (section.key in categories) stringResource(ContentTypes.label(section.key)) else outfitName(section.key)
+    Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MiuixTheme.textStyles.subtitle, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.weight(1f))
+        val changed = section.slots.filter { it.selected.isNotEmpty() }
+        InlineAction(
+            stringResource(R.string.parts_restore),
+            { apply(amr, actions, changed, restoreChanges(parts.versions, changed)) },
+            enabled = changed.isNotEmpty() && busy == null,
+        )
+    }
+}
+
+// ---- a mod's own parts ---------------------------------------------------------------------------
+
+/**
+ * What [mod] changes, part by part, under its main switch: each row shows the mod's version of
+ * the part and opens the page that compares it with the others. A mod of several parts gets a
+ * switch per part, to use some of it only.
+ */
+@Composable
+internal fun ModParts(mod: LibraryMod) {
+    val amr = LocalAmr.current
+    val actions = LocalStoryActions.current
+    val navigator = LocalNavigator.current
+    val busy by amr.progress.collectAsState()
+    val parts = rememberParts(remember(mod.id, mod.info.files) { listOf(mod) }) ?: return
+    val count = parts.sections.sumOf { it.slots.size }
+    if (count == 0) return
+    for (section in parts.sections) {
+        val heading = stringResource(R.string.parts_section)
+        val label = if (section.key in categories) stringResource(ContentTypes.label(section.key)) else outfitName(section.key)
+        Section(if (parts.sections.size == 1) heading else "$heading · $label") {
+            for (slot in section.slots) {
+                val mine = slot.offers.firstOrNull { it.mod.id == mod.id } ?: continue
+                val used = mine.selected(emptyMap())
+                val other = slot.selected.lastOrNull { it.mod.id != mod.id }
+                Row(
+                    Modifier.fillMaxWidth().clickable { navigator.push(Route.Part(slot.logical, slot.key)) }
+                        .padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PartThumbnail(mod.id, slot.logical, slot.key, Modifier.size(56.dp))
+                    Spacer(Modifier.width(12.dp))
+                    PartLine(
+                        partLabel(slot.key),
+                        if (used) stringResource(R.string.parts_in_use)
+                        else stringResource(R.string.parts_current, other?.let { versionName(it.mod, slot.offers) } ?: stringResource(R.string.parts_original)),
+                        accent = used, modifier = Modifier.weight(1f),
+                    )
+                    if (count > 1) {
+                        Switch(
+                            checked = used,
+                            onCheckedChange = { on -> apply(amr, actions, listOf(slot), partChanges(parts.versions, mine, on)) },
+                            enabled = busy == null,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    } else {
+                        Chevron()
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- one part and its versions -------------------------------------------------------------------
+
+/**
+ * One part of the game and what can stand in it: the game's own and every mod's version, each
+ * with the full preview, the one in use first. Picking one takes effect at once.
+ */
+@Composable
+fun PartPage(logical: String, key: String) {
+    val amr = LocalAmr.current
+    val actions = LocalStoryActions.current
+    val navigator = LocalNavigator.current
+    val applied by amr.applied.collectAsState()
+    val update by amr.update.collectAsState()
+    val busy by amr.progress.collectAsState()
+    val path = logical.lowercase()
+    val loaded = rememberVersions(remember(path) { setOf(path) })
+    val slot = remember(loaded, path, key) { loaded?.let { partSlots(it.versions).firstOrNull { slot -> slot.logical == path && slot.key == key } } }
+    // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
+    val first = remember(slot != null) { slot?.selected?.mapTo(hashSetOf()) { it.mod.id }.orEmpty() }
+    val cache = remember { ViewerCache() }
+
+    FullscreenHost {
+        CompositionLocalProvider(LocalViewerCache provides cache) {
+            PageScaffold(title = partLabel(key), subtitle = partOwner(path, key), onBack = { navigator.pop() }) { padding, modifier ->
+                LazyColumn(modifier = modifier, contentPadding = padding) {
+                    if (loaded == null) {
+                        item { Footnote(stringResource(R.string.viewer_loading)) }
+                        return@LazyColumn
+                    }
+                    if (slot == null) {
+                        item { EmptyState(stringResource(R.string.parts_gone), icon = MiuixIcons.Symbol.Backup) }
+                        return@LazyColumn
+                    }
+                    val selected = slot.selected
+                    val versions = loaded.versions
+                    val original: LazyListScope.() -> Unit = {
+                        item("original") {
+                            // Going back to the game's own takes along what the version in use shares with other parts.
+                            val linked = selected.flatMapTo(linkedSetOf()) { it.part.linked } - key
+                            VersionCard(
+                                title = stringResource(R.string.parts_original),
+                                summary = stringResource(R.string.parts_original_summary),
+                                used = selected.isEmpty(),
+                                enabled = busy == null,
+                                note = linkedNote(linked),
+                                onUse = { apply(amr, actions, listOf(slot), restoreChanges(versions, listOf(slot))) },
+                            ) { PartPreview(ViewerTarget.original(path), setOf(key)) }
+                        }
+                    }
+                    val cards: LazyListScope.(List<PartVersion>) -> Unit = { list ->
+                        items(list, key = { it.mod.id }) { version ->
+                            val used = version in selected
+                            val status = if (used) statusOf(version.mod, applied, update) else null
+                            VersionCard(
+                                title = versionName(version.mod, slot.offers),
+                                summary = listOfNotNull(version.mod.info.author.takeIf { it.isNotBlank() }, dateTime(version.mod.info.importedAt)).joinToString(" · "),
+                                used = used,
+                                enabled = busy == null,
+                                note = linkedNote(version.part.linked - key),
+                                onUse = { apply(amr, actions, listOf(slot), partChanges(versions, version, true)) },
+                                onOpen = { navigator.push(Route.Mod(version.mod.id)) },
+                                tags = {
+                                    if (used && selected.size > 1) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
+                                    if (status?.needsAttention == true) StatusTag(status)
+                                },
+                            ) { PartPreview(ViewerTarget.mod(version.mod.id), setOf(key)) }
+                        }
+                    }
+                    // What is in use leads; the game's own comes before the candidates not in use.
+                    cards(slot.offers.filter { it.mod.id in first })
+                    original()
+                    cards(slot.offers.filter { it.mod.id !in first })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun linkedNote(keys: Set<String>): String? {
+    if (keys.isEmpty()) return null
+    val separator = listSeparator()
+    val names = keys.map { partLabel(it) }.distinct().joinToString(separator)
+    return stringResource(R.string.parts_linked_with, names)
+}
+
+/** One version: what it is, whether it is the one in use, and its preview. */
+@Composable
+private fun VersionCard(
+    title: String,
+    summary: String,
+    used: Boolean,
+    enabled: Boolean,
+    note: String?,
+    onUse: () -> Unit,
+    onOpen: (() -> Unit)? = null,
+    tags: @Composable () -> Unit = {},
+    preview: @Composable () -> Unit,
+) {
+    Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
+        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            PartLine(
+                title, summary, accent = false, opens = onOpen != null, tags = tags,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(enabled = onOpen != null) { onOpen?.invoke() }.padding(vertical = 6.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            if (used) Tag(stringResource(R.string.parts_in_use), Modifier.padding(end = 4.dp), color = AmrColors.Success)
+            else InlineAction(stringResource(R.string.parts_use), onUse, enabled = enabled, tone = ActionTone.Primary)
+        }
+        preview()
+        if (note != null) {
+            Text(
+                note, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 2.dp),
+            )
+        }
+    }
+}

@@ -71,10 +71,18 @@ data class ModInfo(
 
 /** @param kept the user chose to keep this mod though it changes nothing, and is not asked again. */
 @Serializable
-data class ModState(val enabled: Boolean = false, val priority: Int = 0, val favorite: Boolean = false, val kept: Boolean = false)
+data class ModState(
+    val enabled: Boolean = false, val priority: Int = 0, val favorite: Boolean = false, val kept: Boolean = false,
+    /** null means the whole mod (including pre-existing records); otherwise game asset keys. */
+    val parts: Set<String>? = null,
+)
 
 /** A mod with its switch state. */
 data class LibraryMod(val info: ModInfo, val state: ModState) {
     val id: String get() = info.id
     val enabled: Boolean get() = state.enabled
+    val partial: Boolean get() = enabled && state.parts != null
+
+    /** Keep old signatures valid. A selection change must invalidate an otherwise intact build. */
+    fun layerKey(file: ModFile): String = "$id:${file.sha1}" + (state.parts?.sorted()?.joinToString("|", ":") ?: "")
 }

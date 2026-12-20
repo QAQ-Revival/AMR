@@ -82,6 +82,7 @@ import org.qaqrevival.amr.unity.spine.SkeletonBinary
 import org.qaqrevival.amr.viewer.BundleViewer
 import org.qaqrevival.amr.viewer.LoadedSpine
 import org.qaqrevival.amr.viewer.animationNames
+import org.qaqrevival.amr.viewer.part
 import org.qaqrevival.amr.viewer.SoundItem
 import org.qaqrevival.amr.viewer.ViewerFile
 import org.qaqrevival.amr.viewer.ViewerTarget
@@ -266,6 +267,51 @@ fun GamePreview(logical: String, title: String? = null) {
     if (pages.isEmpty()) return
     if (title != null) top.yukonga.miuix.kmp.basic.SmallTitle(title)
     PagesCard(pages)
+}
+
+/**
+ * One part as one source has it, with everything a mod's own preview offers: [target] is a mod's
+ * file or the game's original. The parts of a bundle that were not asked for stay out.
+ */
+@Composable
+internal fun PartPreview(target: String, keys: Set<String>) {
+    val amr = LocalAmr.current
+    val files by produceState<Result<List<ViewerFile>>?>(null, target) {
+        value = runCatching { amr.viewerFiles(target) }
+    }
+    val file = files?.getOrNull()?.singleOrNull()
+    val result = rememberViewerResult(file)
+    val error = files?.exceptionOrNull() ?: result?.exceptionOrNull()
+    when {
+        error != null -> PartNote(stringResource(R.string.viewer_failed), error.message)
+        files == null || file != null && result == null -> PartNote(stringResource(R.string.viewer_loading))
+        else -> {
+            val viewer = result?.getOrNull()
+            val part = remember(viewer, keys) { viewer?.contents?.part(keys) }
+            when {
+                viewer == null || part == null || part.isEmpty ->
+                    PartNote(stringResource(if (file == null && target.startsWith(ViewerTarget.ORIGINAL)) R.string.parts_original_missing else R.string.viewer_nothing))
+                part.images.isNotEmpty() -> ArtworkPanel(viewer, part.images)
+                part.spines.isNotEmpty() -> SpinePanel(viewer, part.spines)
+                else -> StoryPanel(viewer, part.faces)
+            }
+        }
+    }
+}
+
+/** What stands where a part's preview would be while it is read, or when there is none. */
+@Composable
+private fun PartNote(title: String, detail: String? = null) {
+    Column(
+        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainerHigh).padding(16.dp),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
+        if (!detail.isNullOrBlank()) {
+            Text(detail, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
 }
 
 /** A picture that came with the mod. */
@@ -748,7 +794,7 @@ fun outfitName(key: String): String {
 }
 
 /** Default look first, then outfits in the catalog's order. */
-private fun outfitOrder(amr: AmrController, keys: Collection<String>): List<String> {
+internal fun outfitOrder(amr: AmrController, keys: Collection<String>): List<String> {
     fun rank(key: String): Int {
         if (OPERATOR.matches(key)) return -1
         val operator = OPERATOR.find(key)?.value?.let { amr.operator(it) } ?: return Int.MAX_VALUE
@@ -798,13 +844,37 @@ private fun DynamicFile(file: ViewerFile) {
     }
 }
 
+/**
+ * Bundles a page keeps open after their previews scrolled away, so that going back and forth
+ * between versions to compare them does not read each one again. The few most recent, within a
+ * size that a phone's memory takes.
+ */
+internal class ViewerCache(private val count: Int = 3, private val bytes: Long = 96L shl 20) {
+    private val opened = LinkedHashMap<String, Pair<Long, BundleViewer>>(8, 0.75f, true)
+
+    @Synchronized fun get(key: String): BundleViewer? = opened[key]?.second
+
+    @Synchronized fun put(file: ViewerFile, viewer: BundleViewer) {
+        opened[file.key] = file.size to viewer
+        while (opened.size > 1 && (opened.size > count || opened.values.sumOf { it.first } > bytes)) opened.remove(opened.keys.first())
+    }
+}
+
+internal val LocalViewerCache = androidx.compose.runtime.compositionLocalOf<ViewerCache?> { null }
+
 /** Opens [file] once it is shown; null while it is read. */
 @Composable
 fun rememberViewerResult(file: ViewerFile?): Result<BundleViewer>? {
     val amr = LocalAmr.current
-    val viewer by produceState<Result<BundleViewer>?>(null, file) {
+    val cache = LocalViewerCache.current
+    val kept = remember(file?.key, cache) { file?.let { cache?.get(it.key) } }
+    val viewer by produceState(kept?.let { Result.success(it) }, file) {
+        if (kept != null) {
+            value = Result.success(kept)
+            return@produceState
+        }
         value = null
-        value = file?.let { runCatching { BundleViewer.open(it, amr.media) } }
+        value = file?.let { opening -> runCatching { BundleViewer.open(opening, amr.media) }.onSuccess { cache?.put(opening, it) } }
     }
     return viewer
 }
@@ -1043,7 +1113,9 @@ fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, conflictsO
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(mod.info.name, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(org.qaqrevival.amr.ui.modKind(mod.info), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val summary = if (mod.partial) stringResource(R.string.parts_count, mod.state.parts.orEmpty().size)
+                                        else org.qaqrevival.amr.ui.modKind(mod.info)
+                                    Text(summary, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Spacer(Modifier.width(8.dp))

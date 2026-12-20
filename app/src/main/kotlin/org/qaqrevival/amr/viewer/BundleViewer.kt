@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.unity.assets.AudioEntry
 import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.assets.FaceSet
 import org.qaqrevival.amr.unity.assets.ImageEntry
 import org.qaqrevival.amr.unity.assets.SpineEntry
 import org.qaqrevival.amr.unity.assets.SpineRole
@@ -149,6 +150,70 @@ object ViewerDecode {
             i += step
         }
         return partial < 50 || over * 25 < partial
+    }
+}
+
+/** The pictures, skeletons and portraits one part of a bundle is made of. */
+class PartContent(val images: List<ImageEntry>, val spines: List<SpineEntry>, val faces: List<FaceSet>) {
+    val isEmpty: Boolean get() = images.isEmpty() && spines.isEmpty() && faces.isEmpty()
+}
+
+private val ANIMATED_ROLES = setOf(SpineRole.DYNAMIC, SpineRole.ENTRANCE, SpineRole.PORTRAIT)
+
+/** What the part [keys] (named as [org.qaqrevival.amr.unity.merge.BundleParts] names them) show in this bundle. */
+fun BundleContents.part(keys: Set<String>): PartContent {
+    val pictures = images.filter { image ->
+        val id = image.name.lowercase().removePrefix("illust_")
+        image.primary && ("art:$id" in keys || "cg:$id" in keys)
+    }
+    val dynamic = keys.any { it.startsWith("dynamic:") }
+    val skeletons = spines.filter { spine ->
+        val subject = spine.subject.lowercase()
+        when (spine.role) {
+            SpineRole.BASE -> "base:$subject" in keys
+            SpineRole.FRONT, SpineRole.BACK, SpineRole.BATTLE -> "battle:$subject" in keys
+            else -> dynamic && spine.role in ANIMATED_ROLES
+        }
+    }
+    return PartContent(pictures, skeletons, if (keys.any { it.startsWith("story:") }) faces else emptyList())
+}
+
+/** A small still of one part: its picture, its portrait's body, or its skeleton's starting pose. */
+object PartStill {
+    fun render(contents: BundleContents, key: String, media: ViewerMedia, maxSide: Int): ImageBitmap? {
+        val part = contents.part(setOf(key))
+        val picture = part.images.firstOrNull() ?: part.faces.firstOrNull()?.body
+        if (picture != null) {
+            val pixels = ViewerDecode.pixels(contents, picture.texture, maxSide, picture.crop, media) ?: return null
+            return media.image(trim(pixels))
+        }
+        // The artwork before its entrance, the front before the back.
+        val entry = part.spines.minByOrNull { it.role.ordinal } ?: return null
+        return SpineSnapshot.render(ViewerDecode.spine(contents, entry, media), media, maxSide)
+    }
+
+    /** Artwork sits in the middle of a mostly empty square; a thumbnail shows only what is drawn. */
+    private fun trim(pixels: Pixels): Pixels {
+        val w = pixels.width
+        val h = pixels.height
+        var left = w
+        var top = h
+        var right = -1
+        var bottom = -1
+        for (y in 0 until h) for (x in 0 until w) {
+            if (pixels.argb[y * w + x] ushr 24 > 24) {
+                if (x < left) left = x
+                if (x > right) right = x
+                if (y < top) top = y
+                if (y > bottom) bottom = y
+            }
+        }
+        if (right < left || (left == 0 && top == 0 && right == w - 1 && bottom == h - 1)) return pixels
+        val tw = right - left + 1
+        val th = bottom - top + 1
+        val out = IntArray(tw * th)
+        for (row in 0 until th) System.arraycopy(pixels.argb, (top + row) * w + left, out, row * tw, tw)
+        return Pixels(tw, th, out, pixels.premultiplied)
     }
 }
 

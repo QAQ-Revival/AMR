@@ -30,12 +30,15 @@ object ViewerTarget {
     const val MOD = "mod:"
     const val GAME = "game:"
     const val PICKED = "picked"
-    /** One file of the game's, by game path. */
+    /** One file of the game's as it is now, mods included, by game path. */
     const val BUNDLE = "bundle:"
+    /** One file of the game's as the game shipped it, whatever mods are laid over it now. */
+    const val ORIGINAL = "original:"
 
     fun mod(id: String) = MOD + id
     fun game(operatorId: String) = GAME + operatorId
     fun bundle(logical: String) = BUNDLE + logical
+    fun original(logical: String) = ORIGINAL + logical
 }
 
 /** One bundle the viewer can open; [read] loads it when it is shown. */

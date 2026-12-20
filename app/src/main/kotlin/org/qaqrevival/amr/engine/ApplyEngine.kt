@@ -52,6 +52,7 @@ data class SyncReport(
     /** null when a complete reconciliation was needed, otherwise the affected logical files. */
     val targets: Set<String>? = null,
     val conflictFiles: List<String> = emptyList(),
+    val rejected: Set<String> = emptySet(),
 ) {
     val ok: Boolean get() = errors.isEmpty()
 }
@@ -115,6 +116,7 @@ class ApplyEngine(
         val conflicts = ArrayList<String>()
         val conflictFiles = LinkedHashSet<String>()
         val errors = ArrayList<String>()
+        val rejected = hashSetOf<String>()
         var unchanged = 0
         val listChanges = HashMap<String, Pair<String, Long>>()
 
@@ -130,7 +132,10 @@ class ApplyEngine(
                 progress.update(display, i, keys.size)
                 val info = session.index.resolve(key)
                 if (info == null) {
-                    if (layers.isNotEmpty()) skipped += texts.get(R.string.sync_missing_in_game, display)
+                    if (layers.isNotEmpty()) {
+                        rejected += key
+                        skipped += texts.get(R.string.sync_missing_in_game, display)
+                    }
                     continue
                 }
                 try {
@@ -159,7 +164,7 @@ class ApplyEngine(
                         records.remove(key)
                         continue
                     }
-                    val signature = layers.map { "${it.mod.id}:${it.file.sha1}" }
+                    val signature = layers.map { it.mod.layerKey(it.file) }
                     if (record != null && intact && record.layers == signature && key !in force && (record.layers.size < 2 || record.activeMods != null)) {
                         if (record.conflicts.isNotEmpty()) {
                             conflictFiles += display
@@ -175,10 +180,11 @@ class ApplyEngine(
                         else -> currentOriginal(session, info, path, modDigests, foreign, record, saved)
                     }
                     if (original == null) {
+                        rejected += key
                         skipped += texts.get(R.string.sync_replaced_by_other, display)
                         continue
                     }
-                    if (layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
+                    if (layers.none { it.mod.partial } && layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
                         // The mod is the game's own file, byte for byte: nothing to lay over it, now or after an update.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
                         records.remove(key)
@@ -229,6 +235,7 @@ class ApplyEngine(
                 } catch (e: Throwable) {
                     // Running out of memory on one large bundle is that bundle's failure, not the end of the run.
                     if (e is CancellationException) throw e
+                    rejected += key
                     log.error(texts.get(R.string.sync_failed_log, display), e)
                     errors += texts.get(R.string.sync_item_detail, display, e.message ?: e.javaClass.simpleName)
                 }
@@ -251,7 +258,7 @@ class ApplyEngine(
                 ),
             )
         }
-        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors, selected, conflictFiles.toList())
+        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors, selected, conflictFiles.toList(), rejected)
     }
 
     /** Compares the game with what this app last wrote. */
@@ -278,7 +285,7 @@ class ApplyEngine(
                 if (file.delta?.isEmpty() == true) return@any false
                 val record = state.bundles[logical]
                 session.index.resolve(logical) != null &&
-                    (record == null || record.logical in overwritten || record.layers.none { it.startsWith(mod.id + ":") })
+                    (record == null || record.logical in overwritten || mod.layerKey(file) !in record.layers)
             }
         }.map { it.id }
         val absent = enabled.filter { mod ->
@@ -446,8 +453,12 @@ class ApplyEngine(
 
     private fun build(session: GameSession, original: ByteArray, layers: List<Layer>): Built {
         val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
-        // Files that are not bundles (or originals that are not) are replaced whole; the top layer wins.
-        if (!BundleFile.isUnityFs(original) || files.any { !isUnityFs(it.second) }) {
+        // Never silently fall back to replacing a Unity bundle with raw bytes (or vice versa).
+        val unity = BundleFile.isUnityFs(original)
+        if (files.any { isUnityFs(it.second) != unity } || (!unity && layers.any { it.mod.partial })) {
+            throw IOException(texts.get(R.string.parts_incompatible))
+        }
+        if (!unity) {
             val top = files.last()
             val bytes = top.second.readBytes()
             val ids = files.map { it.first.mod.id }.distinct()
@@ -458,9 +469,20 @@ class ApplyEngine(
         // Each mod file is parsed and let go of at once, and the merge empties the parsed bundles as
         // it takes their data: a voice mod of a hundred megabytes otherwise does not fit the heap.
         val mergeLayers = files.map { (layer, file) ->
-            MergeLayer(layer.mod.id, BundleFile.read(file.readBytes()), layer.file.delta?.toSet())
+            MergeLayer(layer.mod.id, {
+                val bytes = file.readBytes()
+                if (layer.mod.partial && layer.file.sha1.isNotBlank() && Hashes.sha1(bytes) != layer.file.sha1) {
+                    throw IOException(texts.get(R.string.parts_refresh))
+                }
+                BundleFile.read(bytes)
+            }, layer.file.delta?.toSet(), layer.mod.state.parts)
         }
-        val result = BundleMerger.merge(base, mergeLayers, consume = true)
+        val result = try {
+            BundleMerger.merge(base, mergeLayers, consume = true)
+        } catch (e: org.qaqrevival.amr.unity.io.UnityFormatException) {
+            if (layers.none { it.mod.partial }) throw e
+            throw IOException(texts.get(R.string.parts_incompatible) + " " + e.message, e)
+        }
         val names = layers.associate { it.mod.id to it.mod.info.name }
         val conflicts = result.conflicts.map { conflict ->
             val who = conflict.layers.mapNotNull { names[it] }.joinToString(" / ")
@@ -468,7 +490,7 @@ class ApplyEngine(
             texts.get(R.string.sync_conflict, conflict.name.ifEmpty { texts.get(R.string.sync_object, conflict.pathId.toString()) }, who, winner)
         }
         val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } }
-        val deltas = result.layers.associate { it.id to it.delta }
+        val deltas = result.layers.associate { it.id to it.completeDelta }
         return Built(result.bytes, conflicts, warnings, deltas,
             result.conflicts.flatMap { it.layers }.distinct(), layers.map { it.mod.id }.filter { it in result.activeLayers }.distinct())
     }

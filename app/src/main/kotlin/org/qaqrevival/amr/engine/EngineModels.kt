@@ -17,7 +17,7 @@ data class AppliedBundle(
     val outputMd5: String,
     val outputSize: Long,
     val outputModified: Long = 0,
-    /** `modId:fileSha1` of every layer, lowest priority first. */
+    /** `modId:fileSha1` and optional sorted part keys, lowest priority first. */
     val layers: List<String>,
     val versionId: String,
     val appliedAt: Long,

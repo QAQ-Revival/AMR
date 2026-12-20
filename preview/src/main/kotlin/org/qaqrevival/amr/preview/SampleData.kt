@@ -170,6 +170,8 @@ object SampleData {
             for (file in mod.info.files) file.logical?.let { layers.getOrPut(it) { ArrayList() } += mod to file }
         }
         val bundles = layers.entries.associate { (logical, list) ->
+            val parts = list.flatMap { it.first.state.parts.orEmpty() }
+            val conflict = list.size > 1 && (list.any { it.first.state.parts == null } || parts.distinct().size < parts.size)
             logical.lowercase() to AppliedBundle(
                 logical = logical,
                 physical = logical.replace('/', '_'),
@@ -177,10 +179,10 @@ object SampleData {
                 originalSize = list.first().second.size - 400_000,
                 outputMd5 = "out",
                 outputSize = list.maxOf { it.second.size },
-                layers = list.map { "${it.first.id}:${it.second.sha1}" },
+                layers = list.map { it.first.layerKey(it.second) },
                 versionId = VERSION,
                 appliedAt = now,
-                conflicts = if (list.size > 1) listOf("对象 -7421893355210 同时被 ${list.joinToString("、") { it.first.info.name }} 修改，生效：${list.last().first.info.name}") else emptyList(),
+                conflicts = if (conflict) listOf("对象 -7421893355210 同时被 ${list.joinToString("、") { it.first.info.name }} 修改，生效：${list.last().first.info.name}") else emptyList(),
             )
         }
         return AppliedState("com.hypergryph.arknights", VERSION, 2561, bundles, now)

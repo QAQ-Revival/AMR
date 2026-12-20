@@ -15,6 +15,8 @@ import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.PartChange
+import org.qaqrevival.amr.library.PartOption
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.privileged.RemoteEntry
@@ -111,6 +113,13 @@ interface AmrController {
     suspend fun pickPreviewImages(): List<String>
     suspend fun edit(id: String, name: String, description: String, previews: List<String>)
     fun refreshMod(id: String)
+    suspend fun modParts(mod: LibraryMod): List<PartOption>
+    fun applyParts(changes: Map<String, PartChange>)
+    /**
+     * A small still of the part [key] of the game file [logical]: as mod [modId] has it, or the
+     * game's own when null. Null when there is nothing to draw or the file cannot be read.
+     */
+    suspend fun partThumbnail(modId: String?, logical: String, key: String): File?
     fun delete(ids: Collection<String>)
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)
@@ -140,6 +149,8 @@ interface AmrController {
     fun setGlass(value: Boolean)
     fun setOnlineImages(value: Boolean)
     fun setRepeatAnimations(value: Boolean)
+    /** Whether operator and story pages list single parts (the default) or whole mods. */
+    fun setByPart(value: Boolean)
     fun setLanguage(language: AppLanguage)
     fun setScanFolders(folders: Set<String>)
 

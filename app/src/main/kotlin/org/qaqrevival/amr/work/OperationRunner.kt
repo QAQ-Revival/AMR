@@ -23,6 +23,9 @@ import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameInstalls
 import org.qaqrevival.amr.library.ImportItem
 import org.qaqrevival.amr.library.ImportSource
+import org.qaqrevival.amr.library.PartChange
+import org.qaqrevival.amr.library.partFile
+import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.privileged.RemoteEntry
 
 /**
@@ -121,6 +124,46 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             } else {
                 throw IllegalStateException(t(R.string.error_game_running))
             }
+        }
+    }
+
+    /** Stage all choices, build each affected game AB once and commit only accepted files.
+     * A failed compatibility check leaves that AB and its previous switches alone. */
+    fun applyParts(changes: Map<String, PartChange>) {
+        if (changes.isEmpty()) return
+        scope.launch {
+            val title = t(R.string.parts_apply)
+            runCatching {
+                exclusive(title) { progress ->
+                    val session = graph.games.session()
+                    val mods = graph.library.mods.value
+                    val indexed = mods.associateBy { it.id }
+                    val paths = changes.mapValues { (id, change) ->
+                        val file = indexed[id]?.partFile()
+                        check(file != null && file.sha1 == change.fileSha1) { t(R.string.parts_refresh) }
+                        file.logical!!.lowercase()
+                    }
+                    val top = (mods.maxOfOrNull { it.state.priority } ?: 0) + 1
+                    val projected = mods.map { mod ->
+                        val choice = changes[mod.id] ?: return@map mod
+                        mod.copy(state = mod.state.copy(
+                            enabled = choice.keys.isNotEmpty(), parts = choice.keys.takeIf { it.isNotEmpty() },
+                            priority = if (mod.enabled) mod.state.priority else top,
+                        ))
+                    }
+                    val enabled = projected.filter { it.enabled }.sortedWith(compareBy<LibraryMod> { it.state.priority }.thenBy { it.info.importedAt })
+                    prepare(session)
+                    val report = graph.engine.sync(session, enabled, progress = progress, targets = paths.values.toSet())
+                    val accepted = projected.filter { it.id in changes && paths[it.id] !in report.rejected }
+                    if (accepted.isNotEmpty()) graph.library.setStates(accepted.associate { mod ->
+                        mod.id to { state: org.qaqrevival.amr.library.ModState ->
+                            state.copy(enabled = mod.enabled, parts = mod.state.parts, priority = mod.state.priority)
+                        }
+                    })
+                    _update.value = graph.engine.check(session, graph.library.enabledInOrder(), report.targets, _update.value)
+                    report
+                }
+            }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
         }
     }
 

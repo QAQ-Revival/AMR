@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +58,7 @@ import org.qaqrevival.amr.ui.viewer.zoomed
 import org.qaqrevival.amr.ui.viewer.ModPreview
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModInfo
+import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.Category
 import org.qaqrevival.amr.viewer.ViewerTarget
@@ -123,6 +123,7 @@ fun ModPage(id: String) {
     val stories = remember(info, amr.resources) { amr.resources.storyIds(info) }
     val status = statusOf(mod, applied, update)
     val conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied)
+    val supportsParts = mod.partFile() != null
 
     FullscreenHost {
         PageScaffold(
@@ -148,14 +149,20 @@ fun ModPage(id: String) {
                             SwitchPreference(
                                 checked = mod.enabled,
                                 onCheckedChange = { storyActions.setEnabled(listOf(id), it) },
-                                title = stringResource(R.string.action_enable),
+                                title = if (mod.partial) stringResource(R.string.parts_count, mod.state.parts.orEmpty().size) else stringResource(R.string.action_enable),
                                 summary = stringResource(status?.detail ?: R.string.mod_status_off),
                                 enabled = status != ModStatus.UNRESOLVED || mod.enabled,
                                 endActions = { ConflictTags(conflict, status == ModStatus.ACTIVE) },
                             )
+                            if (mod.partial) ArrowPreference(
+                                title = stringResource(R.string.parts_whole_on),
+                                onClick = { storyActions.setEnabled(listOf(id), true) },
+                            )
                         }
                     }
                 }
+                // What the mod changes, part by part: each opens the page that compares its versions.
+                if (supportsParts) item("parts") { ModParts(mod) }
                 if (info.warnings.isNotEmpty()) {
                     item("warnings") {
                         Section(stringResource(R.string.tag_attention)) {

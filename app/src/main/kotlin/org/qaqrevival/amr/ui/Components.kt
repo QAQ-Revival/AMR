@@ -352,6 +352,29 @@ fun PageChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit, ic
 }
 
 /**
+ * A switch between two views of a page, after its row of tabs and drawn like [PageChoice]: an
+ * icon and the view shown now. Tapping turns to the other one.
+ *
+ * @param rule sets it apart from tabs before it.
+ */
+@Composable
+fun PageToggle(label: String, onClick: () -> Unit, icon: VariableSymbol, modifier: Modifier = Modifier, rule: Boolean = true) {
+    val scheme = MiuixTheme.colorScheme
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (rule) Box(Modifier.padding(end = 6.dp).width(1.dp).height(18.dp).background(scheme.dividerLine))
+        Row(
+            Modifier.height(TabHeightNeutral).clip(RoundedCornerShape(10.dp)).background(scheme.primary.copy(alpha = 0.12f))
+                .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(symbol(icon), contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = scheme.primary, maxLines = 1)
+        }
+    }
+}
+
+/**
  * Glass pill tabs across the page, for the filters a page pins under its title.
  *
  * @param neutral the quieter set, for a second row under an accented one.

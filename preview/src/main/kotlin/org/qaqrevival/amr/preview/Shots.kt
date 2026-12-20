@@ -219,6 +219,30 @@ object Shots {
         }
     }
 
+    /** Skadi the Corrupting Heart with two packs for her default look, one for her outfits and animated artwork. */
+    private fun partsSample(c: FakeController) {
+        val id = "char_1012_skadi2"
+        val files = listOf("chararts/$id.ab", "chararts/$id.ab", "skinpack/$id.ab", "arts/dynchars/${id}_boc#4.ab")
+        val names = listOf("制冰机合集", "斯卡蒂 · 立绘重绘", "制冰机合集", "升华 · 动态效果")
+        val states = listOf(
+            org.qaqrevival.amr.library.ModState(enabled = true, priority = 1),
+            org.qaqrevival.amr.library.ModState(),
+            org.qaqrevival.amr.library.ModState(enabled = true, priority = 2, parts = setOf("battle:${id}_boc#4")),
+            org.qaqrevival.amr.library.ModState(),
+        )
+        c.mods.value = files.mapIndexed { i, logical ->
+            val file = org.qaqrevival.amr.library.ModFile(logical, logical, size = 7_000_000, sha1 = "parts-$i")
+            val sample = c.mods.value[i]
+            org.qaqrevival.amr.library.LibraryMod(
+                sample.info.copy(name = names[i], files = listOf(file), characters = listOf(id), skins = emptyList(),
+                    tags = org.qaqrevival.amr.library.ContentTypes.of(listOf(file)), warnings = emptyList(), description = ""),
+                states[i],
+            )
+        }
+        c.settings.value = c.settings.value.copy(onlineImages = false)
+        c.applied.value = SampleData.applied(c.mods.value)
+    }
+
     private fun angelSample(controller: FakeController, dynamic: Boolean) {
         val logical = if (dynamic) "arts/dynchars/char_1041_angel2_iteration#6.ab" else "skinpack/char_1041_angel2.ab"
         val id = if (dynamic) "sample-angel-dynamic" else "sample-angel-skin"
@@ -355,6 +379,35 @@ object Shots {
         Shot("operators-all", tab = MainTab.OPERATORS) { tap(128, 191) },
         Shot("operators-empty", Scenario.EMPTY, tab = MainTab.OPERATORS),
         Shot("operator", routes = listOf(Route.Operator("char_002_amiya"))),
+        Shot("parts-operator", routes = listOf(Route.Operator("char_002_amiya"))) { settle(1500) },
+        Shot("parts-list", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) { settle(2500) },
+        Shot("parts-toggle", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) {
+            settle(1500)
+            tap(360, 116)
+            check(!controller.settings.value.byPart)
+            snap("parts-toggle-whole")
+            tap(360, 116)
+            check(controller.settings.value.byPart)
+        },
+        Shot("parts-art", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "art:char_1012_skadi2_2")), prepare = ::partsSample) {
+            settle(3000)
+            snap("parts-art-top")
+            scroll(520)
+            settle(2500)
+        },
+        Shot("parts-model", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "battle:char_1012_skadi2")), prepare = ::partsSample) { settle(3000) },
+        Shot("parts-pick", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "art:char_1012_skadi2_2")), prepare = ::partsSample) {
+            settle(1500)
+            scroll(1100)
+            settle(1500)
+            snap("parts-pick-before")
+        },
+        Shot("parts-story", routes = listOf(Route.Story("act12side"))) { settle(1500) },
+        Shot("parts-mod", prepare = ::partsSample, pick = { c -> listOf(Route.Mod(c.mods.value.first().id)) }) {
+            settle(2500)
+            scroll(430)
+            settle(1500)
+        },
         Shot("operator-scrolled", routes = listOf(Route.Operator("char_103_angel"))) { scroll(300) },
         Shot("mods", tab = MainTab.MODS),
         Shot("mods-scrolled", tab = MainTab.MODS) { scroll(900) },

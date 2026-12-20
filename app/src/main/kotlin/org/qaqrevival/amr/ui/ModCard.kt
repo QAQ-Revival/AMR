@@ -85,6 +85,7 @@ fun ModCard(
                     Text(line, style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     // Working as it should is the usual case and goes unmarked.
                     if (!conflict && status != null && status.needsAttention) StatusTag(status)
+                    if (mod.partial) Tag(stringResource(R.string.parts_count, mod.state.parts.orEmpty().size), color = MiuixTheme.colorScheme.primary)
                     if (attention) Tag(stringResource(R.string.tag_attention), color = AmrColors.Warning)
                 }
                 if (conflict) {

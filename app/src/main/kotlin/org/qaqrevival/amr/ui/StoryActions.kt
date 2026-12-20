@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.library.PartChange
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -22,18 +23,23 @@ val LocalStoryActions = staticCompositionLocalOf<StoryActions> { error("No story
 
 /** One prompt per operation, even for a batch. The normal controller still applies the changes. */
 class StoryActions(private val amr: AmrController) {
-    private class Request(val ids: List<String>, val changes: Map<String, Boolean>)
+    private class Request(val ids: List<String>, val changes: Map<String, Boolean>, val commit: () -> Unit)
     private var request by mutableStateOf<Request?>(null)
 
     fun setEnabled(ids: Collection<String>, enabled: Boolean) = setEnabled(ids.associateWith { enabled })
 
     fun setEnabled(changes: Map<String, Boolean>) {
         val stories = amr.mods.value.asSequence()
-            .filter { it.id in changes && changes[it.id] != it.enabled }
+            .filter { it.id in changes && (changes[it.id] != it.enabled || it.partial) }
             .map { amr.resources.storyIds(it.info) }
             .filter { it.size > 1 }.flatten().distinct().toList()
         if (stories.isEmpty()) amr.setEnabled(changes)
-        else request = Request(stories, changes)
+        else request = Request(stories, changes) { amr.setEnabled(changes) }
+    }
+
+    fun applyParts(changes: Map<String, PartChange>, stories: Set<String>, accepted: () -> Unit) {
+        val commit = { amr.applyParts(changes); accepted() }
+        if (stories.size < 2) commit() else request = Request(stories.toList(), emptyMap(), commit)
     }
 
     @Composable
@@ -54,7 +60,7 @@ class StoryActions(private val amr: AmrController) {
             confirm = stringResource(action),
             onConfirm = {
                 request = null
-                if (changes != null) amr.setEnabled(changes)
+                current?.commit?.invoke()
             },
         ) {
             val height = LocalWindowInfo.current.containerDpSize.height

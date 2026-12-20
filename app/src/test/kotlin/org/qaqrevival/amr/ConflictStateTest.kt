@@ -12,7 +12,7 @@ import org.qaqrevival.amr.ui.*
 
 class ConflictStateTest {
     private val path = "skinpack/test.ab"
-    private fun mod(id: String, logical: String = path) = LibraryMod(ModInfo(id, id, files = listOf(ModFile(logical, logical = logical))), ModState(enabled = true))
+    private fun mod(id: String, logical: String = path) = LibraryMod(ModInfo(id, id, files = listOf(ModFile(logical, logical = logical, sha1 = "hash"))), ModState(enabled = true))
     private fun record(logical: String = path, ids: List<String> = listOf("old", "new", "safe")) = AppliedBundle(
         logical, logical, "original", 1, outputMd5 = "output", outputSize = 2,
         layers = ids.map { "$it:hash" }, versionId = "v1", appliedAt = 1,

@@ -24,6 +24,8 @@ import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.game.InstalledGame
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.PartOption
+import org.qaqrevival.amr.library.PartChange
 import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -40,6 +42,7 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.viewer.ViewerFile
 import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.catalog.skinByName
+import androidx.compose.ui.graphics.asSkiaBitmap
 import java.io.File
 import java.util.Locale
 
@@ -173,9 +176,12 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         return when {
             target.startsWith(ViewerTarget.MOD + "sample:") -> target.substringAfter("sample:").let { key -> all.filter { key in it.key } }
             target.startsWith(ViewerTarget.MOD) -> {
-                val tags = mods.value.firstOrNull { it.id == target.removePrefix(ViewerTarget.MOD) }?.info?.tags.orEmpty()
-                all.filter { it.type in tags }
+                val info = mods.value.firstOrNull { it.id == target.removePrefix(ViewerTarget.MOD) }?.info
+                val logical = info?.files?.firstOrNull()?.logical
+                // The sample of the mod's own game path when there is one, else any of its kind.
+                all.filter { it.title.equals(logical, true) }.ifEmpty { all.filter { it.type in info?.tags.orEmpty() } }
             }
+            target.startsWith(ViewerTarget.ORIGINAL) -> all.filter { it.title.equals(target.removePrefix(ViewerTarget.ORIGINAL), true) }
             target.startsWith(ViewerTarget.GAME) -> {
                 val id = target.removePrefix(ViewerTarget.GAME)
                 val patterns = org.qaqrevival.amr.viewer.gameBundlePatterns(operator(id)?.resourceIds ?: setOf(id))
@@ -279,7 +285,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     override fun setEnabled(changes: Map<String, Boolean>) {
         if (changes.isEmpty()) return
-        mods.update { list -> list.map { mod -> changes[mod.id]?.let { mod.copy(state = mod.state.copy(enabled = it)) } ?: mod } }
+        mods.update { list -> list.map { mod -> changes[mod.id]?.let { mod.copy(state = mod.state.copy(enabled = it, parts = null)) } ?: mod } }
         operate("应用 MOD", 3, "更新 ${changes.size} 个 MOD") { applied.value = SampleData.applied(mods.value) }
     }
 
@@ -292,6 +298,53 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override suspend fun pickPreviewImages(): List<String> =
         samples.mapNotNull { mod -> mod.info.previews.firstOrNull()?.let { preview(mod.id, it).toURI().toString() } }
             .take(2)
+
+    private val thumbnails = File(dataDir, "part-thumbnails")
+
+    /** Drawn from the sample bundle when there is one; a mod without one lends its own picture. */
+    override suspend fun partThumbnail(modId: String?, logical: String, key: String): File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val own = modId?.let { id -> mods.value.firstOrNull { it.id == id }?.info?.previews?.firstOrNull()?.let { preview(id, it) } }
+        val file = sampleFiles().firstOrNull { it.title.equals(logical, true) } ?: return@withContext own
+        val out = File(thumbnails, Integer.toHexString("${file.key}|$key".hashCode()) + ".png")
+        if (out.isFile) return@withContext out
+        val still = runCatching {
+            val contents = org.qaqrevival.amr.unity.assets.BundleContents.read(org.qaqrevival.amr.unity.bundle.BundleFile.read(file.read()))
+            org.qaqrevival.amr.viewer.PartStill.render(contents, key, media, 360)
+        }.getOrNull() ?: return@withContext own
+        out.parentFile.mkdirs()
+        out.writeBytes(org.jetbrains.skia.Image.makeFromBitmap(still.asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
+        out
+    }
+
+    override suspend fun modParts(mod: LibraryMod): List<PartOption> {
+        val path = mod.info.files.first().logical ?: return emptyList()
+        // A sample bundle at the mod's game path gives its real parts.
+        sampleFiles().firstOrNull { it.title.equals(path, true) }?.let { sample ->
+            org.qaqrevival.amr.unity.merge.BundleParts.inspect(sample.read())?.let { layout ->
+                return org.qaqrevival.amr.library.groupParts(layout.available(null))
+            }
+        }
+        val stem = path.substringAfterLast('/').removeSuffix(".ab")
+        val id = mod.info.characters.firstOrNull() ?: stem
+        return when (ContentTypes.classify(path)) {
+            ContentTypes.ORIGINAL -> listOf("art:${id}_1", "art:${id}_2", "battle:$id", "base:$id")
+            ContentTypes.SKIN -> operator(id)?.skins.orEmpty().filterNot { it.isDefault }.take(3).flatMap { skin ->
+                listOf("art", "battle", "base").map { "$it:${skin.illust.removePrefix("illust_").ifEmpty { skin.id }}" }
+            }
+            ContentTypes.DYNAMIC -> listOf("dynamic:$stem")
+            ContentTypes.STORY -> listOf("story:$stem")
+            ContentTypes.CG -> resources.textures[stem]?.values?.map { "cg:$it" } ?: listOf("cg:$stem")
+            else -> emptyList()
+        }.map { PartOption(it) }
+    }
+
+    override fun applyParts(changes: Map<String, PartChange>) {
+        mods.update { list -> list.map { mod ->
+            val entry = changes[mod.id] ?: return@map mod
+            mod.copy(state = mod.state.copy(enabled = entry.keys.isNotEmpty(), parts = entry.keys.takeIf { it.isNotEmpty() }))
+        } }
+        applied.value = SampleData.applied(mods.value)
+    }
 
     override fun refreshMod(id: String) = operate("刷新 MOD", 1, "已更新预览图") {}
 
@@ -353,6 +406,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override fun setGlass(value: Boolean) = settings.update { it.copy(glassEffects = value) }
     override fun setOnlineImages(value: Boolean) = settings.update { it.copy(onlineImages = value) }
     override fun setRepeatAnimations(value: Boolean) = settings.update { it.copy(repeatAnimations = value) }
+    override fun setByPart(value: Boolean) = settings.update { it.copy(byPart = value) }
     override fun setScanFolders(folders: Set<String>) = settings.update { it.copy(scanFolders = folders) }
 
     override fun setLanguage(language: AppLanguage) {

@@ -34,6 +34,7 @@ import org.qaqrevival.amr.unity.assets.resourceMap
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.bundle.BundleNode
 import org.qaqrevival.amr.unity.merge.BundleMerger
+import org.qaqrevival.amr.unity.merge.BundleParts
 import org.qaqrevival.amr.unity.serialized.SerializedFile
 import java.io.File
 import java.io.InputStream
@@ -312,6 +313,83 @@ class EngineFlowTest {
         assertEquals(back.errors.toString() + back.skipped, listOf(logical), back.written)
         assertEquals(output, Hashes.md5(gameFile.readBytes()))
         assertEquals(pristine, engine.appliedState(GameServer.OFFICIAL).bundles.getValue(logical).originalMd5)
+    }
+
+    @Test
+    fun mixesSelectedTexturesRebuildsOnSelectionChangeAndRejectsBadParts() = runBlocking {
+        val logical = "skinpack/char_377_gdglow.ab"
+        val sample = File(bundles, logical)
+        assumeTrue(bundles != null && sample.isFile)
+        val original = sample.readBytes()
+        val groups = BundleParts.inspect(original)!!.objects
+        val parts = listOf("art", "battle", "base").map { "${it}:char_377_gdglow_summer#12" }
+        val source = BundleFile.read(original)
+        val sf = SerializedFile.read(source.serializedNodes.single().data)
+        val textures = parts.map { part ->
+            val obj = sf.objects.first { it.classId == ClassId.TEXTURE_2D && it.pathId in groups.getValue(part) }
+            obj.pathId
+        }
+        // Both test MODs change all three textures. A correct selection only writes two of them.
+        val paths = GamePaths(GameServer.OFFICIAL, File(tmp, "mix").absolutePath)
+        writeGame(paths, logical, original, "one")
+        val library = ModLibrary(File(tmp, "library"), File(tmp, "state/mods.json"))
+        library.load()
+        for ((id, marker) in listOf("one" to 17, "two" to 43)) {
+            val bundle = BundleFile.read(original)
+            val node = bundle.serializedNodes.single()
+            val edited = SerializedFile.read(node.data)
+            for (pid in textures) {
+                val item = edited.objectByPathId(pid)!!
+                val parsed = ParsedObject(edited, item)
+                val ref = StreamRefs.find(parsed.tree!!.root, parsed.value).firstOrNull { it.size > 0 }
+                val data = if (ref == null) parsed.value.getValue("image data") as ByteArray else bundle.resourceMap().getValue(ref.nodeName)
+                val offset = ref?.offset?.toInt() ?: 0
+                data[offset + 32] = (data[offset + 32].toInt() xor marker).toByte()
+                if (ref == null) item.data = parsed.encode()
+            }
+            node.data = edited.write()
+            val bytes = bundle.write()
+            val f = ModFile(logical, logical, size = bytes.size.toLong(), sha1 = Hashes.sha1(bytes), md5 = Hashes.md5(bytes))
+            library.fileOf(id, f).apply { parentFile?.mkdirs(); writeBytes(bytes) }
+            library.save(ModInfo(id, id, files = listOf(f)))
+        }
+        val engine = ApplyEngine(library, BackupStore(File(tmp, "backups")), AppliedStore(File(tmp, "records")),
+            OperationLog(File(tmp, "log"))) { id, _ -> "text$id" }
+        fun session() = GameSession(GameServer.OFFICIAL, null, LocalFs(), GameIndex.parse(File(paths.hotUpdateList).readText()), paths)
+        suspend fun choose(one: String, two: String) {
+            library.setStates(mapOf("one" to { it.copy(enabled = true, parts = setOf(one)) },
+                "two" to { it.copy(enabled = true, parts = setOf(two)) }))
+        }
+        val game = File(paths.bundle(logical))
+        fun verify(markers: List<Int>) {
+            val output = BundleFile.read(game.readBytes())
+            val file = SerializedFile.read(output.serializedNodes.single().data)
+            for ((i, texture) in textures.withIndex()) {
+                val initial = Textures.extract(sf, texture, source.resourceMap())!!.data
+                val result = Textures.extract(file, texture, output.resourceMap())!!.data
+                initial[32] = (initial[32].toInt() xor markers[i]).toByte()
+                assertArrayEquals(initial, result)
+            }
+        }
+        choose(parts[0], parts[1])
+        val first = engine.sync(session(), library.enabledInOrder())
+        assertTrue(first.errors.toString(), first.ok)
+        assertTrue(first.conflicts.isEmpty())
+        assertEquals(listOf(logical), first.written)
+        verify(listOf(17, 43, 0))
+        assertEquals(3, library.get("one")!!.info.files.single().delta!!.size)
+        choose(parts[1], parts[0])
+        assertTrue(engine.check(session(), library.enabledInOrder()).needsRepair)
+        val swapped = engine.sync(session(), library.enabledInOrder(), targets = setOf(logical))
+        assertEquals(listOf(logical), swapped.written)
+        verify(listOf(43, 17, 0))
+        val lastGood = Hashes.md5(game.readBytes())
+        choose("invalid", parts[0])
+        val bad = engine.sync(session(), library.enabledInOrder())
+        assertEquals(setOf(logical), bad.rejected)
+        assertEquals(lastGood, Hashes.md5(game.readBytes()))
+        engine.restoreAll(session())
+        assertArrayEquals(original, game.readBytes())
     }
 
     private fun writeGame(paths: GamePaths, logical: String, bytes: ByteArray, version: String) {

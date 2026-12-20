@@ -27,7 +27,15 @@ class Subject(val key: String, val logical: String?, val type: String, val mods:
     val enabled: Int get() = mods.count { it.enabled }
 
     /** More than one mod is on for the file: they stack, and often only one is wanted. */
-    val stacked: Boolean get() = enabled > 1
+    val stacked: Boolean get() {
+        if (enabled < 2) return false
+        val seen = hashSetOf<String>()
+        for (mod in mods) if (mod.enabled) {
+            val parts = mod.state.parts ?: return true
+            if (parts.any { !seen.add(it) }) return true
+        }
+        return false
+    }
 }
 
 /** Older records can mark an AB as RAW; its known game path still identifies the subject. */

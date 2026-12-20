@@ -27,12 +27,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.catalog.Operator
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.EmptyState
+import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModCard
@@ -82,15 +84,25 @@ fun OperatorPage(id: String) {
     val groups = remember(own) {
         ContentTypes.ALL.mapNotNull { t -> own.filter { t in it.info.tags }.takeIf { it.isNotEmpty() }?.let { t to it } }
     }
-    val currentType = type?.takeIf { selected -> groups.any { it.first == selected } }
-    LaunchedEffect(groups) { if (groups.none { it.first == type }) type = null }
-    val shown = remember(groups, currentType) { groups.filter { currentType == null || it.first == currentType } }
+    // Whole mods or single parts are two lists of this one page: turning between them keeps the
+    // page and its bar. By part, what cannot be taken apart (voices, mods of several files) is
+    // still listed whole under the parts, so either list shows everything the operator has.
+    val supportsParts = own.any { it.partFile() != null }
+    val inParts = settings.byPart && supportsParts
+    val parts = if (inParts) rememberParts(own) else null
+    val listed = remember(groups, parts, inParts) {
+        if (!inParts) groups
+        else parts?.let { model -> groups.mapNotNull { (t, list) -> list.filter { it.id !in model.covered }.takeIf { it.isNotEmpty() }?.let { t to it } } }.orEmpty()
+    }
+    val types = remember(listed, parts) { ContentTypes.ALL.filter { t -> parts?.types?.contains(t) == true || listed.any { it.first == t } } }
+    val currentType = type?.takeIf { it in types }
+    val shown = remember(listed, currentType) { listed.filter { currentType == null || it.first == currentType } }
     val favorite = operatorId in settings.favoriteCharacters
     val hidden = operatorId in settings.hiddenCharacters
 
     PageScaffold(
         title = operator?.let { operatorName(it) } ?: id,
-        scrollKey = currentType,
+        scrollKey = inParts to currentType,
         onBack = { navigator.pop() },
         actions = {
             TopBarButton(
@@ -104,14 +116,21 @@ fun OperatorPage(id: String) {
             ) { amr.toggleFavorite(operatorId) }
         },
         pinned = {
-            if (groups.size > 1) {
-                PageTabs(
-                    listOf(stringResource(R.string.filter_all)) + groups.map { stringResource(R.string.group_count, stringResource(ContentTypes.label(it.first)), it.second.size) },
-                    selected = groups.indexOfFirst { it.first == currentType } + 1,
-                    onSelect = { type = groups.getOrNull(it - 1)?.first },
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-            }
+            PartModeRow(
+                tabs = listOf(stringResource(R.string.filter_all)) + types.map { t ->
+                    val label = stringResource(ContentTypes.label(t))
+                    // Whole mods are counted; parts are not mods, and a count of them would read as one.
+                    if (inParts) label else stringResource(R.string.group_count, label, listed.firstOrNull { it.first == t }?.second?.size ?: 0)
+                }.takeIf { types.size > 1 }.orEmpty(),
+                selected = types.indexOf(currentType) + 1,
+                onSelect = { type = types.getOrNull(it - 1) },
+                parts = if (supportsParts) inParts else null,
+                onMode = { on ->
+                    // The outfit being looked at stays the one shown; animated artwork is listed with its outfit.
+                    if (on && currentType == ContentTypes.DYNAMIC) type = ContentTypes.SKIN
+                    amr.setByPart(on)
+                },
+            )
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
@@ -126,6 +145,10 @@ fun OperatorPage(id: String) {
                         onClick = { navigator.push(Route.Viewer(ViewerTarget.game(operatorId))) },
                     )
                 }
+            }
+            if (inParts) {
+                if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }
+                else partSections(parts, currentType)
             }
             if (own.isEmpty()) {
                 item("empty") {

@@ -27,10 +27,14 @@ import java.security.MessageDigest
 /** A mod bundle to lay over the current original. */
 class MergeLayer(
     val id: String,
-    val bundle: BundleFile,
-    /** Path ids the mod changes, from an earlier comparison; null compares with the base now. */
+    val open: () -> BundleFile,
+    /** Complete mod delta, independent of the current UI selection. */
     val delta: Set<Long>? = null,
-)
+    val parts: Set<String>? = null,
+) {
+    constructor(id: String, bundle: BundleFile, delta: Set<Long>? = null, parts: Set<String>? = null) :
+        this(id, { bundle }, delta, parts)
+}
 
 class LayerReport(
     val id: String,
@@ -44,6 +48,7 @@ class LayerReport(
     val converted: Int,
     val delta: Set<Long>,
     val warnings: List<String>,
+    val completeDelta: Set<Long> = delta,
 )
 
 class Conflict(val pathId: Long, val name: String, val classId: Int, val layers: List<String>)
@@ -106,13 +111,19 @@ object BundleMerger {
 
         for (layer in layers) {
             val warnings = layerWarnings.getOrPut(layer.id) { ArrayList() }
-            val pairs = pairFiles(base, layer.bundle)
+            val bundle = layer.open()
+            val pairs = pairFiles(base, bundle)
+            if (layer.parts != null && (pairs.size != 1 || base.serializedNodes.size != 1 ||
+                    bundle.serializedNodes.size != 1 || bundle.formatVersion != base.formatVersion)) {
+                throw UnityFormatException("Incompatible part bundle layout")
+            }
             if (pairs.isEmpty()) {
                 warnings += "no-matching-file"
                 reports += LayerReport(layer.id, 0, 0, 0, 0, emptySet(), warnings)
                 continue
             }
-            val modResources = layer.bundle.resourceMap()
+            val modResources = bundle.resourceMap()
+            val complete = HashSet<Long>()
             var replaced = 0
             var added = 0
             var identical = 0
@@ -124,27 +135,35 @@ object BundleMerger {
                 val modSf = SerializedFile.read(modNode.data)
                 if (modSf.unityVersion != target.original.unityVersion) warnings += "unity-version:${modSf.unityVersion}->${target.original.unityVersion}"
                 if (modSf.targetPlatform != target.original.targetPlatform) warnings += "platform:${modSf.targetPlatform}->${target.original.targetPlatform}"
-                val changes = layer.delta?.let { wanted ->
+                val measured = layer.delta?.let { wanted ->
                     val byPid = modSf.objects.associateBy { it.pathId }
                     val selected = wanted.filter { byPid[it] != null && byPid[it]!!.classId != ClassId.ASSET_BUNDLE }.toSet()
                     val baseIds = target.original.objects.associateBy { it.pathId }
                     Diff(selected, selected.count { baseIds.containsKey(it) }, selected.count { !baseIds.containsKey(it) }, modSf.objects.size - selected.size)
                 } ?: diff(modSf, modResources, target.original, baseResources)
+                complete += measured.changed
+                val changes = if (layer.parts == null) measured else {
+                    val modParts = BundleParts.read(modSf) ?: throw UnityFormatException("Missing mod containers")
+                    val baseParts = target.parts ?: throw UnityFormatException("Missing game containers")
+                    val selected = modParts.select(baseParts, target.original, modSf, layer.parts, measured.changed)
+                    Diff(selected, selected.size, 0, measured.identical)
+                }
                 replaced += changes.replaced
                 added += changes.added
                 identical += changes.identical
                 if (changes.changed.isEmpty()) continue
-                val transplant = Transplant(target, modSf, modResources)
+                val transplant = Transplant(target, modSf, modResources, layer.parts != null)
                 for (obj in modSf.objects) {
                     if (obj.pathId !in changes.changed) continue
                     if (transplant.apply(obj)) converted++
                     owners.getOrPut(baseNode.path to obj.pathId) { ArrayList() } += layer.id
                     used += obj.pathId
                 }
-                transplant.mergeAssetBundle(changes.changed, warnings)
+                if (layer.parts == null) transplant.mergeAssetBundle(changes.changed, warnings)
                 warnings += transplant.warnings
             }
-            reports += LayerReport(layer.id, replaced, added, identical, converted, used, warnings.distinct())
+            reports += LayerReport(layer.id, replaced, added, identical, converted, used, warnings.distinct(), complete)
+            if (consume) bundle.nodes.clear()
         }
 
         val conflicts = owners.filter { it.value.distinct().size > 1 }.map { (key, ids) ->
@@ -169,7 +188,6 @@ object BundleMerger {
         }
         // The output holds its own data now; what pointed into the layers is dropped before the write, the heaviest step.
         targets.values.forEach { it.overrides.clear() }
-        if (consume) layers.forEach { it.bundle.nodes.clear() }
         val output = BundleFile(base.formatVersion, base.playerVersion, base.engineVersion, base.flags, outNodes, compression)
         val bytes = output.write(compression)
         verify(bytes, base, targets.values.toList())
@@ -279,6 +297,7 @@ object BundleMerger {
 
     /** One SerializedFile of the output, collecting changes from all layers. */
     private class Target(val node: BundleNode, val original: SerializedFile, val baseResources: Map<String, ByteArray>) {
+        val parts by lazy { BundleParts.read(original) }
         val sf: SerializedFile = SerializedFile.read(node.data)
         val cabName: String = node.path
         val touched = HashSet<Long>()
@@ -402,7 +421,7 @@ object BundleMerger {
     }
 
     /** Copies objects of one mod file into a [Target]. */
-    private class Transplant(val target: Target, val mod: SerializedFile, val modResources: Map<String, ByteArray>) {
+    private class Transplant(val target: Target, val mod: SerializedFile, val modResources: Map<String, ByteArray>, val partial: Boolean) {
         val warnings = ArrayList<String>()
         private val externalMap = IntArray(mod.externals.size + 1)
         private var externalsDiffer = false
@@ -411,6 +430,9 @@ object BundleMerger {
         init {
             for ((i, external) in mod.externals.withIndex()) {
                 val found = target.sf.externals.indexOfFirst { it.key == external.key }
+                // Selected objects have already had every external reference checked.
+                // Do not add dependencies used exclusively by unselected prefabs.
+                if (partial && found < 0) continue
                 val index = if (found >= 0) {
                     found
                 } else {
@@ -501,7 +523,11 @@ object BundleMerger {
                         val data = modResources[ref.nodeName]
                             ?: throw UnityFormatException("Mod stream file ${ref.nodeName} is missing")
                         if (ref.offset < 0 || ref.offset + ref.size > data.size) throw UnityFormatException("Mod stream outside ${ref.nodeName}")
-                        Slice(data, ref.offset.toInt(), ref.size.toInt())
+                        val offset = ref.offset.toInt()
+                        val length = ref.size.toInt()
+                        // A small selected texture must not pin the other outfits' entire .resS.
+                        if (partial && length < data.size / 2) Slice(data.copyOfRange(offset, offset + length), 0, length)
+                        else Slice(data, offset, length)
                     }
                 }
             }

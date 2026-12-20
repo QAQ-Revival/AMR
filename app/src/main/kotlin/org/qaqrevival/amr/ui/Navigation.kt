@@ -14,6 +14,8 @@ sealed interface Route : NavKey {
     @Serializable data class Operator(val id: String) : Route
     @Serializable data class Story(val id: String) : Route
     @Serializable data class Mod(val id: String) : Route
+    /** One part of the game file [logical] and the versions mods offer of it; @param key as [org.qaqrevival.amr.library.PartSlot] has it. */
+    @Serializable data class Part(val logical: String, val key: String) : Route
     /** A game file and the mods for it; @param key a [org.qaqrevival.amr.ui.Subject] key. */
     @Serializable data class Subject(val key: String) : Route
     /** @param target a [org.qaqrevival.amr.viewer.ViewerTarget]. */
