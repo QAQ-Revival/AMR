@@ -265,8 +265,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     }
 
     /**
-     * Draws the pictures of models and animated artwork that older versions rendered from atlas
-     * pages again; runs once after an update, with progress like any operation.
+     * Refreshes generated thumbnails affected by renderer fixes once after an update,
+     * with progress like any operation.
      */
     fun redrawPreviews() {
         scope.launch {

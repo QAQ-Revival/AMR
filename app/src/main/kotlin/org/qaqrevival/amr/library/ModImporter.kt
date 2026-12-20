@@ -688,25 +688,18 @@ class ModImporter(
         target
     }.getOrNull()
 
-    /** Mods whose pictures older versions rendered from atlas pages, which [redrawPreviews] draws again. */
-    fun previewsToRedraw(): List<ModInfo> {
-        val redraw = setOf(ContentTypes.DYNAMIC, ContentTypes.CHIBI, ContentTypes.ENEMY)
-        return library.mods.value.map { it.info }.filter { info ->
-            info.previewVersion < PREVIEW_VERSION && (info.previews.isEmpty() || info.tags.any { it in redraw }) &&
-                info.previews.all { it.startsWith("render") } &&
-                info.files.any { it.kind == FileKind.BUNDLE && it.size <= REDRAW_LIMIT }
-        }
-    }
+    /** Generated pictures affected by renderer fixes; supplied pictures are left intact. */
+    fun previewsToRedraw(): List<ModInfo> = library.mods.value.map { it.info }.filter(::needsPreviewRedraw)
 
     /**
      * Draws the pictures of [mods] again with the current renderer: a still of animated artwork
-     * or a model instead of its atlas page. Pictures that came with a mod are never touched; a
-     * mod whose bundle cannot be read keeps what it had.
+     * or a model instead of its atlas page, or artwork with corrected transparency. Pictures
+     * supplied with a mod are never touched; unreadable bundles keep their old thumbnails.
      */
     suspend fun redrawPreviews(mods: List<ModInfo>, progress: Progress) = withContext(Dispatchers.IO) {
         mods.forEachIndexed { i, info ->
             progress.update(info.name, i, mods.size)
-            val file = info.files.firstOrNull { it.kind == FileKind.BUNDLE } ?: return@forEachIndexed
+            val file = info.files.firstOrNull { it.kind == FileKind.BUNDLE && it.size <= REDRAW_LIMIT } ?: return@forEachIndexed
             val source = library.fileOf(info.id, file)
             val pictures = if (source.isFile) {
                 runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media) }.getOrDefault(emptyList())
@@ -714,9 +707,10 @@ class ModImporter(
                 emptyList()
             }
             if (library.get(info.id) == null) return@forEachIndexed
-            val names = if (pictures.isEmpty()) info.previews else {
+            // A failed render has not upgraded the stored picture; keep it eligible for retry.
+            if (pictures.isEmpty()) return@forEachIndexed
+            val names = run {
                 val dir = File(library.dir(info.id), "previews")
-                dir.listFiles()?.filter { it.name.startsWith("render") }?.forEach { it.delete() }
                 dir.mkdirs()
                 pictures.mapIndexed { n, bitmap ->
                     // A new name each time, so no cached copy of the old picture is shown.
@@ -727,14 +721,28 @@ class ModImporter(
                 }
             }
             library.update(info.id) { it.copy(previews = names, previewVersion = PREVIEW_VERSION) }
+            File(library.dir(info.id), "previews").listFiles()
+                ?.filter { it.name.startsWith("render") && it.name !in names }?.forEach { it.delete() }
         }
         progress.update("", mods.size, mods.size)
     }
 
     companion object {
         /** Bumped when rendered pictures change enough to redraw old ones. */
-        const val PREVIEW_VERSION = 3
+        const val PREVIEW_VERSION = 4
         private const val REDRAW_LIMIT = 96L * 1024 * 1024
+
+        internal fun needsPreviewRedraw(info: ModInfo): Boolean {
+            val required = when {
+                info.previews.isEmpty() || info.tags.any { it in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.STORY) } -> PREVIEW_VERSION
+                // Version 3 already fixed animated/model thumbnails; don't redraw them again
+                // for version 4's static-artwork transparency correction.
+                info.tags.any { it in setOf(ContentTypes.DYNAMIC, ContentTypes.CHIBI, ContentTypes.ENEMY) } -> 3
+                else -> 0
+            }
+            return info.previewVersion < required && info.previews.all { it.startsWith("render") } &&
+                info.files.any { it.kind == FileKind.BUNDLE && it.size <= REDRAW_LIMIT }
+        }
 
         /** Up to this many bundles share the pictures and notes beside them, and get a second rendered preview. */
         private const val SHARED_LIMIT = 4
