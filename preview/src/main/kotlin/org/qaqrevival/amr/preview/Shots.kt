@@ -329,6 +329,7 @@ object Shots {
         Shot("viewer-chararts", routes = listOf(Route.Viewer("mod:sample:chararts"))) { settle(3000) },
         Shot("viewer-voice", routes = listOf(Route.Viewer("mod:sample:voice"))) { settle(2000) },
         Shot("viewer-story", routes = listOf(Route.Viewer("mod:sample:avg"))) { settle(2500) },
+        Shot("viewer-story-nian", routes = listOf(Route.Viewer("mod:sample:char_2014_nian_1"))) { settle(1200) },
         Shot("viewer-packed-skadi", routes = listOf(Route.Viewer("mod:sample:skinpack__char_1012_skadi2"))) { settle(1200) },
         Shot("viewer-packed-nearl", routes = listOf(Route.Viewer("mod:sample:skinpack__char_1014_nearl2"))) { settle(1200) },
         Shot("viewer-game", routes = listOf(Route.Viewer("game:char_002_amiya"))) { settle(2500) },

@@ -500,6 +500,7 @@
     <string name="viewer_open_files">Open bundle files</string>
     <string name="viewer_role_entrance">Entrance</string>
     <string name="viewer_role_portrait">Portrait</string>
+    <string name="viewer_expression_label">Expression %1$s</string>
     <string name="op_redraw_previews">Redrawing previews</string>
     <string name="voice_line_001">Appointed as Assistant</string>
     <string name="voice_line_002">Talk 1</string>

@@ -434,8 +434,12 @@ class BundleContents private constructor(
                     if (pptr.int("m_FileID") != 0) return@mapNotNull null
                     spriteImage[ObjectRef(fi, pptr.long("m_PathID"))]?.let { image ->
                         val name = image.name.substringBefore('$')
-                        val label = if (!overlays && name.startsWith("avg_")) name.substringAfterLast('_') else name
-                        Face(image, !overlays || m.int("isWholeBody") != 0, label)
+                        val wholeBody = !overlays || m.int("isWholeBody") != 0
+                        // Whole portraits use several prefixes (`avg_`, `char_`, `avgnew_`).
+                        // The explicit expression group, not the prefix, identifies their role.
+                        val number = name.substringAfterLast('_').takeIf { it.toIntOrNull() != null }
+                        val label = if (wholeBody) number ?: name else name
+                        Face(image, wholeBody, label)
                     }
                 }
                 if (members.size < 2) continue

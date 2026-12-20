@@ -19,6 +19,29 @@ class StoryPortraitTest {
     }
 
     @Test
+    fun nianWholePortraitsUseExpressionNumbersWithoutDependingOnTheirPrefix() {
+        val contents = portrait("char_2014_nian_1")
+        val set = contents.faces.single()
+        assertEquals((1..5).map(Int::toString), set.faces.map { it.label })
+        assertTrue(set.faces.all { it.wholeBody && it.image.texture.alpha != null })
+        assertSame(set.body, set.faces.first().image)
+        assertEquals(5, set.faces.map { it.image.texture.color }.distinct().size)
+        assertTrue(contents.images.isEmpty())
+    }
+
+    @Test
+    fun nianOverlayPortraitKeepsItsBodyAndFacePlacement() {
+        val contents = portrait("avgnew_2014_nian_1")
+        val set = contents.faces.single()
+        assertEquals("avgnew_2014_nian_1\$1", set.body.name)
+        assertEquals((1..8).map(Int::toString), set.faces.map { it.label })
+        assertTrue(set.faces.none { it.wholeBody })
+        assertEquals(73f, set.width, 0f)
+        assertEquals(84f, set.height, 0f)
+        assertTrue(contents.images.isEmpty())
+    }
+
+    @Test
     fun legacyFacesUseTheBodyPlacementAndSharedAlpha() {
         val contents = portrait("avg_421_laplum_1")
         val set = contents.faces.single()

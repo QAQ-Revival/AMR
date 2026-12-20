@@ -615,7 +615,10 @@ private fun FacePanel(viewer: BundleViewer, set: FaceSet) {
         }
         if (set.faces.size > 1) {
             Spacer(Modifier.height(4.dp))
-            ChipRow(set.faces.indices.toList(), faceIndex, { set.faces[it].label }) { faceIndex = it }
+            ChipRow(set.faces.indices.toList(), faceIndex, {
+                val label = set.faces[it].label
+                if (label.toIntOrNull() != null) stringResource(R.string.viewer_expression_label, label) else label
+            }) { faceIndex = it }
         }
     }
 }

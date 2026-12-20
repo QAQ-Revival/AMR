@@ -474,6 +474,7 @@
     <string name="viewer_open_files">開啟 AB 檔案</string>
     <string name="viewer_role_entrance">登場</string>
     <string name="viewer_role_portrait">半身像</string>
+    <string name="viewer_expression_label">表情 %1$s</string>
     <string name="op_redraw_previews">更新預覽圖</string>
     <string name="voice_line_001">任命助理</string>
     <string name="voice_line_002">交談1</string>
