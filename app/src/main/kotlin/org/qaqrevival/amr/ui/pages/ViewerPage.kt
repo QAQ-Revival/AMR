@@ -1,5 +1,20 @@
 package org.qaqrevival.amr.ui.pages
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import kotlinx.coroutines.CancellationException
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.resourceName
+import org.qaqrevival.amr.ui.storyBackground
+import org.qaqrevival.amr.ui.storyTitle
+import org.qaqrevival.amr.ui.viewer.LocalViewerCache
+import org.qaqrevival.amr.ui.viewer.PartPreview
+import org.qaqrevival.amr.ui.viewer.PreviewChoices
+import org.qaqrevival.amr.ui.viewer.ViewerCache
+import org.qaqrevival.amr.ui.viewer.numberedLabels
+import org.qaqrevival.amr.unity.merge.BundleParts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,10 +70,12 @@ fun ViewerPage(target: String) {
     val navigator = LocalNavigator.current
     val picked by amr.picked.collectAsState()
     val applied by amr.applied.collectAsState()
+    // A story is not files of its own: its pictures and portraits are parts of albums it shares.
+    val story = target.takeIf { it.startsWith(ViewerTarget.STORY) }?.removePrefix(ViewerTarget.STORY)
     val revision = if (target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE)) applied.server to applied.bundles else null
     val files by produceState<Result<List<ViewerFile>>?>(null, target, picked, revision) {
         value = null
-        value = runCatching { amr.viewerFiles(target) }
+        value = if (story != null) Result.success(emptyList()) else runCatching { amr.viewerFiles(target) }
     }
     val list = files?.getOrNull().orEmpty()
     // The game's files of an operator, or a file picked from the game's folder that is the copy
@@ -76,13 +93,13 @@ fun ViewerPage(target: String) {
             file.key to logical
         }
     }
-    val pages: List<PreviewPage>? = if (target.startsWith(ViewerTarget.GAME)) {
-        rememberGamePages(list)
-    } else {
-        list.map { file -> PreviewPage(file.key, fileTabLabel(file), setOfNotNull(sources[file.key]), visual = file.hasVisualPreview) { FileContent(file) } }
+    val pages: List<PreviewPage>? = when {
+        story != null -> rememberStoryPages(story)
+        target.startsWith(ViewerTarget.GAME) -> rememberGamePages(list)
+        else -> list.map { file -> PreviewPage(file.key, fileTabLabel(file), setOfNotNull(sources[file.key]), visual = file.hasVisualPreview) { FileContent(file) } }
     }
     val shown = pages.orEmpty()
-    val modded = rememberModded(sources.values.filterNotNull())
+    val modded = rememberModded(if (story != null) shown.flatMap { it.sources } else sources.values.filterNotNull())
     var moddedShown by remember(target) { mutableStateOf(false) }
     // A picked file may be taken for the game's own; say so as soon as it opens.
     LaunchedEffect(target, modded.isNotEmpty()) { if (target == ViewerTarget.PICKED && modded.isNotEmpty()) moddedShown = true }
@@ -92,11 +109,16 @@ fun ViewerPage(target: String) {
     LaunchedEffect(pager.currentPage) { amr.media.stop() }
 
     val title = when {
+        story != null -> storyTitle(story)
         target.startsWith(ViewerTarget.GAME) -> target.removePrefix(ViewerTarget.GAME).let { id -> amr.operator(id)?.let { operatorName(it) } ?: id }
+        target.startsWith(ViewerTarget.BUNDLE) -> resourceName(target.removePrefix(ViewerTarget.BUNDLE))
         else -> null
     } ?: stringResource(R.string.viewer_picked_title)
-    val subtitle = if (target.startsWith(ViewerTarget.GAME)) stringResource(R.string.viewer_game_subtitle) else ""
+    val subtitle = if (story != null || target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE)) stringResource(R.string.viewer_game_subtitle) else ""
 
+    // Pictures of one album are read once while the page is open, and again after a switch.
+    val cache = remember(applied.bundles) { ViewerCache() }
+    CompositionLocalProvider(LocalViewerCache provides if (story != null) cache else null) {
     FullscreenHost {
         PageScaffold(
             title = title,
@@ -145,4 +167,56 @@ fun ViewerPage(target: String) {
         }
         ModdedSheet(moddedShown, modded) { moddedShown = false }
     }
+    }
 }
+
+/**
+ * A story as the game has it now, mods included: its pictures, its backgrounds and its portraits,
+ * each kind a tab and each picture a choice in it. Null until the game's list of them is read.
+ */
+@Composable
+private fun rememberStoryPages(id: String): List<PreviewPage>? {
+    val amr = LocalAmr.current
+    val access by amr.access.collectAsState()
+    val status by amr.game.collectAsState()
+    val parts by produceState<List<PartRef>?>(null, id, access, status.versionId) {
+        value = try {
+            amr.gameParts(ViewerTarget.story(id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    val groups = remember(parts) {
+        parts?.groupBy { part ->
+            when {
+                part.key.startsWith(BundleParts.STORY + ":") -> 2
+                storyBackground(part.key.substringAfter(':'), part.logical) != null -> 1
+                else -> 0
+            }
+        }?.toSortedMap()?.mapValues { (_, list) ->
+            list.sortedWith(compareBy({ natural.replace(it.key.substringAfter(':')) { n -> n.value.padStart(8, '0') } }, { it.logical }))
+        }
+    } ?: return null
+    return groups.map { (kind, list) ->
+        val title = when (kind) {
+            0 -> stringResource(ContentTypes.label(ContentTypes.CG))
+            1 -> stringResource(R.string.content_scene)
+            else -> stringResource(ContentTypes.label(ContentTypes.STORY))
+        }
+        val labels = numberedLabels(list.map { partLabel(it.key, it.logical) })
+        PreviewPage("story:$kind", title, list.mapTo(linkedSetOf()) { it.logical }) {
+            Section {
+                PreviewChoices(labels, Modifier.padding(vertical = 8.dp)) { index ->
+                    val part = list[index]
+                    val applied by amr.applied.collectAsState()
+                    // What the game has of the picture now: read again once a mod over it is switched.
+                    key(applied.bundles[part.logical.lowercase()]) { PartPreview(ViewerTarget.bundle(part.logical), setOf(part.key)) }
+                }
+            }
+        }
+    }
+}
+
+private val natural = Regex("""\d+""")

@@ -1,5 +1,8 @@
 package org.qaqrevival.amr.ui.pages
 
+import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.UNASSIGNED
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,10 +52,10 @@ import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.ui.ModCard
 import org.qaqrevival.amr.ui.ModCardStyle
 import org.qaqrevival.amr.ui.ModThumbnail
+import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageSwitch
-import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.StoryGroup
 import org.qaqrevival.amr.ui.StoryKind
@@ -295,6 +298,16 @@ fun StoryPage(id: String) {
             if (group == null && !bare) {
                 item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
                 return@LazyColumn
+            }
+            // The story as the game shows it now, in one place: what is in use, without going down the list.
+            if (id != UNASSIGNED) item("game-files") {
+                Section {
+                    ArrowPreference(
+                        title = stringResource(R.string.viewer_game_open),
+                        summary = stringResource(R.string.viewer_story_open_summary),
+                        onClick = { navigator.push(Route.Viewer(ViewerTarget.story(id))) },
+                    )
+                }
             }
             if (inParts) {
                 if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }

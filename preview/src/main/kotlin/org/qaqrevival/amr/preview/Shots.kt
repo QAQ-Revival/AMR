@@ -385,12 +385,12 @@ object Shots {
         },
         Shot("story-confirm", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) {
             val before = controller.mods.value
-            tap(360, 365)
+            tap(360, 445)
             check(controller.mods.value == before)
             snap("story-confirm-dialog")
             tap(90, 827)
             check(controller.mods.value == before)
-            tap(360, 365)
+            tap(360, 445)
             tap(300, 827)
             check(controller.mods.value.any { it.enabled && "char_1013_chen2" in it.info.characters && "story" in it.info.tags })
         },
@@ -572,7 +572,7 @@ object Shots {
         Shot("mod-deleted", routes = listOf(Route.Mod("gone"))),
         Shot("mod-delete-dialog", routes = listOf(Route.Mod("mod000"))) { tap(386, 26) },
         Shot("operator-mod-menu", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) { hold(142, 425) },
-        Shot("story-mod-menu", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) { hold(160, 355) },
+        Shot("story-mod-menu", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) { hold(160, 435) },
         Shot("preview-edit-save", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) {
             val old = controller.mods.value.first { it.id == "mod000" }
             hold(142, 425)
@@ -592,7 +592,7 @@ object Shots {
         },
         Shot("story-delete-confirm", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) {
             val before = controller.mods.value
-            hold(160, 355)
+            hold(160, 435)
             tap(150, 846)
             check(controller.mods.value == before)
         },

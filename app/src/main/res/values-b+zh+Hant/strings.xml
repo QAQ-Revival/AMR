@@ -480,6 +480,7 @@
     <string name="viewer_loop">循環</string>
     <string name="viewer_game_open">遊戲內資源</string>
     <string name="viewer_game_open_summary">遊戲裡這名幹員的立繪、小人、動態立繪和語音</string>
+    <string name="viewer_story_open_summary">遊戲裡這組劇情現在的 CG、背景和立繪</string>
     <string name="viewer_open_files">開啟 AB 檔案</string>
     <string name="viewer_role_entrance">登場</string>
     <string name="viewer_role_portrait">半身像</string>
@@ -608,10 +609,10 @@
     <string name="resource_intro">前奏</string>
     <string name="resource_loop">循環</string>
     <string name="resource_story_sound">劇情音效</string>
-    <string name="story_shared_count">%1$d 個劇情共用</string>
     <string name="resource_enemy_sound">敵人音效</string>
     <string name="resource_operator_sound">幹員音效</string>
     <string name="resource_activity_sound">活動音效</string>
+    <string name="story_shared_count">%1$d 個劇情共用</string>
     <string name="category_audio">音樂音效</string>
     <string name="category_interface">介面主題</string>
     <string name="category_other">其他</string>

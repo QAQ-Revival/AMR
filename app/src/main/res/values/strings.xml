@@ -506,6 +506,7 @@
     <string name="viewer_loop">Loops</string>
     <string name="viewer_game_open">In-game files</string>
     <string name="viewer_game_open_summary">This operator\'s artwork, models, animation and voice as the game has them</string>
+    <string name="viewer_story_open_summary">This story\'s pictures, backgrounds and portraits as the game has them now</string>
     <string name="viewer_open_files">Open bundle files</string>
     <string name="viewer_role_entrance">Entrance</string>
     <string name="viewer_role_portrait">Portrait</string>
@@ -634,10 +635,10 @@
     <string name="resource_intro">Intro</string>
     <string name="resource_loop">Loop</string>
     <string name="resource_story_sound">Story sound effects</string>
-    <string name="story_shared_count">%1$d stories</string>
     <string name="resource_enemy_sound">Enemy sounds</string>
     <string name="resource_operator_sound">Operator sounds</string>
     <string name="resource_activity_sound">Event sounds</string>
+    <string name="story_shared_count">%1$d stories</string>
     <string name="category_audio">Music &amp; sound</string>
     <string name="category_interface">Interface</string>
     <string name="category_other">Other</string>

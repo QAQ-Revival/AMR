@@ -369,7 +369,7 @@ private fun roleLabel(role: SpineRole): String = stringResource(
 // ---- Spine ---------------------------------------------------------------------------------------
 
 /** Keep variants of the same outfit distinguishable without exposing their asset suffixes. */
-private fun numberedLabels(labels: List<String>): List<String> = labels.mapIndexed { i, label ->
+internal fun numberedLabels(labels: List<String>): List<String> = labels.mapIndexed { i, label ->
     if (labels.count { it == label } > 1) "$label ${labels.take(i + 1).count { it == label }}" else label
 }
 
