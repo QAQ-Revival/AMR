@@ -47,6 +47,8 @@ object ViewerTarget {
 }
 
 /** One bundle the viewer can open; [read] loads it when it is shown. */
+typealias EffectReader = suspend (Set<String>) -> org.qaqrevival.amr.unity.assets.BundleContents?
+
 class ViewerFile(
     val key: String,
     /** The game path when known, else the file name. */
@@ -56,6 +58,7 @@ class ViewerFile(
     val size: Long,
     /** The objects a mod's file is known to change, so its preview can open on one of them; empty when unknown. */
     val changed: Set<Long> = emptySet(),
+    val effects: EffectReader? = null,
     val read: suspend () -> ByteArray,
 )
 

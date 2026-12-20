@@ -18,6 +18,7 @@ class ResourceCatalog(
     val cards: Map<String, String> = emptyMap(),
     val music: Map<String, String> = emptyMap(),
     val entities: Map<String, String> = emptyMap(),
+    val effects: Map<String, String> = emptyMap(),
     val stages: Map<String, String> = emptyMap(),
     val events: Map<String, String> = emptyMap(),
     val members: Map<String, List<String>> = emptyMap(),

@@ -96,7 +96,8 @@ fun StoriesPage(switch: PageSwitch?) {
     val everything = remember(all, amr.resources, recent) {
         allStories(all, amr.resources).sortedWith(compareByDescending<StoryGroup> { it.mods.isNotEmpty() }.thenByDescending { recent[it.id] ?: 0 })
     }
-    var filter by rememberSaveable { mutableStateOf(ListFilter.ALL) }
+    var chosenFilter by rememberSaveable { mutableStateOf<ListFilter?>(null) }
+    val filter = chosenFilter ?: if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS
     var kind by rememberSaveable { mutableStateOf<StoryKind?>(null) }
     val listed = when (filter) {
         ListFilter.WITH_MODS -> all
@@ -148,7 +149,7 @@ fun StoriesPage(switch: PageSwitch?) {
         pinned = {
             // One row, as the operators have: the filters, then the kind of story as a menu at its end.
             PageFilters(
-                ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] },
+                ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { chosenFilter = ListFilter.entries[it] },
                 options = listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it.label) },
                 picked = kinds.indexOfFirst { it == current } + 1,
                 onPick = { kind = kinds.getOrNull(it - 1) },

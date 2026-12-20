@@ -54,6 +54,9 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.FileKind
 import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.viewer.ViewerFile
+import org.qaqrevival.amr.viewer.EffectReader
+import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.viewer.ViewerMedia
 import org.qaqrevival.amr.viewer.ViewerTarget
 import java.io.File
@@ -184,6 +187,21 @@ class GraphController(private val graph: AppGraph) : AmrController {
         }
     }
 
+    private fun effectReader(session: org.qaqrevival.amr.engine.GameSession, logical: String, original: Boolean): EffectReader? {
+        if (!logical.startsWith("skinpack/token_")) return null
+        val links = resources.effects
+        return { targets ->
+            var found: BundleContents? = null
+            for (key in targets.mapNotNull(links::get).distinct()) {
+                val info = session.index.resolve(key) ?: continue
+                val bytes = withContext(Dispatchers.IO) { if (original) pristine(session, info) else session.originals.read(info) } ?: continue
+                found = BundleContents.effectImages(BundleFile.read(bytes), targets)
+                if (found != null) break
+            }
+            found
+        }
+    }
+
     override suspend fun viewerFiles(target: String): List<ViewerFile> = when {
         target.startsWith(ViewerTarget.MOD) -> {
             val id = target.removePrefix(ViewerTarget.MOD)
@@ -200,7 +218,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
             withContext(Dispatchers.IO) {
                 listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
                     val logical = found.logical.lowercase()
-                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size) {
+                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size, effects = effectReader(session, logical, false)) {
                         withContext(Dispatchers.IO) { session.originals.read(found) ?: throw IOException(logical) }
                     }
                 })
@@ -212,7 +230,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
             withContext(Dispatchers.IO) {
                 listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
                     val logical = found.logical.lowercase()
-                    ViewerFile("original/$logical", logical, ContentTypes.classify(logical), found.size) {
+                    ViewerFile("original/$logical", logical, ContentTypes.classify(logical), found.size, effects = effectReader(session, logical, true)) {
                         withContext(Dispatchers.IO) { pristine(session, found) ?: throw IOException(logical) }
                     }
                 })
@@ -253,7 +271,9 @@ class GraphController(private val graph: AppGraph) : AmrController {
         }
         val info = session.index.resolve(logical) ?: return null
         val original = applied.value.bundles[logical.lowercase()]?.originalMd5 ?: info.md5
-        return graph.partThumbnails.get("game|${session.server.packageName}|$original", key) { pristine(session, info) }
+        val effects = effectReader(session, logical, true)
+        val stamp = "game|${session.server.packageName}|$original" + if (effects == null) "" else "|effects:${session.index.versionId}"
+        return graph.partThumbnails.get(stamp, key, effects) { pristine(session, info) }
     }
 
     /** The game's bundles of one operator, in the order the viewer lists them. */

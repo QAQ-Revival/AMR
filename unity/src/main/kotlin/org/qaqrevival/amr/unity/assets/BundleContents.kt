@@ -103,8 +103,27 @@ class BundleContents private constructor(
     val sounds: List<AudioEntry>,
     val faces: List<FaceSet>,
     val texts: List<TextEntry>,
+    val effectOnly: Boolean = false,
 ) {
     val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
+
+    /** Only a redirect-only skin needs another file. The target is a prefab
+     * from the game's manifest, never a filesystem path supplied by a mod. */
+    fun effectTargets(): Set<String> {
+        if (!isEmpty) return emptySet()
+        val paths = mutableSetOf<String>()
+        for (file in files) for (info in file.objects) {
+            if (info.classId != ClassId.MONO_BEHAVIOUR) continue
+            val data = runCatching { ParsedObject(file, info).value }.getOrNull() ?: continue
+            for (item in data.list("_replaceEffectPairs").orEmpty()) {
+                @Suppress("UNCHECKED_CAST")
+                val pair = item as? Map<String, Any?> ?: continue
+                val name = pair.string("toEffect").lowercase()
+                if (name.isNotBlank()) paths += "dyn/battle/prefabs/effects/$name.prefab"
+            }
+        }
+        return paths
+    }
 
     fun textBytes(ref: ObjectRef): ByteArray? {
         val sf = files.getOrNull(ref.file) ?: return null
@@ -157,6 +176,45 @@ class BundleContents private constructor(
             val displaySize: Float, val offsetX: Float, val offsetY: Float, val skeleton: ObjectRef,
         )
         private class AtlasAsset(val atlas: ObjectRef?, val materials: List<ObjectRef>)
+
+        /** Only the requested effect's local textures, never the rest of the shared pack. */
+        fun effectImages(bundle: BundleFile, targets: Set<String>): BundleContents? {
+            val files = bundle.serializedNodes.map { node ->
+                SerializedFile.readSelected(node.data) { type, _, _, _ ->
+                    type == ClassId.ASSET_BUNDLE || type == ClassId.MATERIAL || type == ClassId.TEXTURE_2D
+                }
+            }
+            val result = linkedMapOf<ObjectRef, ImageEntry>()
+            for ((index, file) in files.withIndex()) {
+                val table = AssetBundleInfo.read(file) ?: continue
+                val byId = file.objects.associateBy { it.pathId }
+                for (entry in table.containers) {
+                    if (entry.path.lowercase() !in targets) continue
+                    val slice = table.preloadOf(entry).mapNotNull { (f, p) -> if (f == 0) byId[p] else null }
+                    val main = hashSetOf<Long>()
+                    for (obj in slice) if (obj.classId == ClassId.MATERIAL) {
+                        val props = ParsedObject(file, obj).value.map("m_SavedProperties") ?: continue
+                        for (it in props.list("m_TexEnvs").orEmpty()) {
+                            @Suppress("UNCHECKED_CAST")
+                            val item = it as? Map<String, Any?> ?: continue
+                            val ref = item.map("second")?.map("m_Texture") ?: continue
+                            if (item.string("first") == "_MainTex" && ref.int("m_FileID") == 0 &&
+                                byId[ref.long("m_PathID")]?.classId == ClassId.TEXTURE_2D) main += ref.long("m_PathID")
+                        }
+                    }
+                    for (obj in slice) {
+                        if (obj.classId != ClassId.TEXTURE_2D || (main.isNotEmpty() && obj.pathId !in main)) continue
+                        val v = ParsedObject(file, obj).value
+                        val name = v.string("m_Name")
+                        if (name.endsWith("[alpha]", true) || name.endsWith("_alpha", true)) continue
+                        val ref = ObjectRef(index, obj.pathId)
+                        result[ref] = ImageEntry(name, TexturePair(ref, null), v.int("m_Width"), v.int("m_Height"), null, true)
+                    }
+                }
+            }
+            if (result.isEmpty()) return null
+            return BundleContents(files, bundle.resourceMap(), null, emptyList(), result.values.toList(), emptyList(), emptyList(), emptyList(), effectOnly = true)
+        }
 
         fun read(bundle: BundleFile): BundleContents {
             val files = bundle.serializedNodes.mapNotNull { runCatching { SerializedFile.read(it.data) }.getOrNull() }

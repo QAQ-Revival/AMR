@@ -80,7 +80,9 @@ class BundleViewer private constructor(val file: ViewerFile, val contents: Bundl
     companion object {
         suspend fun open(file: ViewerFile, media: ViewerMedia): BundleViewer = withContext(Dispatchers.Default) {
             val bytes = file.read()
-            BundleViewer(file, BundleContents.read(BundleFile.read(bytes)), media)
+            val content = BundleContents.read(BundleFile.read(bytes))
+            val linked = if (file.effects != null && content.isEmpty) file.effects.invoke(content.effectTargets()) else null
+            BundleViewer(file, linked ?: content, media)
         }
     }
 }

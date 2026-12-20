@@ -39,6 +39,22 @@ class ViewerContentTest {
     }
 
     @Test
+    fun readsOnlyTexturesFromTheRedirectedSummonEffect() {
+        val inputs = mapOf("token_10039_ulpia_block" to "btl_pfb_fx_token_2", "token_10055_phatm2_mndclv" to "phatm2")
+        assumeTrue(samples != null && (inputs.keys + inputs.values).all { samples.resolve("$it.ab").isFile })
+        fun file(id: String) = BundleFile.read(samples!!.resolve("$id.ab").readBytes())
+        for ((skin, pack) in inputs) {
+            val targets = BundleContents.read(file(skin)).effectTargets()
+            assertEquals(1, targets.size)
+            val effects = requireNotNull(BundleContents.effectImages(file(pack), targets))
+            assertTrue(effects.effectOnly)
+            assertEquals(1, effects.images.size)
+            assertTrue(effects.texture(effects.images.single().texture.color) != null)
+            assertTrue(BundleContents.effectImages(file(pack), setOf("not/present.prefab")) == null)
+        }
+    }
+
+    @Test
     fun zeroMixKeepsTheForearmAndHandAttachedDuringAttack() {
         val file = samples?.resolve("token_10030_mlyss_wtrman.ab")
         assumeTrue("set -Pamr.samples to the summon bundle directory", file?.isFile == true)

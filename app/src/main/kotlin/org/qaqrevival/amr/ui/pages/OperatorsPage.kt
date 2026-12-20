@@ -90,7 +90,11 @@ fun OperatorsPage(switch: PageSwitch? = null) {
     val settings by amr.settings.collectAsState()
     val byOperator = remember(mods) { modsByOperator(mods) }
     val recent = remember(navigator) { navigator.recent() }
-    var filter by rememberSaveable { mutableStateOf(OperatorFilter.ALL) }
+    var chosenFilter by rememberSaveable { mutableStateOf<OperatorFilter?>(null) }
+    val hasMods = remember(operators, byOperator, settings.hiddenCharacters) {
+        operators.any { it.id !in settings.hiddenCharacters && !byOperator[it.id].isNullOrEmpty() }
+    }
+    val filter = chosenFilter ?: if (hasMods) OperatorFilter.WITH_MODS else OperatorFilter.ALL
     var profession by rememberSaveable { mutableStateOf<String?>(null) }
 
     val visible = remember(operators, byOperator, settings.favoriteCharacters, settings.hiddenCharacters, filter, profession) {
@@ -136,7 +140,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
         pinned = {
             // One row: the filters, then the profession as a menu at its end.
             PageFilters(
-                OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = OperatorFilter.entries[it] },
+                OperatorFilter.entries.map { stringResource(it.label) }, filter.ordinal, { chosenFilter = OperatorFilter.entries[it] },
                 options = listOf(stringResource(R.string.filter_all_professions)) + Operator.PROFESSIONS.map { stringResource(professionLabel(it)) },
                 picked = Operator.PROFESSIONS.indexOf(profession) + 1,
                 onPick = { profession = Operator.PROFESSIONS.getOrNull(it - 1) },
@@ -165,7 +169,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
                         summary = if (nothingYet) stringResource(R.string.operators_empty_hint) else null,
                         icon = MiuixIcons.Symbol.Contacts,
                         action = if (filter != OperatorFilter.ALL) {
-                            { AmrButton(stringResource(R.string.operators_show_all), { filter = OperatorFilter.ALL; profession = null }) }
+                            { AmrButton(stringResource(R.string.operators_show_all), { chosenFilter = OperatorFilter.ALL; profession = null }) }
                         } else {
                             null
                         },

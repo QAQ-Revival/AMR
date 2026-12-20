@@ -258,7 +258,11 @@ fun GamePreview(logical: String, title: String? = null) {
         }
         addAll(rememberPages(viewer))
     }
-    if (pages.isEmpty()) return
+    if (pages.isEmpty()) {
+        Text(stringResource(R.string.viewer_nothing), modifier = Modifier.padding(16.dp))
+        return
+    }
+    if (viewer.contents.effectOnly) Text(stringResource(R.string.viewer_particle_texture), modifier = Modifier.padding(16.dp))
     if (title != null) top.yukonga.miuix.kmp.basic.SmallTitle(title)
     PagesCard(pages)
 }

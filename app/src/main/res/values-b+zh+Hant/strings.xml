@@ -669,4 +669,5 @@
     <string name="resource_kind_common">公共資源</string>
     <string name="resource_kind_misc">其他資源</string>
     <string name="resource_kind_icons">圖示與標誌</string>
+    <string name="viewer_particle_texture">原版粒子特效貼圖，暫不模擬粒子動畫。</string>
 </resources>

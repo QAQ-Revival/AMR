@@ -695,4 +695,5 @@
     <string name="resource_kind_common">Shared resources</string>
     <string name="resource_kind_misc">Other resources</string>
     <string name="resource_kind_icons">Icons and emblems</string>
+    <string name="viewer_particle_texture">Original effect textures. Particle animation is unavailable.</string>
 </resources>

@@ -117,7 +117,8 @@ fun CategoriesPage() {
         )
     }
     // Each category starts at the top instead of inheriting another category's collapsed title.
-    key(current) {
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    pages.SaveableStateProvider(current.name) {
         when (current) {
             Category.OPERATORS -> OperatorsPage(switch)
             Category.STORY -> StoriesPage(switch)
@@ -149,8 +150,9 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     val all = remember(mods, category, operators, recent) {
         subjectsOf(mods, category, operators.mapTo(HashSet()) { it.id }).sortedByDescending { recent[it.key] ?: 0 }
     }
-    // Open the full inventory, keeping installed choices ahead of game-only entries.
-    var filter by rememberSaveable(category) { mutableStateOf(ListFilter.ALL) }
+    // Do not remember an empty inventory as the user's choice while Mods are still loading.
+    var chosenFilter by rememberSaveable(category) { mutableStateOf<ListFilter?>(null) }
+    val filter = chosenFilter ?: if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS
     val types = category.types
     val game by produceState(emptyList<String>(), types, access, status.versionId) {
         value = try {
@@ -207,7 +209,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
         },
         pinned = {
             PageFilters(
-                ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = ListFilter.entries[it] },
+                ListFilter.entries.map { stringResource(it.label) }, filter.ordinal, { chosenFilter = ListFilter.entries[it] },
                 options = listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it) },
                 picked = kinds.indexOf(current) + 1,
                 onPick = { section = kinds.getOrNull(it - 1) },

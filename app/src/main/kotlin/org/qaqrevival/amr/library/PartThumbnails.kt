@@ -36,7 +36,7 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
      * @param stamp names the bundle's bytes: another stamp is another picture.
      * @param read the bundle, asked for only when the picture is not on disk yet.
      */
-    suspend fun get(stamp: String, key: String, read: suspend () -> ByteArray?): File? = withContext(Dispatchers.IO) {
+    suspend fun get(stamp: String, key: String, effects: org.qaqrevival.amr.viewer.EffectReader? = null, read: suspend () -> ByteArray?): File? = withContext(Dispatchers.IO) {
         val folder = File(dir, Hashes.sha256("$VERSION|$stamp").take(32))
         val name = Hashes.sha256(key).take(24)
         val file = File(folder, "$name.webp")
@@ -46,11 +46,14 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
         if (none.isFile) return@withContext null
         lock.withLock {
             if (file.isFile) return@withLock file
+            if (none.isFile) return@withLock null
             try {
                 val contents = opened?.takeIf { it.first == stamp }?.second ?: run {
                     opened = null
                     val bytes = read() ?: return@withLock null
-                    BundleContents.read(BundleFile.read(bytes)).also { opened = stamp to it }
+                    val raw = BundleContents.read(BundleFile.read(bytes))
+                    val linked = if (effects != null && raw.isEmpty) effects(raw.effectTargets()) else null
+                    (linked ?: raw).also { opened = stamp to it }
                 }
                 val still = PartStill.render(contents, key, media, SIDE)?.asAndroidBitmap()
                 folder.mkdirs()
