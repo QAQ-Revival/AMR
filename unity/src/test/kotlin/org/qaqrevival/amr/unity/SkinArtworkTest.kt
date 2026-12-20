@@ -37,6 +37,25 @@ class SkinArtworkTest {
     }
 
     @Test
+    fun matchesExportedIllustrationToItsSeparateMask() {
+        var id = 0L
+        val contents = editedSkadi { sf ->
+            sf.objects.removeAll { it.classId in setOf(ClassId.MATERIAL, ClassId.MONO_BEHAVIOUR, ClassId.TEXT_ASSET) }
+            val colour = sf.texture(artwork, 2200)
+            val mask = sf.texture("$artwork[alpha]", 512)
+            id = mask.pathId
+            for ((obj, name) in listOf(colour to "illust_$artwork", mask to "char_1012_skadi2__texture_$artwork[alpha]")) {
+                val data = ParsedObject(sf, obj)
+                data.value["m_Name"] = UnityString.of(name)
+                obj.data = data.encode()
+            }
+        }
+        val picture = contents.images.single { it.name == artwork && it.width == 2200 }
+        assertTrue(picture.texture.fallbackAlpha)
+        assertEquals(id, picture.texture.alpha?.pathId)
+    }
+
+    @Test
     fun considersEveryAlphaSuffixBeforeMatching() {
         for (reserveFirst in listOf(false, true)) {
             var alternative = 0L

@@ -142,12 +142,17 @@ object BundleMerger {
                     Diff(selected, selected.count { baseIds.containsKey(it) }, selected.count { !baseIds.containsKey(it) }, modSf.objects.size - selected.size)
                 } ?: diff(modSf, modResources, target.original, baseResources)
                 complete += measured.changed
-                val changes = if (layer.parts == null) measured else {
+                val links = textureDependencies(target.original, modSf, measured.changed)
+                val masks = links.values.filterTo(mutableSetOf()) { it != 0L }
+                val expanded = measured.changed + links.keys + masks
+                val selected = if (layer.parts == null) expanded else {
                     val modParts = BundleParts.read(modSf) ?: throw UnityFormatException("Missing mod containers")
                     val baseParts = target.parts ?: throw UnityFormatException("Missing game containers")
-                    val selected = modParts.select(baseParts, target.original, modSf, layer.parts, measured.changed)
-                    Diff(selected, selected.size, 0, measured.identical)
+                    modParts.select(baseParts, target.original, modSf, layer.parts, expanded, masks)
                 }
+                val additions = if (layer.parts == null && links.isEmpty()) measured.added
+                    else selected.count { it !in target.originalIds }
+                val changes = Diff(selected, selected.size - additions, additions, measured.identical - (selected - measured.changed).size)
                 replaced += changes.replaced
                 added += changes.added
                 identical += changes.identical
@@ -159,7 +164,8 @@ object BundleMerger {
                     owners.getOrPut(baseNode.path to obj.pathId) { ArrayList() } += layer.id
                     used += obj.pathId
                 }
-                if (layer.parts == null) transplant.mergeAssetBundle(changes.changed, warnings)
+                val addedMasks = masks.filterTo(mutableSetOf()) { it in selected && target.original.objectByPathId(it) == null }
+                if (layer.parts == null || addedMasks.isNotEmpty()) transplant.mergeAssetBundle(changes.changed, warnings, addedMasks)
                 warnings += transplant.warnings
             }
             reports += LayerReport(layer.id, replaced, added, identical, converted, used, warnings.distinct(), complete)
@@ -210,6 +216,50 @@ object BundleMerger {
             if (sf.objects.size != target.sf.objects.size) throw UnityFormatException("Object count mismatch after merge")
         }
         if (reread.nodes.size < base.nodes.size) throw UnityFormatException("Merged bundle lost files")
+    }
+
+    /** Android Mods carry the actual Material/Sprite as well as the texture.
+     * A saved delta may predate a game update that added or removed a split
+     * mask. Move the linked objects together without decoding ETC or ASTC. */
+    private fun textureDependencies(base: SerializedFile, mod: SerializedFile, changed: Set<Long>): Map<Long, Long> {
+        if (changed.isEmpty() || mod.objects.none { it.classId == ClassId.TEXTURE_2D && it.pathId in changed }) return emptyMap()
+        fun binding(parsed: ParsedObject): Pair<Long, Long>? {
+            if (parsed.tree == null) return null
+            fun local(p: Map<String, Any?>?): Long? = if (p == null) 0L else p.long("m_PathID").takeIf { p.long("m_FileID") == 0L }
+            if (parsed.info.classId == ClassId.SPRITE) {
+                val rd = parsed.value.map("m_RD") ?: return null
+                return (local(rd.map("texture")) ?: return null) to (local(rd.map("alphaTexture")) ?: return null)
+            }
+            val envs = parsed.value.map("m_SavedProperties")?.list("m_TexEnvs") ?: return null
+            var colour = 0L
+            var mask = 0L
+            for (item in envs) {
+                @Suppress("UNCHECKED_CAST")
+                val pair = item as? Map<String, Any?> ?: continue
+                val texture = pair.map("second")?.map("m_Texture")
+                when (pair.string("first")) {
+                    "_MainTex" -> colour = local(texture) ?: return null
+                    "_AlphaTex" -> mask = local(texture) ?: return null
+                }
+            }
+            return colour to mask
+        }
+        val byId = base.objects.associateBy { it.pathId }
+        val links = mutableMapOf<Long, Long>()
+        for (obj in mod.objects) {
+            if (obj.classId != ClassId.MATERIAL && obj.classId != ClassId.SPRITE) continue
+            val src = ParsedObject(mod, obj)
+            val (colour, mask) = binding(src) ?: continue
+            if (colour == 0L || colour !in changed) continue
+            val original = byId[obj.pathId] ?: continue
+            if (original.classId != obj.classId) continue
+            val dst = ParsedObject(base, original)
+            val (oldColour, oldMask) = binding(dst) ?: continue
+            if (colour != oldColour || oldMask == mask || src.name != dst.name) continue
+            if (mask != 0L && mod.objectByPathId(mask)?.classId != ClassId.TEXTURE_2D) continue
+            links[obj.pathId] = mask
+        }
+        return links
     }
 
     private fun pairFiles(base: BundleFile, mod: BundleFile): List<Pair<BundleNode, BundleNode>> {
@@ -298,6 +348,7 @@ object BundleMerger {
     /** One SerializedFile of the output, collecting changes from all layers. */
     private class Target(val node: BundleNode, val original: SerializedFile, val baseResources: Map<String, ByteArray>) {
         val parts by lazy { BundleParts.read(original) }
+        val originalIds by lazy { original.objects.mapTo(hashSetOf()) { it.pathId } }
         val sf: SerializedFile = SerializedFile.read(node.data)
         val cabName: String = node.path
         val touched = HashSet<Long>()
@@ -548,7 +599,7 @@ object BundleMerger {
         }
 
         /** Adds container entries for new objects and refreshes preload slices of changed ones. */
-        fun mergeAssetBundle(changed: Set<Long>, layerWarnings: MutableList<String>) {
+        fun mergeAssetBundle(changed: Set<Long>, layerWarnings: MutableList<String>, addedMasks: Set<Long>) {
             val modAbObj = mod.objects.firstOrNull { it.classId == ClassId.ASSET_BUNDLE } ?: return
             val baseAbObj = target.sf.objects.firstOrNull { it.classId == ClassId.ASSET_BUNDLE } ?: return
             val modTree = mod.typeOf(modAbObj)?.typeTree
@@ -573,8 +624,11 @@ object BundleMerger {
                 }
 
             for (entry in modInfo.containers) {
-                if (entry.fileId != 0 || entry.pathId !in changed) continue
-                val slice = modInfo.preloadOf(entry).map { (f, p) -> mapFile(f) to p }
+                if (entry.fileId != 0) continue
+                val extendOnly = partial || entry.pathId !in changed
+                if (extendOnly && addedMasks.isEmpty()) continue
+                var slice = modInfo.preloadOf(entry).map { (f, p) -> mapFile(f) to p }
+                if (extendOnly && slice.none { (f, p) -> f == 0 && p in addedMasks }) continue
                 @Suppress("UNCHECKED_CAST")
                 val existing = containers.firstOrNull { item ->
                     val pair = item as? Map<String, Any?> ?: return@firstOrNull false
@@ -583,10 +637,13 @@ object BundleMerger {
                 if (existing != null) {
                     val second = existing.map("second") ?: continue
                     val current = preloadSlice((second["preloadIndex"] as Number).toInt(), (second["preloadSize"] as Number).toInt())
+                    // Never replace a partial merge's container or pull in unrelated dependencies.
+                    if (extendOnly) slice = current + slice.filter { (f, p) -> f == 0 && p in addedMasks && (f to p) !in current }
                     if (current.toSet() == slice.toSet() || slice.isEmpty()) continue
                     second["preloadIndex"] = preload.size.toLong()
                     second["preloadSize"] = slice.size.toLong()
                 } else {
+                    if (extendOnly) continue
                     containers += linkedMapOf(
                         "first" to UnityString.of(entry.path),
                         "second" to linkedMapOf(
@@ -600,7 +657,7 @@ object BundleMerger {
                 modified = true
             }
             val deps = baseValue.list("m_Dependencies")
-            if (deps != null) {
+            if (!partial && deps != null) {
                 val present = deps.map { it.toString() }.toMutableSet()
                 for (dep in modInfo.dependencies) {
                     if (present.add(dep)) {

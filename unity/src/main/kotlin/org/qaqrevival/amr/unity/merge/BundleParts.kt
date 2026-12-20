@@ -24,7 +24,7 @@ class BundleParts private constructor(
     /** Resolve the saved keys again against BOTH files on every build. The original owns the
      * container table. No unselected root, removed object or relocated dependency is guessed. */
     internal fun select(
-        base: BundleParts, original: SerializedFile, mod: SerializedFile, keys: Set<String>, delta: Set<Long>,
+        base: BundleParts, original: SerializedFile, mod: SerializedFile, keys: Set<String>, delta: Set<Long>, masks: Set<Long> = emptySet(),
     ): Set<Long> {
         fun checkPart(ok: Boolean, why: String) {
             if (!ok) throw UnityFormatException("Incompatible part ($why)")
@@ -36,14 +36,18 @@ class BundleParts private constructor(
         checkPart(keys.isNotEmpty(), "empty")
         val changed = linkedSetOf<Long>()
         val allowed = hashSetOf<Long>()
+        // Only a missing local Texture2D proven to be the selected material's
+        // alpha may be introduced. Existing IDs must still pass all checks.
+        val additions = masks.filterTo(hashSetOf()) { original.objectByPathId(it) == null }
         for (key in keys) {
             val source = objects[key] ?: throw UnityFormatException("Missing mod part $key")
             val target = base.objects[key] ?: throw UnityFormatException("Missing game part $key")
             checkPart(base.paths.getValue(key).containsAll(paths.getValue(key)), key)
             val ids = source.intersect(delta)
-            checkPart(ids.isNotEmpty() && target.containsAll(ids), "$key / object")
+            checkPart(ids.isNotEmpty() && target.containsAll(ids - additions), "$key / object")
             changed += ids
             allowed += target
+            allowed += ids.intersect(additions)
         }
         for (layout in listOf(this, base)) {
             for ((key, ids) in layout.objects) {
@@ -54,6 +58,10 @@ class BundleParts private constructor(
         val incoming = mod.objects.associateBy { it.pathId }
         for (id in changed) {
             val src = incoming[id] ?: throw UnityFormatException("Missing mod object $id")
+            if (id in additions) {
+                checkPart(src.classId == ClassId.TEXTURE_2D && original.types.any { it.signature() == mod.typeOf(src)?.signature() }, "$id / mask")
+                continue
+            }
             val dst = before[id] ?: throw UnityFormatException("Missing game object $id")
             val type = mod.typeOf(src)
             checkPart(src.classId == dst.classId && type != null && type.signature() == original.typeOf(dst)?.signature(), "$id / type")
@@ -67,7 +75,7 @@ class BundleParts private constructor(
             for ((file, ref) in refs) {
                 if (ref == 0L) continue
                 if (file == 0) {
-                    checkPart(ref in allowed && before[ref]?.classId == incoming[ref]?.classId && ref in before, "$id / reference")
+                    checkPart(ref in allowed && (ref in additions || (before[ref]?.classId == incoming[ref]?.classId && ref in before)), "$id / reference")
                 } else {
                     val external = mod.externals.getOrNull(file - 1)
                     checkPart(external != null && original.externals.any { it.key == external.key }, "$id / external")

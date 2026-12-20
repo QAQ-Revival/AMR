@@ -17,7 +17,7 @@ data class ObjectRef(val file: Int, val pathId: Long)
  * colours are already multiplied by alpha, as Spine exports them for the game's shaders; such a
  * picture must not be multiplied again, or every edge turns dark.
  */
-data class TexturePair(val color: ObjectRef, val alpha: ObjectRef?, val premultiplied: Boolean = false)
+data class TexturePair(val color: ObjectRef, val alpha: ObjectRef?, val premultiplied: Boolean = false, val fallbackAlpha: Boolean = false)
 
 enum class SpineRole { DYNAMIC, ENTRANCE, PORTRAIT, FRONT, BACK, BATTLE, BASE, OTHER }
 
@@ -381,6 +381,24 @@ class BundleContents private constructor(
                 alphaOf[tex.ref] = alpha.ref
                 isAlpha += alpha.ref
             }
+            // Some older packs use the exported Sprite and material names inside
+            // the bundle. Match the whole outfit (including "b") after reserving
+            // Sprite, atlas and material masks. A legacy mask can be half-size.
+            val fallback = HashMap<ObjectRef, ObjectRef>()
+            val exported = Regex("""illust_((char_\d+_[a-z0-9]+)_.+)""")
+            for (sprite in sprites) {
+                val ref = sprite.texture ?: continue
+                if (ref in alphaOf || ref in materialAlphas || ref in spriteAlphaColors || ref in spineTextures) continue
+                val name = textures[ref]?.name?.lowercase() ?: continue
+                val match = exported.matchEntire(name) ?: continue
+                if (byName[name]?.size != 1) continue
+                val stem = match.groupValues[2] + "__texture_" + match.groupValues[1]
+                if (stem in byName) continue
+                val named = byName[stem + "[alpha]"].orEmpty() + byName[stem + "_alpha"].orEmpty() + byName[stem + "[alphe]"].orEmpty()
+                val mask = named.singleOrNull { it.ref.file == ref.file && it.ref !in isAlpha && it.ref !in spineTextures } ?: continue
+                fallback[ref] = mask.ref
+                isAlpha += mask.ref
+            }
             for (tex in textures.values) if (ALPHA_NAME.containsMatchIn(tex.name)) isAlpha += tex.ref
 
             val spriteSheets = sprites.groupBy { it.texture }
@@ -410,7 +428,10 @@ class BundleContents private constructor(
                     }
                 } else {
                     val sprite = onSheet.firstOrNull()
-                    val image = ImageEntry(sprite?.name ?: tex.name, TexturePair(tex.ref, sprite?.let { spriteAlphas[it.ref] } ?: pair.alpha), tex.width, tex.height, null, primary)
+                    val alpha = sprite?.let { spriteAlphas[it.ref] } ?: pair.alpha
+                    val texture = if (alpha == null && tex.ref in fallback) TexturePair(tex.ref, fallback[tex.ref], fallbackAlpha = true)
+                        else TexturePair(tex.ref, alpha)
+                    val image = ImageEntry(sprite?.name ?: tex.name, texture, tex.width, tex.height, null, primary)
                     sprite?.let { spriteImage[it.ref] = image }
                     images += image
                 }

@@ -112,7 +112,8 @@ object ViewerDecode {
         val side = if (crop != null) maxOf(color.width, color.height) else maxSide
         val pixels = media.decode(color, side) ?: return null
         var argb = pixels.argb
-        pair.alpha?.let { contents.texture(it) }?.let { media.decode(it, side) }?.let { alpha ->
+        val mask = pair.alpha?.takeUnless { pair.fallbackAlpha && argb.any { pixel -> pixel ushr 24 != 255 } }
+        mask?.let { contents.texture(it) }?.let { media.decode(it, side) }?.let { alpha ->
             argb = Textures.applyAlpha(argb, alpha.argb, pixels.width, pixels.height, alpha.width, alpha.height)
         }
         // Materials do not say reliably whether colours are premultiplied: battle models are,

@@ -15,9 +15,61 @@ import org.qaqrevival.amr.unity.serialized.ObjectInfo
 import org.qaqrevival.amr.unity.serialized.SerializedFile
 import org.qaqrevival.amr.unity.serialized.UnityString
 import org.qaqrevival.amr.unity.serialized.list
+import org.qaqrevival.amr.unity.serialized.long
+import org.qaqrevival.amr.unity.serialized.map
+import org.qaqrevival.amr.unity.serialized.string
 import java.io.File
 
 class BundlePartsTest {
+    @Test
+    fun followsSplitMaskAcrossGameLayoutsWithAStoredColourOnlyDelta() {
+        val sample = System.getProperty("amr.samples")?.let { File(it, "skinpack__char_1012_skadi2.ab") }
+        assumeTrue(sample?.isFile == true)
+        val bytes = sample!!.readBytes()
+        val key = "battle:char_1012_skadi2_boc#4"
+        val split = BundleFile.read(bytes)
+        val sf = SerializedFile.read(split.serializedNodes.single().data)
+        val ids = BundleParts.read(sf)!!.objects.getValue(key)
+        val material = sf.objects.single { it.pathId in ids && it.classId == ClassId.MATERIAL &&
+            ParsedObject(sf, it).name == "char_1012_skadi2_boc#4_Material" }
+        @Suppress("UNCHECKED_CAST")
+        fun pointer(parsed: ParsedObject, slot: String): MutableMap<String, Any?> =
+            parsed.value.map("m_SavedProperties")!!.list("m_TexEnvs")!!.map { it as Map<String, Any?> }
+                .single { it.string("first") == slot }.map("second")!!.map("m_Texture")!!
+        val parsed = ParsedObject(sf, material)
+        val colour = pointer(parsed, "_MainTex").long("m_PathID")
+        val mask = pointer(parsed, "_AlphaTex").long("m_PathID")
+        assertTrue(mask != 0L && mask in ids)
+        // Model a game revision without the separate texture.
+        pointer(parsed, "_AlphaTex")["m_PathID"] = 0L
+        material.data = parsed.encode()
+        sf.objects.removeAll { it.pathId == mask }
+        val table = ParsedObject(sf, sf.objects.single { it.classId == ClassId.ASSET_BUNDLE })
+        for (p in table.value.list("m_PreloadTable")!!) {
+            @Suppress("UNCHECKED_CAST")
+            val ref = p as MutableMap<String, Any?>
+            if (ref.long("m_PathID") == mask) ref["m_PathID"] = 0L
+        }
+        table.info.data = table.encode()
+        fun embedded() = BundleFile.read(bytes).also { it.serializedNodes.single().data = sf.write() }
+        for (parts in listOf(setOf(key), null)) {
+            for (add in listOf(true, false)) {
+                val base = if (add) embedded() else BundleFile.read(bytes)
+                val mod = if (add) BundleFile.read(bytes) else embedded()
+                val result = BundleMerger.merge(base, listOf(MergeLayer("old", mod, setOf(colour), parts)))
+                val file = SerializedFile.read(BundleFile.read(result.bytes!!).serializedNodes.single().data)
+                val merged = ParsedObject(file, file.objectByPathId(material.pathId)!!)
+                assertEquals(if (add) mask else 0L, pointer(merged, "_AlphaTex").long("m_PathID"))
+                if (add) {
+                    assertNotNull(file.objectByPathId(mask))
+                    assertTrue(mask in BundleParts.read(file)!!.objects.getValue(key))
+                }
+                assertEquals(setOf(colour), result.layers.single().completeDelta)
+            }
+        }
+    }
+
+
     @Test
     fun groupsCompanionPrefabsAndAllTheirDependencies() {
         val paths = listOf("dyn/arts/characters/c/illust_char_001_x_1.prefab",
