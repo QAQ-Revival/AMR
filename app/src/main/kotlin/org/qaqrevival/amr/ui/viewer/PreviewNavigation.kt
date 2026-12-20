@@ -1,12 +1,28 @@
 package org.qaqrevival.amr.ui.viewer
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,8 +31,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.ActionTone
+import org.qaqrevival.amr.ui.InlineAction
+import org.qaqrevival.amr.ui.symbol
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * The full-screen view follows the same selection as the card, including its running
@@ -29,6 +61,9 @@ internal class PreviewSlot(val parent: PreviewLevel? = null, val index: Int = 0)
 
     val selected: PreviewSlot get() = children?.current?.selected ?: this
 
+    /** The slot of the whole preview this one belongs to. */
+    val root: PreviewSlot get() = parent?.owner?.root ?: this
+
     fun focus(): PreviewSlot {
         val level = parent ?: return this
         level.select(index)
@@ -36,15 +71,24 @@ internal class PreviewSlot(val parent: PreviewLevel? = null, val index: Int = 0)
     }
 }
 
+/**
+ * One row of choices of a preview and the page each leads to.
+ *
+ * @param labels what the choices are called, for the full-screen view to offer them too; null
+ * for pages that are not picked by name (a grid of textures).
+ * @param below the choices sit under the picture (expressions) rather than over it.
+ */
 internal class PreviewLevel(
     val owner: PreviewSlot,
     count: Int,
     private val pager: PagerState?,
     private val visual: List<Boolean>?,
+    val labels: List<String>? = null,
+    val below: Boolean = false,
 ) {
     val slots = List(count) { PreviewSlot(this, it) }
     private var picked by mutableIntStateOf(0)
-    private val index get() = (pager?.currentPage ?: picked).coerceIn(slots.indices)
+    val index get() = (pager?.currentPage ?: picked).coerceIn(slots.indices)
     val current get() = slots[index]
 
     fun select(i: Int) {
@@ -55,30 +99,49 @@ internal class PreviewLevel(
     /** Exhaust the current branch before moving to the next visual sibling. */
     fun step(direction: Int): Boolean {
         if (current.children?.step(direction) == true) return true
-        var next = index + direction
-        while (next in slots.indices && visual?.getOrNull(next) == false) next += direction
-        if (next !in slots.indices) return false
+        val next = sibling(direction) ?: return false
         select(next)
         slots[next].children?.enter(direction)
         return true
     }
 
+    /** The slot [step] would show, without going there; null at the end. */
+    fun peek(direction: Int): PreviewSlot? {
+        current.children?.peek(direction)?.let { return it }
+        val next = sibling(direction) ?: return null
+        return slots[next].children?.edge(direction) ?: slots[next]
+    }
+
+    private fun sibling(direction: Int): Int? {
+        var next = index + direction
+        while (next in slots.indices && visual?.getOrNull(next) == false) next += direction
+        return next.takeIf { it in slots.indices }
+    }
+
+    private fun edgeIndex(direction: Int): Int? =
+        if (direction > 0) slots.indices.firstOrNull { visual?.getOrNull(it) != false }
+        else slots.indices.lastOrNull { visual?.getOrNull(it) != false }
+
+    private fun edge(direction: Int): PreviewSlot {
+        val slot = slots[edgeIndex(direction) ?: return current]
+        return slot.children?.edge(direction) ?: slot
+    }
+
     private fun enter(direction: Int) {
-        val edge = if (direction > 0) slots.indices.firstOrNull { visual?.getOrNull(it) != false }
-            else slots.indices.lastOrNull { visual?.getOrNull(it) != false }
-        if (edge != null) {
-            select(edge)
-            slots[edge].children?.enter(direction)
-        }
+        val edge = edgeIndex(direction) ?: return
+        select(edge)
+        slots[edge].children?.enter(direction)
     }
 }
 
 private val LocalSlot = compositionLocalOf<PreviewSlot?> { null }
 
 @Composable
-internal fun rememberPreviewLevel(count: Int, pager: PagerState? = null, visual: List<Boolean>? = null): PreviewLevel {
+internal fun rememberPreviewLevel(
+    count: Int, pager: PagerState? = null, visual: List<Boolean>? = null, labels: List<String>? = null, below: Boolean = false,
+): PreviewLevel {
     val owner = LocalSlot.current ?: remember { PreviewSlot() }
-    val level = remember(owner, count, pager, visual) { PreviewLevel(owner, count, pager, visual) }
+    val level = remember(owner, count, pager, visual, labels, below) { PreviewLevel(owner, count, pager, visual, labels, below) }
     DisposableEffect(level) {
         owner.children = level
         onDispose { if (owner.children === level) owner.children = null }
@@ -122,14 +185,84 @@ internal fun PreviewChoices(
     val pager = rememberPagerState(initialPage = if (fromRight) labels.lastIndex else 0) { labels.size }
     val scope = rememberCoroutineScope()
     val tabs: @Composable () -> Unit = {
-        if (labels.size > 1) ChipRow(labels.indices.toList(), pager.currentPage, { labels[it] }) { i ->
+        if (labels.size > 1) ChoiceStrip(labels, pager.currentPage) { i ->
             scope.launch { pager.animateScrollToPage(i) }
         }
     }
     Column(modifier.fillMaxWidth()) {
         if (!tabsBelow) tabs()
         if (labels.size == 1) content(0)
-        else ContentPager(pager, preload = false, content = content)
+        else ContentPager(pager, preload = false, labels = labels, labelsBelow = tabsBelow, content = content)
         if (tabsBelow) tabs()
+    }
+}
+
+/** Counts the strips opened to show all their choices, for a host that lays them over its content. */
+internal class StripHost {
+    var expanded by mutableIntStateOf(0)
+}
+
+internal val LocalStripHost = compositionLocalOf<StripHost?> { null }
+
+/**
+ * Choices in one line that scrolls sideways and keeps the picked one in view, however many there
+ * are: a model's thirty animations take the room of three. When they do not fit, a button at the
+ * end opens them all at once, and picking one closes them again.
+ */
+@Composable
+internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    // Starts at the picked one, with the one before it showing that there is more that way.
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 1).coerceAtLeast(0))
+    val host = LocalStripHost.current
+    DisposableEffect(expanded, host) {
+        if (expanded) host?.let { it.expanded++ }
+        onDispose { if (expanded) host?.let { it.expanded-- } }
+    }
+    // Also when it was picked elsewhere: by a swipe, or in the full-screen view.
+    LaunchedEffect(selected, expanded) {
+        if (expanded || selected !in labels.indices) return@LaunchedEffect
+        val viewport = state.layoutInfo.viewportSize.width
+        val shown = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected }
+        if (viewport > 0 && (shown == null || shown.offset < 0 || shown.offset + shown.size > viewport)) {
+            state.animateScrollToItem(selected, -viewport / 3)
+        }
+    }
+    val tone = { index: Int -> if (index == selected) ActionTone.Primary else ActionTone.Neutral }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        if (expanded) {
+            val limit = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.42f
+            FlowRow(
+                Modifier.weight(1f).heightIn(max = limit).verticalScroll(rememberScrollState()).padding(start = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                labels.forEachIndexed { index, label ->
+                    InlineAction(label, { expanded = false; onSelect(index) }, tone = tone(index))
+                }
+            }
+        } else {
+            LazyRow(
+                Modifier.weight(1f), state = state,
+                contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(labels.size) { index -> InlineAction(labels[index], { onSelect(index) }, tone = tone(index)) }
+            }
+        }
+        if (expanded || state.canScrollForward || state.canScrollBackward) {
+            Box(
+                Modifier.padding(end = 12.dp).size(48.dp).clip(CircleShape)
+                    .clickable(role = Role.Button) { expanded = !expanded },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+                    Icon(
+                        symbol(MiuixIcons.Symbol.ChevronForward),
+                        contentDescription = stringResource(if (expanded) R.string.story_collapse else R.string.viewer_show_all),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(14.dp).rotate(if (expanded) -90f else 90f),
+                    )
+                }
+            }
+        }
     }
 }

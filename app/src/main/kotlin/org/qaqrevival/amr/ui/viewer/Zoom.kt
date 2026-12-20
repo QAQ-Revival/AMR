@@ -1,5 +1,32 @@
 package org.qaqrevival.amr.ui.viewer
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
+import kotlin.math.abs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -108,67 +135,166 @@ fun Modifier.zoomed(state: ZoomState): Modifier = graphicsLayer {
     translationY = state.offset.y
 }
 
-internal class Fullscreen(val show: (PreviewSlot) -> Unit)
-internal class FullscreenContent(val content: @Composable (Modifier) -> Unit, val controls: @Composable () -> Unit)
-internal val LocalFullscreen = staticCompositionLocalOf { Fullscreen {} }
+/** Which preview is shown over the whole screen; a page without a host shows none. */
+@Stable
+internal class Fullscreen(private val enabled: Boolean) {
+    var shown by mutableStateOf<PreviewSlot?>(null)
+        private set
 
-/** Consume a horizontal drag even at the first/last picture, before swipe-to-dismiss sees it.
- * The zoom and scrub handlers below us get first refusal on each movement. */
-private fun Modifier.fullscreenSwipe(root: PreviewSlot, zoom: ZoomState): Modifier = pointerInput(root, zoom) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        var horizontal = false
-        var distance = 0f
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.singleOrNull() ?: break
-            if (change.isConsumed || zoom.zoomed) break
-            val delta = change.position - down.position
-            if (!change.pressed) {
-                if (horizontal && kotlin.math.abs(distance) >= 32.dp.toPx()) {
-                    root.children?.step(if (distance < 0) 1 else -1)
-                }
-                break
-            }
-            if (!horizontal && delta.getDistance() > viewConfiguration.touchSlop) {
-                if (kotlin.math.abs(delta.y) >= kotlin.math.abs(delta.x)) break
-                horizontal = true
-            }
-            if (horizontal) {
-                distance = delta.x
-                change.consume()
-            }
+    fun show(slot: PreviewSlot) {
+        if (enabled) shown = slot
+    }
+
+    fun close() {
+        shown = null
+    }
+}
+
+internal class FullscreenContent(val content: @Composable (Modifier) -> Unit, val controls: @Composable () -> Unit)
+internal val LocalFullscreen = staticCompositionLocalOf { Fullscreen(enabled = false) }
+
+private val PageGap = 24.dp
+
+@Composable
+fun FullscreenHost(content: @Composable () -> Unit) {
+    val fullscreen = remember { Fullscreen(enabled = true) }
+    CompositionLocalProvider(LocalFullscreen provides fullscreen) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            fullscreen.shown?.let { root -> FullscreenView(root, fullscreen::close) }
         }
     }
 }
 
+/**
+ * One preview over the whole screen, with the choices its card has: those above the picture at
+ * the top, those below it and the playback controls at the bottom. A sideways drag turns the page
+ * as a pager does: the next one comes in beside it, through every choice in turn.
+ */
 @Composable
-fun FullscreenHost(content: @Composable () -> Unit) {
-    var shown by remember { mutableStateOf<PreviewSlot?>(null) }
-    val fullscreen = remember { Fullscreen { shown = it } }
-    CompositionLocalProvider(LocalFullscreen provides fullscreen) {
-        Box(Modifier.fillMaxSize()) {
-            content()
-            shown?.let { root ->
-                BackHandler(enabled = true) { shown = null }
-                val slot = root.selected
-                val state = remember(slot) { ZoomState() }
-                val body = slot.renderer
-                Box(Modifier.fillMaxSize().background(Color.Black).fullscreenSwipe(root, state)) {
-                    Box(
-                        Modifier.fillMaxSize().zoomable(state) { shown = null },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (body == null) Text(stringResource(R.string.viewer_loading), color = Color.White)
-                        else body.content(Modifier.fillMaxSize().zoomed(state))
+private fun FullscreenView(root: PreviewSlot, onClose: () -> Unit) {
+    BackHandler(enabled = true, onBack = onClose)
+    val scope = rememberCoroutineScope()
+    // How far the page is dragged, and the page a swipe ended on until the card's own pagers follow.
+    var drag by remember(root) { mutableFloatStateOf(0f) }
+    var landing by remember(root) { mutableStateOf<PreviewSlot?>(null) }
+    var settling by remember(root) { mutableStateOf<Job?>(null) }
+    val moving by remember(root) { derivedStateOf { drag != 0f } }
+    val current = landing ?: root.selected
+    val next = root.children?.peek(1)
+    val previous = root.children?.peek(-1)
+    val zoom = remember(current) { ZoomState() }
+    val levels = generateSequence(root.children) { it.current.children }.filter { (it.labels?.size ?: 0) > 1 }.toList()
+    val strips = remember { StripHost() }
+    var top by remember { mutableIntStateOf(0) }
+    var bottom by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val span = constraints.maxWidth + with(density) { PageGap.toPx() }
+
+        /** Lets the page go to the next ([direction] 1), the one before (-1), or back where it was (0). */
+        fun settle(direction: Int) {
+            // Asked for now, not when this was composed: the pages have turned since.
+            val target = if (direction == 0) null else root.children?.peek(direction)
+            settling = scope.launch {
+                if (target == null) {
+                    animate(drag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ -> drag = value }
+                    return@launch
+                }
+                animate(drag, -direction * span, animationSpec = tween(200)) { value, _ -> drag = value }
+                withContext(NonCancellable) {
+                    // In one step: the page that slid in is the one shown, where it came to rest.
+                    Snapshot.withMutableSnapshot {
+                        landing = target
+                        drag = 0f
                     }
-                    if (body != null) {
-                        Box(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                .navigationBarsPadding().padding(bottom = 12.dp)
-                                .pointerInput(Unit) { detectTapGestures { } },
-                        ) { body.controls() }
+                    root.children?.step(direction)
+                    withTimeoutOrNull(600) { snapshotFlow { root.selected }.first { it === target } }
+                    landing = null
+                }
+            }
+        }
+
+        val paging = Modifier.pointerInput(root, zoom, span) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                // A finger put down on a page still sliding takes it from where it is.
+                settling?.cancel()
+                val tracker = VelocityTracker()
+                val start = drag
+                var horizontal = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.singleOrNull() ?: break
+                    if (change.isConsumed || zoom.zoomed || landing != null) break
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    if (!change.pressed) break
+                    val delta = change.position - down.position
+                    if (!horizontal && delta.getDistance() > viewConfiguration.touchSlop) {
+                        if (abs(delta.y) >= abs(delta.x)) break
+                        horizontal = true
                     }
+                    if (horizontal) {
+                        val to = start + delta.x
+                        // Nothing that way: the page gives a little and comes back.
+                        val end = root.children?.peek(if (to < 0) 1 else -1) == null
+                        drag = if (end) to * 0.3f else to
+                        change.consume()
+                    }
+                }
+                if (drag != 0f) {
+                    val velocity = tracker.calculateVelocity().x
+                    val far = abs(drag) > size.width * 0.22f
+                    val flung = abs(velocity) > 500.dp.toPx() && (velocity < 0) == (drag < 0)
+                    settle(if (far || flung) (if (drag < 0) 1 else -1) else 0)
+                }
+            }
+        }
+
+        Box(
+            Modifier.fillMaxSize()
+                .padding(top = with(density) { top.toDp() }, bottom = with(density) { bottom.toDp() })
+                .clipToBounds().then(paging),
+        ) {
+            val pages = buildList {
+                if (moving && previous != null && previous !== current) add(previous to -1)
+                add(current to 0)
+                if (moving && next != null && next !== current) add(next to 1)
+            }
+            for ((slot, position) in pages) key(slot) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer { translationX = drag + position * span }
+                        .then(if (position == 0) Modifier.zoomable(zoom, onClose) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val body = slot.renderer
+                    if (body == null) Text(stringResource(R.string.viewer_loading), color = Color.White)
+                    else body.content(Modifier.fillMaxSize().then(if (position == 0) Modifier.zoomed(zoom) else Modifier))
+                }
+            }
+        }
+        // The choices read on black as they do on a card in the dark theme.
+        MiuixTheme(controller = remember { ThemeController(ColorSchemeMode.Dark) }) {
+            CompositionLocalProvider(LocalStripHost provides strips) {
+                val swallow = Modifier.pointerInput(Unit) { detectTapGestures { } }
+                Column(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { top = it.height }
+                        .background(Color.Black.copy(alpha = 0.6f)).statusBarsPadding().then(swallow),
+                ) {
+                    for (level in levels.filter { !it.below }) key(level) {
+                        ChoiceStrip(level.labels.orEmpty(), level.index) { level.select(it) }
+                    }
+                }
+                Column(
+                    // Opened to show all its choices, a strip lies over the picture instead of squeezing it.
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { if (strips.expanded == 0) bottom = it.height }
+                        .background(Color.Black.copy(alpha = 0.6f)).navigationBarsPadding().padding(bottom = 8.dp).then(swallow),
+                ) {
+                    for (level in levels.filter { it.below }) key(level) {
+                        ChoiceStrip(level.labels.orEmpty(), level.index) { level.select(it) }
+                    }
+                    current.renderer?.controls?.invoke()
                 }
             }
         }

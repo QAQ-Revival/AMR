@@ -475,6 +475,7 @@
     <string name="viewer_pick_title">Open bundles to look inside</string>
     <string name="viewer_pick_hint">Pick one or more .ab files. They are only read, never changed.</string>
     <string name="viewer_loading">Reading…</string>
+    <string name="viewer_show_all">Show all</string>
     <string name="viewer_failed">Could not read this</string>
     <string name="viewer_amiya_caster">Caster</string>
     <string name="viewer_no_files">Nothing here to preview</string>

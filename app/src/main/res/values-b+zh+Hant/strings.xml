@@ -449,6 +449,7 @@
     <string name="viewer_pick_title">開啟 AB 檔案查看內容</string>
     <string name="viewer_pick_hint">可選一個或多個 .ab 檔案，只讀取，不做改動。</string>
     <string name="viewer_loading">正在讀取…</string>
+    <string name="viewer_show_all">展開全部</string>
     <string name="viewer_failed">無法讀取</string>
     <string name="viewer_amiya_caster">術士</string>
     <string name="viewer_no_files">沒有可預覽的檔案</string>

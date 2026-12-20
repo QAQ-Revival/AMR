@@ -136,7 +136,7 @@ fun ViewerPage(target: String) {
                     }
                 }
             } else {
-                ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false, visual = shown.map { it.visual }) { page ->
+                ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false, visual = shown.map { it.visual }, labels = shown.map { it.label }) { page ->
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                         item(shown[page].key) { shown[page].content() }
                     }

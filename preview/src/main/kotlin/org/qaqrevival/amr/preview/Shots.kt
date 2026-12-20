@@ -341,15 +341,15 @@ object Shots {
             tap(128, 70)
         },
         Shot("stories", tab = MainTab.OPERATORS) { tap(325, 26); tap(250, 100) },
-        Shot("story-mixed", routes = listOf(Route.Story("act12side"))),
-        Shot("story-rogue", routes = listOf(Route.Story("rogue_6"))),
+        Shot("story-mixed", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }),
+        Shot("story-rogue", routes = listOf(Route.Story("rogue_6")), prepare = { it.setByPart(false) }),
         Shot("story-links", pick = { c -> listOf(Route.Mod(c.mods.value.first { "char_1013_chen2" in it.info.characters && "story" in it.info.tags }.id)) }),
         Shot("story-expanded", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "kalts-story" }.id)) }) {
             snap("story-folded")
             tap(180, 798)
             scroll(510)
         },
-        Shot("story-confirm", routes = listOf(Route.Story("act12side"))) {
+        Shot("story-confirm", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) {
             val before = controller.mods.value
             tap(360, 365)
             check(controller.mods.value == before)
@@ -378,7 +378,7 @@ object Shots {
         Shot("subject-stacked", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },
         Shot("operators-all", tab = MainTab.OPERATORS) { tap(128, 191) },
         Shot("operators-empty", Scenario.EMPTY, tab = MainTab.OPERATORS),
-        Shot("operator", routes = listOf(Route.Operator("char_002_amiya"))),
+        Shot("operator", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }),
         Shot("parts-operator", routes = listOf(Route.Operator("char_002_amiya"))) { settle(1500) },
         Shot("parts-list", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) { settle(2500) },
         Shot("parts-toggle", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) {
@@ -396,6 +396,43 @@ object Shots {
             settle(2500)
         },
         Shot("parts-model", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "battle:char_1012_skadi2")), prepare = ::partsSample) { settle(3000) },
+        Shot("parts-full", routes = listOf(Route.Part("skinpack/char_1012_skadi2.ab", "battle:char_1012_skadi2_boc#4")), prepare = ::partsSample) {
+            settle(3000)
+            snap("parts-full-card")
+            tap(200, 300)
+            settle(1500)
+            snap("parts-full-open")
+            // Half way through a drag the page shows beside the one it replaces.
+            swipe(330, 420, 60, 420) { step -> if (step == 7) snapNow("parts-full-drag") }
+            settle(1200)
+            snap("parts-full-next")
+            tap(385, 760)
+            settle(600)
+        },
+        Shot("full-skin", routes = listOf(Route.Viewer("mod:sample:nearl2"))) {
+            settle(3000)
+            snap("full-skin-card")
+            tap(200, 400)
+            settle(2000)
+            snap("full-skin-open")
+            swipe(330, 420, 60, 420) { step -> if (step == 6) snapNow("full-skin-drag") }
+            settle(1500)
+            snap("full-skin-next")
+            tap(160, 30)
+            settle(1500)
+        },
+        Shot("full-story", routes = listOf(Route.Viewer("mod:sample:lunacu"))) {
+            settle(3000)
+            snap("full-story-card")
+            tap(200, 450)
+            settle(1500)
+            snap("full-story-open")
+            swipe(330, 420, 60, 420) { step -> if (step == 6) snapNow("full-story-drag") }
+            settle(1200)
+            snap("full-story-next")
+            tap(385, 845)
+            settle(600)
+        },
         Shot("parts-pick", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "art:char_1012_skadi2_2")), prepare = ::partsSample) {
             settle(1500)
             scroll(1100)
@@ -408,7 +445,7 @@ object Shots {
             scroll(430)
             settle(1500)
         },
-        Shot("operator-scrolled", routes = listOf(Route.Operator("char_103_angel"))) { scroll(300) },
+        Shot("operator-scrolled", routes = listOf(Route.Operator("char_103_angel")), prepare = { it.setByPart(false) }) { scroll(300) },
         Shot("mods", tab = MainTab.MODS),
         Shot("mods-scrolled", tab = MainTab.MODS) { scroll(900) },
         Shot("mods-empty", Scenario.EMPTY, tab = MainTab.MODS),
@@ -424,9 +461,9 @@ object Shots {
         Shot("mod-unresolved", routes = listOf(Route.Mod("mod038"))),
         Shot("mod-deleted", routes = listOf(Route.Mod("gone"))),
         Shot("mod-delete-dialog", routes = listOf(Route.Mod("mod000"))) { tap(386, 26) },
-        Shot("operator-mod-menu", routes = listOf(Route.Operator("char_002_amiya"))) { hold(142, 425) },
-        Shot("story-mod-menu", routes = listOf(Route.Story("act12side"))) { hold(160, 355) },
-        Shot("preview-edit-save", routes = listOf(Route.Operator("char_002_amiya"))) {
+        Shot("operator-mod-menu", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) { hold(142, 425) },
+        Shot("story-mod-menu", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) { hold(160, 355) },
+        Shot("preview-edit-save", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) {
             val old = controller.mods.value.first { it.id == "mod000" }
             hold(142, 425)
             tap(135, 797)
@@ -443,7 +480,7 @@ object Shots {
             val saved = controller.mods.value.first { it.id == old.id }
             check(saved.state == old.state && saved.info.previews.size == 2 && saved.info.previews.first() != old.info.previews.first())
         },
-        Shot("story-delete-confirm", routes = listOf(Route.Story("act12side"))) {
+        Shot("story-delete-confirm", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) {
             val before = controller.mods.value
             hold(160, 355)
             tap(150, 846)
@@ -464,7 +501,7 @@ object Shots {
         Shot("tab-switch") { tap(258, 850) },
         Shot("open-mod", tab = MainTab.MODS) { tap(200, 321) },
         Shot("open-mod-back", tab = MainTab.MODS) { tap(200, 321); back() },
-        Shot("open-operator-mod-operator", routes = listOf(Route.Operator("char_002_amiya"))) { tap(200, 514); tap(200, 754) },
+        Shot("open-operator-mod-operator", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) { tap(200, 514); tap(200, 754) },
         Shot("back-from-tab", tab = MainTab.MODS) { back() },
         Shot("back-from-home") { back() },
         Shot("back-twice-from-mod", tab = MainTab.OPERATORS, routes = listOf(Route.Operator("char_002_amiya"), Route.Mod("mod000"))) { back(); back() },

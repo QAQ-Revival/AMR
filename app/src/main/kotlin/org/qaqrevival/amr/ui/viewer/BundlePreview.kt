@@ -155,28 +155,6 @@ fun TabContent(viewer: BundleViewer, tab: PreviewTab) {
     }
 }
 
-/** Selection pills in one line that scrolls sideways; the tabs of a preview. */
-@Composable
-fun <T> TabRow(items: List<T>, selected: T?, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items.forEach { item ->
-            InlineAction(label(item), { onSelect(item) }, tone = if (item == selected) ActionTone.Primary else ActionTone.Neutral)
-        }
-    }
-}
-
-@Composable
-internal fun <T> ChipRow(items: List<T>, selected: T?, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
-    FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items.forEach { item ->
-            InlineAction(label(item), { onSelect(item) }, tone = if (item == selected) ActionTone.Primary else ActionTone.Neutral)
-        }
-    }
-}
-
 // ---- the preview at the top of a mod's page ------------------------------------------------------
 
 /**
@@ -233,13 +211,12 @@ fun PagesCard(pages: List<PreviewPage>) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager.currentPage) { amr.media.stop() }
     Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
+        val labels = pages.map { it.label }
         if (pages.size > 1) {
             Spacer(Modifier.height(6.dp))
-            TabRow(pages.indices.toList(), pager.currentPage, { pages[it].label }) { index ->
-                scope.launch { pager.animateScrollToPage(index) }
-            }
+            ChoiceStrip(labels, pager.currentPage) { index -> scope.launch { pager.animateScrollToPage(index) } }
         }
-        ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }, visual = pages.map { it.visual }) { page ->
+        ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }, visual = pages.map { it.visual }, labels = labels) { page ->
             pages[page].content()
         }
     }
@@ -469,13 +446,8 @@ private fun PlayButton(playback: SpinePlayback, modifier: Modifier = Modifier) {
  */
 @Composable
 private fun SpineControls(playback: SpinePlayback, overlay: Boolean) {
-    val panel = if (overlay) {
-        Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
-            .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.94f)).padding(vertical = 8.dp)
-    } else {
-        Modifier
-    }
-    Column(panel, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // Over the whole screen the host draws what lies behind the controls.
+    Column(if (overlay) Modifier.padding(top = 8.dp) else Modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val duration = playback.duration
         if (duration > 0f) {
             Row(Modifier.padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -496,7 +468,7 @@ private fun SpineControls(playback: SpinePlayback, overlay: Boolean) {
             }
         }
         val names = remember(playback.spine) { animationNames(playback.spine) }
-        if (names.size > 1) ChipRow(names, playback.animation, { it }) { playback.play(it) }
+        if (names.size > 1) ChoiceStrip(names, names.indexOf(playback.animation)) { playback.play(names[it]) }
     }
 }
 

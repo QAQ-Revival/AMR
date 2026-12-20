@@ -31,9 +31,13 @@ fun ContentPager(
     matchContentHeight: Boolean = true,
     preload: Boolean = matchContentHeight,
     visual: List<Boolean>? = null,
+    labels: List<String>? = null,
+    labelsBelow: Boolean = false,
     content: @Composable (Int) -> Unit,
 ) {
-    val level = rememberPreviewLevel(state.pageCount, state, visual)
+    val level = rememberPreviewLevel(state.pageCount, state, visual, labels, labelsBelow)
+    // Over the whole screen a swipe brings the next page in beside this one, so it is there already.
+    val showing = LocalFullscreen.current.shown?.let { it === level.owner.root } == true
     val heights = remember { mutableStateMapOf<Any, Int>() }
     val frame = if (!matchContentHeight) modifier else modifier.clipToBounds().layout { measurable, constraints ->
         // Measuring against the interpolated height would shrink the pages themselves and
@@ -53,7 +57,7 @@ fun ContentPager(
         state = state,
         key = key,
         pageSpacing = pageSpacing,
-        beyondViewportPageCount = if (preload) 1 else 0,
+        beyondViewportPageCount = if (preload || showing) 1 else 0,
         verticalAlignment = Alignment.Top,
         modifier = frame,
     ) { page ->

@@ -27,15 +27,16 @@ import top.yukonga.miuix.kmp.basic.Text
 
 /** Exercises the same card, nested tabs, zoom and full-screen host with lightweight stand-ins. */
 class PreviewSwipeSample {
-    private var active: String? = null
-    fun expect(name: String?) = check(active == name) { "Expected $name, showing $active" }
+    /** What is drawn over the whole screen: one page at rest, its neighbour too while a drag turns it. */
+    private val active = LinkedHashSet<String>()
+    fun expect(name: String?) = check(active == setOfNotNull(name)) { "Expected $name, showing $active" }
 
     @Composable
     private fun panel(name: String) {
         val open = rememberOpenPreview { modifier ->
             DisposableEffect(name) {
-                active = name
-                onDispose { active = null }
+                active += name
+                onDispose { active -= name }
             }
             Box(modifier, contentAlignment = Alignment.Center) { Text(name, color = Color.White) }
         }
