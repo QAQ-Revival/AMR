@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,17 +49,16 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private val _held = MutableStateFlow<HeldImport?>(null)
     val held: StateFlow<HeldImport?> = _held.asStateFlow()
 
-    private val applyRequests = Channel<Unit>(Channel.CONFLATED)
+    private val applyQueue = ApplyQueue(scope,
+        save = { changes ->
+            val targets = graph.library.mods.value.filter { it.id in changes }.flatMap { mod -> mod.info.files.mapNotNull { it.logical?.lowercase() } }.toSet()
+            graph.library.setEnabled(changes)
+            targets
+        },
+        apply = ::apply,
+        failed = { failure(t(R.string.op_apply), it) },
+    )
     private val rememberedPasswords = LinkedHashSet<String>()
-
-    init {
-        scope.launch {
-            for (request in applyRequests) {
-                delay(350)
-                apply()
-            }
-        }
-    }
 
     val busy: Boolean get() = _progress.value != null
 
@@ -98,22 +96,21 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     // ---- switching -------------------------------------------------------------------------
 
     fun setEnabled(changes: Map<String, Boolean>) {
-        scope.launch {
-            graph.library.setEnabled(changes)
-            requestApply()
-        }
+        applyQueue.setEnabled(changes)
     }
 
     /** Lets [id] win over other enabled mods on shared objects. */
     fun bringToFront(id: String) {
         scope.launch {
             graph.library.raisePriority(id)
-            if (graph.library.get(id)?.enabled == true) requestApply()
+            graph.library.get(id)?.takeIf { it.enabled }?.let { mod ->
+                applyQueue.request(mod.info.files.mapNotNull { it.logical?.lowercase() }.toSet())
+            }
         }
     }
 
     fun requestApply() {
-        applyRequests.trySend(Unit)
+        applyQueue.request()
     }
 
     private suspend fun prepare(session: GameSession) {
@@ -127,14 +124,14 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    private suspend fun apply() {
+    private suspend fun apply(targets: Set<String>?) {
         val title = t(R.string.op_apply)
         runCatching {
             exclusive(title) { progress ->
                 val session = graph.games.session()
                 prepare(session)
-                val report = graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress)
-                _update.value = graph.engine.check(session, graph.library.enabledInOrder())
+                val report = graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress, targets = targets)
+                _update.value = graph.engine.check(session, graph.library.enabledInOrder(), targets = report.targets, previous = _update.value)
                 report
             }
         }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }

@@ -49,6 +49,8 @@ data class SyncReport(
     val skipped: List<String> = emptyList(),
     val conflicts: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
+    /** null when a complete reconciliation was needed, otherwise the affected logical files. */
+    val targets: Set<String>? = null,
 ) {
     val ok: Boolean get() = errors.isEmpty()
 }
@@ -77,15 +79,23 @@ class ApplyEngine(
         enabled: List<LibraryMod>,
         force: Set<String> = emptySet(),
         progress: Progress = Progress { _, _, _ -> },
+        targets: Set<String>? = null,
     ): SyncReport = withContext(Dispatchers.IO) {
         val server = session.server
         val fs = session.fs
         val state = applied.load(server)
+        // A client/resource update needs a full reconciliation. Ordinary switches only touch
+        // their own files, including all enabled layers that share any of those files.
+        val selected = targets?.map { it.lowercase() }?.toSet()?.takeIf {
+            state.versionId == session.index.versionId &&
+                (session.installed == null || state.apkVersionCode == session.installed.versionCode)
+        }
         val records = state.bundles.toMutableMap()
         val returned = state.returned.toMutableMap()
         val desired = LinkedHashMap<String, MutableList<Layer>>()
         for (mod in enabled) for (file in mod.info.files) {
             val logical = file.logical ?: continue
+            if (selected != null && logical.lowercase() !in selected) continue
             // A file known to change nothing (the game's own, carried along in a pack) is no layer.
             if (file.delta?.isEmpty() == true) continue
             desired.getOrPut(logical.lowercase()) { ArrayList() } += Layer(mod, file)
@@ -94,8 +104,8 @@ class ApplyEngine(
         // The game owns what it wrote. A file of another owner in its folder was put there by this
         // app's helper (shell or root) or by another tool, and that holds whatever became of the records.
         val gameUid = runCatching { fs.stat(session.paths.bundles)?.owner }.getOrNull()?.takeIf { it >= 0 }
-        val strangers = if (gameUid == null) emptyMap() else runCatching { strangers(session, gameUid) }.getOrDefault(emptyMap())
-        returned.keys.retainAll { key -> strangers[key]?.modified == returned[key] }
+        val strangers = if (gameUid == null) emptyMap() else runCatching { strangers(session, gameUid, selected) }.getOrDefault(emptyMap())
+        returned.keys.retainAll { key -> (selected != null && key !in selected) || strangers[key]?.modified == returned[key] }
         val saved by lazy { backups.entries(server).filter { it.versionId == session.index.versionId }.groupBy { it.logical.lowercase() } }
 
         val written = ArrayList<String>()
@@ -108,7 +118,7 @@ class ApplyEngine(
 
         // A stranger no record and no mod accounts for is left from a run that was cut short.
         val leftovers = strangers.keys.filter { it !in records && it !in desired && it !in returned }
-        val keys = (records.keys + desired.keys + leftovers).distinct()
+        val keys = (records.keys + desired.keys + leftovers).distinct().filter { selected == null || it in selected }
         try {
             for ((i, key) in keys.withIndex()) {
                 coroutineContext.ensureActive()
@@ -232,15 +242,20 @@ class ApplyEngine(
                 ),
             )
         }
-        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors)
+        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors, selected)
     }
 
     /** Compares the game with what this app last wrote. */
-    suspend fun check(session: GameSession, enabled: List<LibraryMod>): UpdateReport = withContext(Dispatchers.IO) {
+    suspend fun check(session: GameSession, enabled: List<LibraryMod>, targets: Set<String>? = null, previous: UpdateReport? = null): UpdateReport = withContext(Dispatchers.IO) {
         val state = applied.load(session.server)
-        val overwritten = ArrayList<String>()
-        val missing = ArrayList<String>()
+        val selected = targets?.map { it.lowercase() }?.toSet()?.takeIf {
+            previous != null && previous.newVersion == session.index.versionId &&
+                previous.checkedServer == session.server.packageName && previous.checkedApkVersion == session.installed?.versionCode
+        }
+        val overwritten = if (selected == null) ArrayList() else ArrayList(previous!!.overwritten.filter { it.lowercase() !in selected })
+        val missing = if (selected == null) ArrayList() else ArrayList(previous!!.missing.filter { it.lowercase() !in selected })
         for ((key, record) in state.bundles) {
+            if (selected != null && key !in selected) continue
             val info = session.index.resolve(key)
             if (info == null) {
                 missing += record.logical
@@ -268,6 +283,8 @@ class ApplyEngine(
             affected,
             missing,
             absent,
+            session.server.packageName,
+            session.installed?.versionCode,
         )
     }
 
@@ -335,10 +352,14 @@ class ApplyEngine(
      * Bundles in the game's folder that the game does not own, by logical path, each under the
      * name it is stored by. Half-written files of a run that was cut short are cleared away.
      */
-    private fun strangers(session: GameSession, gameUid: Int): Map<String, RemoteEntry> {
+    private fun strangers(session: GameSession, gameUid: Int, targets: Set<String>? = null): Map<String, RemoteEntry> {
         val root = session.paths.bundles
         val found = HashMap<String, RemoteEntry>()
-        for (entry in session.fs.strangers(root, gameUid)) {
+        val candidates = if (targets == null) session.fs.strangers(root, gameUid) else targets.mapNotNull { key ->
+            session.index.resolve(key)?.let { session.fs.stat(session.paths.bundle(it.stored)) }
+                ?.takeIf { it.owner >= 0 && it.owner != gameUid }
+        }
+        for (entry in candidates) {
             if (entry.name.startsWith(".") && (entry.name.endsWith(".amr-tmp") || entry.name.endsWith(".amr-copy"))) {
                 runCatching { session.fs.delete(entry.path) }
                 continue

@@ -52,6 +52,9 @@ data class UpdateReport(
     val missing: List<String>,
     /** Switched-on mods for a bundle the current game does not have at all; they cannot take effect. */
     val absent: List<String> = emptyList(),
+    /** Identity of the check, so incremental checks cannot reuse another client's results. */
+    val checkedServer: String? = null,
+    val checkedApkVersion: Long? = null,
 ) {
     val versionChanged: Boolean get() = oldVersion.isNotEmpty() && oldVersion != newVersion
     val needsRepair: Boolean get() = overwritten.isNotEmpty() || affectedMods.isNotEmpty()

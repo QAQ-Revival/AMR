@@ -320,4 +320,66 @@ class EngineFlowTest {
             """{"versionId":"$version","abInfos":[{"name":"$logical","hash":"x","md5":"${Hashes.md5(bytes)}","totalSize":1,"abSize":${bytes.size},"cid":1}],"manifestName":"0123456789abcdef0123456789abcdef.idx"}""",
         )
     }
+
+    @Test
+    fun scopedSwitchKeepsOtherFilesRecordsAndWarnings() = runBlocking {
+        val paths = GamePaths(GameServer.OFFICIAL, File(tmp, "scoped").absolutePath)
+        val originals = mapOf("a.ab" to byteArrayOf(1, 2), "b.ab" to byteArrayOf(3, 4), "c.ab" to byteArrayOf(5, 6))
+        for ((name, bytes) in originals) File(paths.bundle(name)).apply { parentFile.mkdirs(); writeBytes(bytes) }
+        File(paths.hotUpdateList).writeText("""{"versionId":"v1","abInfos":[${originals.entries.joinToString { (name, bytes) -> """{"name":"$name","md5":"${Hashes.md5(bytes)}","abSize":${bytes.size}}""" }}]}""")
+        val library = ModLibrary(File(tmp, "library"), File(tmp, "states.json"))
+        library.load()
+        for ((id, logical, byte) in listOf(Triple("a1", "a.ab", 11), Triple("a2", "a.ab", 12), Triple("b", "b.ab", 13))) {
+            val bytes = byteArrayOf(byte.toByte())
+            val file = ModFile(logical, logical, FileKind.RAW, 1, Hashes.sha1(bytes), Hashes.md5(bytes))
+            File(library.dir(id), "files/$logical").apply { parentFile.mkdirs(); writeBytes(bytes) }
+            library.save(ModInfo(id, id, files = listOf(file)))
+        }
+        library.setEnabled(mapOf("a1" to true, "a2" to true, "b" to true))
+        val touched = ArrayList<String>()
+        val owned = OwnedFs()
+        var fullScans = 0
+        val fs = object : GameFs by owned {
+            override fun stat(path: String): RemoteEntry? { touched += path; return owned.stat(path) }
+            override fun readBytes(path: String): ByteArray { touched += path; return owned.readBytes(path) }
+            override fun md5(path: String): String? { touched += path; return owned.md5(path) }
+            override fun strangers(root: String, owner: Int, limit: Int): List<RemoteEntry> { fullScans++; return owned.strangers(root, owner, limit) }
+        }
+        val store = AppliedStore(File(tmp, "applied"))
+        val engine = ApplyEngine(library, BackupStore(File(tmp, "backups")), store, OperationLog(File(tmp, "log"))) { id, _ -> "text$id" }
+        fun session() = GameSession(GameServer.OFFICIAL, null, fs, GameIndex.parse(File(paths.hotUpdateList).readText()), paths)
+        assertTrue(engine.sync(session(), library.enabledInOrder()).ok)
+        val bRecord = engine.appliedState(GameServer.OFFICIAL).bundles.getValue("b.ab")
+        // A known returned original and an unrelated external change must survive a switch.
+        owned.writeBytes(paths.bundle("c.ab"), originals.getValue("c.ab"))
+        val stamp = owned.stat(paths.bundle("c.ab"))!!.modified
+        store.save(GameServer.OFFICIAL, store.load(GameServer.OFFICIAL).copy(returned = mapOf("c.ab" to stamp)))
+        File(paths.bundle("b.ab")).writeBytes(byteArrayOf(33, 34, 35))
+        val before = engine.check(session(), library.enabledInOrder())
+        assertEquals(listOf("b.ab"), before.overwritten)
+        library.setEnabled(mapOf("a2" to false))
+        touched.clear()
+        fullScans = 0
+        val steps = ArrayList<String>()
+        val report = engine.sync(session(), library.enabledInOrder(), targets = setOf("a.ab"), progress = { step, _, _ -> steps += step })
+        assertTrue(report.errors.toString(), report.ok)
+        assertEquals(setOf("a.ab"), report.targets)
+        assertArrayEquals(byteArrayOf(11), File(paths.bundle("a.ab")).readBytes())
+        val after = engine.check(session(), library.enabledInOrder(), report.targets, before)
+        assertEquals(listOf("b.ab"), after.overwritten)
+        assertEquals(bRecord, store.load(GameServer.OFFICIAL).bundles["b.ab"])
+        assertEquals(stamp, store.load(GameServer.OFFICIAL).returned["c.ab"])
+        assertFalse(touched.any { it == paths.bundle("b.ab") || it == paths.bundle("c.ab") })
+        assertFalse(steps.contains("b.ab"))
+        assertEquals(0, fullScans)
+        library.setEnabled(mapOf("a1" to false))
+        val restored = engine.sync(session(), library.enabledInOrder(), targets = setOf("a.ab"))
+        assertEquals(listOf("a.ab"), restored.restored)
+        assertArrayEquals(originals.getValue("a.ab"), File(paths.bundle("a.ab")).readBytes())
+        // Resource updates still use the full recovery path, even for a single switch.
+        val updated = GameSession(GameServer.OFFICIAL, null, fs, GameIndex.parse(File(paths.hotUpdateList).readText().replace("\"v1\"", "\"v2\"")), paths)
+        val full = engine.sync(updated, library.enabledInOrder(), targets = setOf("a.ab"))
+        assertEquals(null, full.targets)
+        assertEquals(1, fullScans)
+    }
 }
