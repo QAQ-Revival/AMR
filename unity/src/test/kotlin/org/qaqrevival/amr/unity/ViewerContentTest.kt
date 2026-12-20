@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.unity
 
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.qaqrevival.amr.unity.assets.BundleContents
@@ -35,6 +36,34 @@ class ViewerContentTest {
             list += File(dir, "audio/sound_beta_2").walkTopDown().filter { it.name.endsWith(".ab") }.take(4)
         }
         return list
+    }
+
+    @Test
+    fun zeroMixKeepsTheForearmAndHandAttachedDuringAttack() {
+        val file = samples?.resolve("token_10030_mlyss_wtrman.ab")
+        assumeTrue("set -Pamr.samples to the summon bundle directory", file?.isFile == true)
+        val contents = BundleContents.read(BundleFile.read(file!!.readBytes()))
+        val rig = contents.spines.single { it.name.contains("ambienceSynesthesia#6", ignoreCase = true) }
+        val atlas = SpineAtlas.parse(contents.textBytes(rig.atlas)!!.toString(Charsets.UTF_8))
+        val data = SkeletonBinary(atlas).read(contents.textBytes(rig.skel)!!)
+        val animator = SpineAnimator(data)
+        val forearm = animator.skeleton.bones.single { it.data.name == "F_Forearm_L" }
+        val hand = animator.skeleton.bones.single { it.data.name == "F_Hand_L" }
+        animator.play("Default")
+        animator.apply()
+        animator.play("A_Attack", loop = false)
+        val attack = requireNotNull(animator.current)
+        val heights = (0..48).map { frame ->
+            animator.seek(attack.duration * frame / 48f)
+            animator.apply()
+            for (bone in listOf(forearm, hand)) {
+                val parent = requireNotNull(bone.parent)
+                assertEquals(parent.worldX + parent.a * bone.x + parent.b * bone.y, bone.worldX, 0.001f)
+                assertEquals(parent.worldY + parent.c * bone.x + parent.d * bone.y, bone.worldY, 0.001f)
+            }
+            hand.worldY
+        }
+        assertTrue(heights.max() - heights.min() > 1f)
     }
 
     @Test
