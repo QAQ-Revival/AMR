@@ -59,6 +59,11 @@ object Lzma {
 object Lz4 {
     fun decompress(src: ByteArray, offset: Int, length: Int, outputSize: Int, ak: Boolean = false): ByteArray {
         val dst = ByteArray(outputSize)
+        if (outputSize >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available) {
+            if (!org.qaqrevival.amr.unity.NativeKernels.decodeBlock(src, offset, length, dst, ak))
+                throw UnityFormatException("Invalid LZ4 block")
+            return dst
+        }
         var ip = offset
         val end = offset + length
         var op = 0

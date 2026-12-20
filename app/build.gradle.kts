@@ -28,9 +28,13 @@ val localProperties = Properties().apply {
 
 fun secret(name: String): String? = System.getenv(name) ?: localProperties.getProperty(name)
 
+val androidNdkVersion = "30.0.15729638"
+
 @Suppress("UnstableApiUsage")
 android {
     namespace = "org.qaqrevival.amr"
+    ndkVersion = androidNdkVersion
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/rustJni").get().asFile)
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
@@ -39,6 +43,7 @@ android {
     defaultConfig {
         applicationId = "org.qaqrevival.amr"
         minSdk = 31
+        ndk { abiFilters += "arm64-v8a" }
         targetSdk = 37
         versionCode = gitCommitCount
         versionName = "1.0.2"
@@ -104,7 +109,7 @@ android {
                 "kotlin-tooling-metadata.json",
             )
         }
-        // AMR ships no native code. These come with Compose (path iteration before Android 14)
+        // Exclude the unused libraries from Compose (path iteration before Android 14)
         // and DataStore (multi-process stores); the app uses neither and R8 drops their Java side.
         jniLibs {
             excludes += setOf("**/libandroidx.graphics.path.so", "**/libdatastore_shared_counter.so")
@@ -126,13 +131,45 @@ kotlin {
     }
 }
 
-// The APK stays free of native libraries: a dependency that brings one in fails the build.
+val rustTarget = "aarch64-linux-android"
+val rustRoot = rootProject.layout.projectDirectory.dir("native")
+val rustOutput = rootProject.layout.buildDirectory.dir("rust")
+val rustLib = rustOutput.map { it.file("$rustTarget/release/libamr_native.so") }
+val buildRust by tasks.registering(Exec::class) {
+    val sdk = localProperties.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: error("Missing Android SDK")
+    val host = System.getProperty("os.name")
+    val toolchain = when {
+        host.startsWith("Windows") -> "windows-x86_64/bin/clang.exe"
+        host.startsWith("Mac") -> "darwin-x86_64/bin/clang"
+        else -> "linux-x86_64/bin/clang"
+    }
+    val clang = File(sdk, "ndk/$androidNdkVersion/toolchains/llvm/prebuilt/$toolchain")
+    inputs.files(rustRoot.file("Cargo.toml"), rustRoot.file("Cargo.lock"), rustRoot.dir("src"))
+    inputs.property("ndk", androidNdkVersion)
+    outputs.file(rustLib)
+    workingDir(rustRoot)
+    environment("CARGO_TARGET_DIR", rustOutput.get().asFile.absolutePath)
+    environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang.absolutePath)
+    environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS",
+        "-Clink-arg=--target=aarch64-linux-android31 -Clink-arg=-Wl,-z,max-page-size=16384")
+    commandLine("cargo", "build", "--release", "--target", rustTarget, "--locked")
+    if (gradle.startParameter.isOffline) args("--offline")
+}
+val stageRust by tasks.registering(Sync::class) {
+    dependsOn(buildRust)
+    from(rustLib)
+    into(layout.buildDirectory.dir("generated/rustJni/arm64-v8a"))
+}
+tasks.named("preBuild") { dependsOn(stageRust) }
+
+// Ship precisely the AMR arm64 library in both build types.
 tasks.matching { it.name == "packageRelease" || it.name == "packageDebug" }.configureEach {
     doLast {
         outputs.files.asFileTree.matching { include("**/*.apk") }.forEach { apk ->
             ZipFile(apk).use { zip ->
                 val native = zip.entries().asSequence().map { it.name }.filter { it.startsWith("lib/") }.toList()
-                check(native.isEmpty()) { "Native libraries in ${apk.name}: $native" }
+                check(native == listOf("lib/arm64-v8a/libamr_native.so")) { "Unexpected native payload in ${apk.name}: $native" }
             }
         }
     }

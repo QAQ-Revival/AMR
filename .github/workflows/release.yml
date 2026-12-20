@@ -64,6 +64,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
+      - name: Prepare the ARM64 native build
+        run: |
+          rustup target add aarch64-linux-android
+          sdkmanager "ndk;30.0.15729638"
+
       - name: Restore the release signing key
         env:
           AMR_KEYSTORE_BASE64: ${{ secrets.AMR_KEYSTORE_BASE64 }}

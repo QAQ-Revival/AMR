@@ -259,6 +259,11 @@ object Textures {
 
     /** Puts the red channel of [alpha] into the alpha channel of [color] (same size, ARGB). */
     fun applyAlpha(color: IntArray, alpha: IntArray, width: Int, height: Int, alphaWidth: Int, alphaHeight: Int): IntArray {
+        if (color.size >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available &&
+            color.size.toLong() == width.toLong() * height && alpha.size.toLong() == alphaWidth.toLong() * alphaHeight) {
+            val copy = color.copyOf()
+            if (org.qaqrevival.amr.unity.NativeKernels.applyMask(copy, alpha, width, alphaWidth)) return copy
+        }
         val out = IntArray(color.size)
         for (y in 0 until height) for (x in 0 until width) {
             val ax = if (alphaWidth == width) x else x * alphaWidth / width

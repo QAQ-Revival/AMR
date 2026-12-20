@@ -3,6 +3,8 @@
 -keep class org.qaqrevival.amr.privileged.PrivilegedService { <init>(...); }
 -keep class org.qaqrevival.amr.privileged.RootServiceHost { <init>(...); }
 
+-keep class org.qaqrevival.amr.unity.NativeKernels { *; }
+
 # Move renamed classes into one flat package.
 -repackageclasses
 

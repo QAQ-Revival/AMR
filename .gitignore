@@ -1,4 +1,5 @@
 # Gradle and build output
+/native/target/
 .gradle/
 .kotlin/
 build/
