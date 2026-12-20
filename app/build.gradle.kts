@@ -41,7 +41,7 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode = gitCommitCount
-        versionName = "1.0.1"
+        versionName = "1.0.2"
         buildConfigField("String", "SOURCE_COMMIT", "\"$gitShortHash\"")
         buildConfigField("String", "REPOSITORY", "\"QAQ-Revival/AMR\"")
     }
