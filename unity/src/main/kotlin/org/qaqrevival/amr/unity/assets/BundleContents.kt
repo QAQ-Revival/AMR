@@ -19,7 +19,7 @@ data class ObjectRef(val file: Int, val pathId: Long)
  */
 data class TexturePair(val color: ObjectRef, val alpha: ObjectRef?, val premultiplied: Boolean = false)
 
-enum class SpineRole { DYNAMIC, ENTRANCE, PORTRAIT, FRONT, BACK, BASE, OTHER }
+enum class SpineRole { DYNAMIC, ENTRANCE, PORTRAIT, FRONT, BACK, BATTLE, BASE, OTHER }
 
 class SpineEntry(
     /** Skeleton name, e.g. `char_002_amiya_epoque#4` or `build_char_002_amiya_epoque#4`. */
@@ -309,7 +309,7 @@ class BundleContents private constructor(
                 val (holder, animation) = shownBy[asset.ref] ?: (null to null)
                 val camera = componentOf[asset.ref]?.let { c -> cameras.firstOrNull { it.skeleton == c } }
                 val view = if (camera != null && holder != null) viewOf(files, camera, asset.scale, goComponents[holder].orEmpty()) else null
-                spines += SpineEntry(name, roleOf(name, holder?.let { gameObjects[it] }), skel, atlas, pages, animation, view)
+                spines += SpineEntry(name, roleOf(name, holder?.let { gameObjects[it] }, abName), skel, atlas, pages, animation, view)
             }
             // Bundles without Spine components (or made by tools that drop them): pair by name.
             val skelTexts = textAssets.filter { (ref, t) -> ref !in usedTexts && t.first.endsWith(".skel", true) }
@@ -320,7 +320,7 @@ class BundleContents private constructor(
                 val atlasRef = freeAtlases.firstOrNull { atlasTexts[it]!!.first.substringBeforeLast('.') == base } ?: continue
                 freeAtlases -= atlasRef
                 // Page textures are matched later, by the page names in the atlas text.
-                spines += SpineEntry(base, roleOf(base, null), skelRef, atlasRef, emptyList(), null)
+                spines += SpineEntry(base, roleOf(base, null, abName), skelRef, atlasRef, emptyList(), null)
                 usedTexts += skelRef
                 usedTexts += atlasRef
             }
@@ -355,7 +355,9 @@ class BundleContents private constructor(
             for (tex in textures.values) {
                 if (tex.ref in alphaOf || tex.ref in isAlpha) continue
                 val named = byName[tex.name.lowercase() + "[alpha]"] ?: byName[tex.name.lowercase() + "_alpha"] ?: continue
-                val alpha = named.firstOrNull { it.width == tex.width && it.height == tex.height } ?: named.first()
+                // Artwork and its battle atlas can have the same name. Never borrow a mask
+                // already bound to another material, or guess across different texture sizes.
+                val alpha = named.singleOrNull { it.ref !in isAlpha && it.width == tex.width && it.height == tex.height } ?: continue
                 alphaOf[tex.ref] = alpha.ref
                 isAlpha += alpha.ref
             }
@@ -483,9 +485,10 @@ class BundleContents private constructor(
             return floatArrayOf(cx - halfW * unit, cy - halfH * unit, cx + halfW * unit, cy + halfH * unit)
         }
 
-        private fun roleOf(name: String, holder: String?): SpineRole {
+        private fun roleOf(name: String, holder: String?, bundle: String?): SpineRole {
             val n = name.lowercase().removePrefix("sp_")
             val h = holder?.lowercase().orEmpty().removePrefix("sp_")
+            val path = bundle?.lowercase().orEmpty()
             return when {
                 // The entrance can share the artwork's skeleton name; its object says what it is.
                 n.startsWith("dyn_entrance_") || h.startsWith("dyn_entrance_") || (n.startsWith("dyn_") && n.endsWith("_start")) -> SpineRole.ENTRANCE
@@ -494,6 +497,7 @@ class BundleContents private constructor(
                 n.startsWith("build_") -> SpineRole.BASE
                 holder.equals("Back", true) -> SpineRole.BACK
                 holder.equals("Front", true) -> SpineRole.FRONT
+                n.startsWith("char_") && (path.startsWith("chararts/") || path.startsWith("skinpack/") || path.startsWith("charpack/")) -> SpineRole.BATTLE
                 else -> SpineRole.OTHER
             }
         }

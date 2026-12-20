@@ -156,7 +156,7 @@ object ViewerDecode {
 fun animationNames(spine: LoadedSpine): List<String> {
     val names = spine.data.animations.map { it.name }
     return when (spine.entry.role) {
-        SpineRole.FRONT, SpineRole.BACK, SpineRole.BASE, SpineRole.OTHER -> names.sortedBy { !it.equals("Default", true) }
+        SpineRole.FRONT, SpineRole.BACK, SpineRole.BATTLE, SpineRole.BASE, SpineRole.OTHER -> names.sortedBy { !it.equals("Default", true) }
         else -> names
     }
 }
@@ -165,7 +165,7 @@ fun animationNames(spine: LoadedSpine): List<String> {
 fun startAnimation(spine: LoadedSpine): String? {
     val names = spine.data.animations.map { it.name }
     val preferred = when (spine.entry.role) {
-        SpineRole.FRONT, SpineRole.BACK, SpineRole.OTHER -> listOf("Idle", "Default")
+        SpineRole.FRONT, SpineRole.BACK, SpineRole.BATTLE, SpineRole.OTHER -> listOf("Idle", "Default")
         SpineRole.BASE -> listOf("Relax", "Default")
         else -> emptyList()
     }

@@ -332,6 +332,7 @@ private fun roleLabel(role: SpineRole): String = stringResource(
     when (role) {
         SpineRole.FRONT -> R.string.viewer_role_front
         SpineRole.BACK -> R.string.viewer_role_back
+        SpineRole.BATTLE -> R.string.viewer_role_battle
         SpineRole.BASE -> R.string.viewer_role_base
         SpineRole.DYNAMIC -> R.string.content_dynamic
         SpineRole.ENTRANCE -> R.string.viewer_role_entrance

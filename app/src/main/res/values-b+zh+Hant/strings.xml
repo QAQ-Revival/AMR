@@ -458,6 +458,7 @@
     <string name="viewer_audio">音訊</string>
     <string name="viewer_texts">文字</string>
     <string name="viewer_role_front">戰鬥 · 正面</string>
+    <string name="viewer_role_battle">戰鬥</string>
     <string name="viewer_role_back">戰鬥 · 背面</string>
     <string name="viewer_role_base">基建</string>
     <string name="viewer_role_other">其他</string>

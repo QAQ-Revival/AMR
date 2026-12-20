@@ -484,6 +484,7 @@
     <string name="viewer_audio">Audio</string>
     <string name="viewer_texts">Text assets</string>
     <string name="viewer_role_front">Battle · front</string>
+    <string name="viewer_role_battle">Battle</string>
     <string name="viewer_role_back">Battle · back</string>
     <string name="viewer_role_base">Base</string>
     <string name="viewer_role_other">Model</string>

@@ -249,6 +249,11 @@ object Shots {
         Shot("home-updated", Scenario.UPDATED),
         Shot("home-busy", prepare = { it.progress.value = OperationProgress("应用 MOD", "skinpack/char_103_angel.ab", 2, 5) }),
         Shot("operators", tab = MainTab.OPERATORS),
+        Shot("operators-filter-reset", tab = MainTab.OPERATORS) {
+            scroll(500)
+            snap("operators-filter-reset-before")
+            tap(128, 70)
+        },
         Shot("categories-menu", tab = MainTab.OPERATORS) { tap(325, 26) },
         Shot("categories-other-after-scroll", tab = MainTab.OPERATORS) {
             tap(325, 26)
@@ -324,6 +329,8 @@ object Shots {
         Shot("viewer-chararts", routes = listOf(Route.Viewer("mod:sample:chararts"))) { settle(3000) },
         Shot("viewer-voice", routes = listOf(Route.Viewer("mod:sample:voice"))) { settle(2000) },
         Shot("viewer-story", routes = listOf(Route.Viewer("mod:sample:avg"))) { settle(2500) },
+        Shot("viewer-packed-skadi", routes = listOf(Route.Viewer("mod:sample:skinpack__char_1012_skadi2"))) { settle(1200) },
+        Shot("viewer-packed-nearl", routes = listOf(Route.Viewer("mod:sample:skinpack__char_1014_nearl2"))) { settle(1200) },
         Shot("viewer-game", routes = listOf(Route.Viewer("game:char_002_amiya"))) { settle(2500) },
         Shot("viewer-picked", routes = listOf(Route.Viewer("picked"))),
         Shot("viewer-mod-indicators", routes = listOf(Route.Viewer("picked")), prepare = { controller ->

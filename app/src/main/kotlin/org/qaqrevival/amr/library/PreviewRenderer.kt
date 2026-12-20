@@ -53,7 +53,7 @@ object PreviewRenderer {
         contents.faces.firstOrNull()?.takeIf { results.size < limit }?.let { set ->
             runCatching { ViewerDecode.image(contents, set.body, MAX_SIDE, media) }.getOrNull()?.asAndroidBitmap()?.let { results += it }
         }
-        if (results.isEmpty()) spines(setOf(SpineRole.FRONT, SpineRole.BASE, SpineRole.OTHER))
+        if (results.isEmpty()) spines(setOf(SpineRole.FRONT, SpineRole.BATTLE, SpineRole.BASE, SpineRole.OTHER))
         return results.ifEmpty { if (contents.spines.isEmpty()) renderTextures(bundle, limit) else emptyList() }
     }
 
