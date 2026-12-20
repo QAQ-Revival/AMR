@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.unit.Dp
@@ -41,7 +40,9 @@ import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Category
 import org.qaqrevival.amr.ui.subjectSection
-import org.qaqrevival.amr.ui.categoryCount
+import org.qaqrevival.amr.ui.categoryCounts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
@@ -93,7 +94,7 @@ fun CategoriesPage() {
     val operators by amr.operators.collectAsState()
     val counts = remember(mods, operators, amr.resources) {
         val ids = operators.mapTo(HashSet()) { it.id }
-        Category.entries.associateWith { categoryCount(mods, it, ids, amr.resources) }
+        categoryCounts(mods, ids, amr.resources)
     }
     var category by rememberSaveable { mutableStateOf(Category.OPERATORS) }
     // Every category is offered, also one without a mod yet: the list says what kinds there are.
@@ -154,9 +155,12 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     var chosenFilter by rememberSaveable(category) { mutableStateOf<ListFilter?>(null) }
     val filter = chosenFilter ?: if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS
     val types = category.types
-    val game by produceState(emptyList<String>(), types, access, status.versionId) {
+    val game by produceState(emptyList<Subject>(), types, access, status.versionId, recent) {
         value = try {
-            amr.gameSubjects(types)
+            val paths = amr.gameSubjects(types)
+            withContext(Dispatchers.Default) {
+                paths.sortedByDescending { recent[it] ?: 0 }.map { Subject(it, it, ContentTypes.classify(it), emptyList()) }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -165,8 +169,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     }
     val everything = remember(all, game) {
         val known = all.mapTo(hashSetOf()) { it.key }
-        val rest = game.filter { it !in known }.sortedByDescending { recent[it] ?: 0 }
-        all + rest.map { Subject(it, it, ContentTypes.classify(it), emptyList()) }
+        all + game.filter { it.key !in known }
     }
     // What kinds the list has (music, story sounds, enemy sounds…), to keep to one of them.
     var section by rememberSaveable(category) { mutableStateOf<Int?>(null) }
@@ -188,7 +191,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     // Names of the files with mods, which are few; the others are named as their rows are drawn.
     val names = HashMap<String, String>(all.size)
     for (subject in all) names[subject.key] = subjectName(subject)
-    val withMods = all.flatMap { it.mods }.distinctBy { it.id }.size
+    val withMods = remember(all) { all.flatMap { it.mods }.distinctBy { it.id }.size }
     PageScaffold(
         title = stringResource(category.label),
         subtitle = if (game.isEmpty()) stringResource(R.string.subjects_subtitle, all.size, withMods)

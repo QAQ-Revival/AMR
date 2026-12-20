@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -302,17 +303,27 @@ class GraphController(private val graph: AppGraph) : AmrController {
     }
 
     private val gamePartLists = java.util.concurrent.ConcurrentHashMap<String, List<PartRef>>()
-    private val gameSubjectLists = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    // A new resource version replaces the previous inventory. Tabs share
+    // the classification of each file and never retain obsolete versions.
+    private val subjectLock = kotlinx.coroutines.sync.Mutex()
+    private var subjectVersion = ""
+    private var gameSubjectLists: Map<String, List<String>> = emptyMap()
 
     override suspend fun gameSubjects(types: Set<String>): List<String> {
         if (types.isEmpty()) return emptyList()
         // Never asks for access: the list shows the files mods were made for until the game can be read.
         val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return emptyList()
-        val cacheKey = "${session.server.packageName}|${session.index.versionId}|${types.sorted()}"
-        gameSubjectLists[cacheKey]?.let { return it }
+        val version = "${session.server.packageName}|${session.index.versionId}|${session.index.manifestName}"
         return withContext(Dispatchers.Default) {
-            session.index.all.map { it.logical.lowercase() }.filter { it.endsWith(".ab") && ContentTypes.classify(it) in types }.distinct()
-        }.also { gameSubjectLists[cacheKey] = it }
+            subjectLock.withLock {
+                if (subjectVersion != version) {
+                    gameSubjectLists = session.index.all.asSequence().map { it.logical.lowercase() }
+                        .filter { it.endsWith(".ab") }.distinct().groupBy(ContentTypes::classify)
+                    subjectVersion = version
+                }
+                types.flatMap { gameSubjectLists[it].orEmpty() }
+            }
+        }
     }
 
     /**

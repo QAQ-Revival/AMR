@@ -53,12 +53,15 @@ fun subjectKey(mod: LibraryMod): String {
 }
 
 /** Every game file stays reachable while a legacy multi-file mod is being upgraded. */
-private fun allSubjects(mods: List<LibraryMod>): List<Subject> {
+private fun allSubjects(mods: List<LibraryMod>, only: String? = null): List<Subject> {
     val groups = LinkedHashMap<String, Pair<ModFile?, MutableList<LibraryMod>>>()
     for (mod in mods) {
-        if (mod.info.files.isEmpty()) groups.getOrPut("?" + mod.id) { null to ArrayList() }.second += mod
-        for (file in mod.info.files.distinctBy(::subjectKey)) {
-            groups.getOrPut(subjectKey(file)) { file to ArrayList() }.second += mod
+        if (mod.info.files.isEmpty() && (only == null || only == "?" + mod.id)) groups.getOrPut("?" + mod.id) { null to ArrayList() }.second += mod
+        for (file in mod.info.files) {
+            val key = subjectKey(file)
+            if (only != null && key != only) continue
+            val items = groups.getOrPut(key) { file to ArrayList() }.second
+            if (items.lastOrNull() !== mod) items += mod
         }
     }
     return groups.map { (key, pair) ->
@@ -70,15 +73,33 @@ private fun allSubjects(mods: List<LibraryMod>): List<Subject> {
 /** The files of [category] that have mods, most mods switched on first. */
 fun subjectsOf(mods: List<LibraryMod>, category: Category, operatorIds: Set<String>? = null): List<Subject> {
     if (category == Category.OPERATORS) return emptyList()
-    val operatorTypes = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.VOICE)
-    return allSubjects(mods).filter { subject ->
-        val known = subject.mods.any { mod -> mod.info.characters.any { operatorIds == null || it in operatorIds } }
-        subject.type in category.types || (category == Category.OTHER && subject.type in operatorTypes && !known)
-    }.sortedWith(compareByDescending<Subject> { it.stacked }.thenByDescending { it.enabled }.thenBy { it.key })
+    return allSubjects(mods).filter { it.belongsTo(category, operatorIds) }.sortedWith(compareByDescending<Subject> { it.stacked }.thenByDescending { it.enabled }.thenBy { it.key })
+}
+
+private val operatorTypes = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.VOICE)
+private fun Subject.belongsTo(category: Category, operatorIds: Set<String>?) =
+    type in category.types || (category == Category.OTHER && type in operatorTypes &&
+        mods.none { mod -> mod.info.characters.any { operatorIds == null || it in operatorIds } })
+
+/** The menu only needs counts. Group files once without sorting every category's rows. */
+fun categoryCounts(mods: List<LibraryMod>, operatorIds: Set<String>, catalog: ResourceCatalog): Map<Category, CategoryCount> {
+    val subjects = allSubjects(mods)
+    return Category.entries.associateWith { category ->
+        if (category == Category.OPERATORS || category == Category.STORY) categoryCount(mods, category, operatorIds, catalog)
+        else {
+            val owners = hashSetOf<String>()
+            var count = 0
+            for (subject in subjects) if (subject.belongsTo(category, operatorIds)) {
+                count++
+                subject.mods.mapTo(owners) { it.id }
+            }
+            CategoryCount(count, owners.size)
+        }
+    }
 }
 
 /** All mods for the file [key]. */
-fun subjectOf(mods: List<LibraryMod>, key: String): Subject? = allSubjects(mods).firstOrNull { it.key == key }
+fun subjectOf(mods: List<LibraryMod>, key: String): Subject? = allSubjects(mods, key).firstOrNull()
 
 data class CategoryCount(val subjects: Int, val mods: Int)
 
