@@ -329,18 +329,22 @@ class BundleContents private constructor(
             val alphaOf = HashMap<ObjectRef, ObjectRef>()
             val isAlpha = HashSet<ObjectRef>()
             val illustration = HashSet<ObjectRef>()
+            val materialAlphas = HashMap<ObjectRef, MutableSet<ObjectRef>>()
             for (mat in materials.values) {
                 val main = mat.main ?: continue
-                mat.alpha?.let { alphaOf[main] = it; isAlpha += it }
+                mat.alpha?.let { materialAlphas.getOrPut(main) { HashSet() } += it; isAlpha += it }
                 if (mat.name.startsWith("illust_", true)) illustration += main
             }
+            for ((main, masks) in materialAlphas) masks.singleOrNull()?.let { alphaOf[main] = it }
             // Reserve Sprite masks too, even when their names differ from the colour texture.
             // The per-Sprite reference below takes precedence over texture-level fallbacks.
             val spriteAlphaColors = HashSet<ObjectRef>()
+            val spriteAlphas = HashMap<ObjectRef, ObjectRef>()
             for (sprite in sprites) {
                 val main = sprite.texture ?: continue
                 val alpha = sprite.alpha ?: continue
                 spriteAlphaColors += main
+                spriteAlphas[sprite.ref] = alpha
                 isAlpha += alpha
             }
             // A portrait can share one face mask named just `alpha`; only the group links it.
@@ -353,21 +357,24 @@ class BundleContents private constructor(
                     val sprite = member.map("sprite") ?: continue
                     val alpha = member.map("alphaTex") ?: continue
                     if (sprite.int("m_FileID") != 0 || alpha.int("m_FileID") != 0 || alpha.long("m_PathID") == 0L) continue
-                    val main = spriteByRef[ObjectRef(fi, sprite.long("m_PathID"))]?.texture ?: continue
+                    val spriteRef = ObjectRef(fi, sprite.long("m_PathID"))
+                    val main = spriteByRef[spriteRef]?.texture ?: continue
                     val mask = ObjectRef(fi, alpha.long("m_PathID"))
                     if (mask !in textures) continue
-                    alphaOf[main] = mask
+                    spriteAlphas[spriteRef] = mask
+                    spriteAlphaColors += main
                     isAlpha += mask
                 }
             }
             val byName = textures.values.groupBy { it.name.lowercase() }
             for (tex in textures.values) {
-                if (tex.ref in alphaOf || tex.ref in spriteAlphaColors || tex.ref in isAlpha) continue
+                if (tex.ref in materialAlphas || tex.ref in spriteAlphaColors || tex.ref in isAlpha) continue
                 // Both sides must be unambiguous; two equal-sized colour textures must not
                 // claim one mask according to the order in which Unity serialized them.
                 val colors = byName[tex.name.lowercase()].orEmpty().filter { it.ref !in isAlpha && it.width == tex.width && it.height == tex.height }
                 if (colors.size != 1) continue
-                val named = byName[tex.name.lowercase() + "[alpha]"] ?: byName[tex.name.lowercase() + "_alpha"] ?: continue
+                val name = tex.name.lowercase()
+                val named = byName[name + "[alpha]"].orEmpty() + byName[name + "_alpha"].orEmpty() + byName[name + "[alphe]"].orEmpty()
                 // Artwork and its battle atlas can have the same name. Never borrow a mask
                 // already bound to another material, or guess across different texture sizes.
                 val alpha = named.singleOrNull { it.ref !in isAlpha && it.width == tex.width && it.height == tex.height } ?: continue
@@ -396,14 +403,14 @@ class BundleContents private constructor(
                         val w = s.rect[2].toInt().coerceAtLeast(1)
                         val h = s.rect[3].toInt().coerceAtLeast(1)
                         val top = (tex.height - s.rect[1] - s.rect[3]).toInt().coerceAtLeast(0)
-                        val alpha = s.alpha ?: pair.alpha
+                        val alpha = spriteAlphas[s.ref] ?: pair.alpha
                         val image = ImageEntry(s.name, TexturePair(tex.ref, alpha), w, h, intArrayOf(s.rect[0].toInt(), top, w, h), true)
                         spriteImage[s.ref] = image
                         images += image
                     }
                 } else {
                     val sprite = onSheet.firstOrNull()
-                    val image = ImageEntry(sprite?.name ?: tex.name, TexturePair(tex.ref, sprite?.alpha ?: pair.alpha), tex.width, tex.height, null, primary)
+                    val image = ImageEntry(sprite?.name ?: tex.name, TexturePair(tex.ref, sprite?.let { spriteAlphas[it.ref] } ?: pair.alpha), tex.width, tex.height, null, primary)
                     sprite?.let { spriteImage[it.ref] = image }
                     images += image
                 }

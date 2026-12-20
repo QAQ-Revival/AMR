@@ -9,6 +9,8 @@ import org.qaqrevival.amr.unity.assets.ParsedObject
 import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.unity.serialized.ObjectInfo
+import org.qaqrevival.amr.unity.serialized.UnityString
 import org.qaqrevival.amr.unity.serialized.int
 import org.qaqrevival.amr.unity.serialized.list
 import org.qaqrevival.amr.unity.serialized.map
@@ -32,6 +34,72 @@ class SkinArtworkTest {
 
     private fun SerializedFile.texture(name: String, width: Int) = objects.first {
         it.classId == ClassId.TEXTURE_2D && ParsedObject(this, it).let { p -> p.name == name && p.value.int("m_Width") == width }
+    }
+
+    @Test
+    fun considersEveryAlphaSuffixBeforeMatching() {
+        for (reserveFirst in listOf(false, true)) {
+            var alternative = 0L
+            val contents = editedSkadi { sf ->
+                sf.objects.removeAll { it.classId in setOf(ClassId.MATERIAL, ClassId.MONO_BEHAVIOUR, ClassId.TEXT_ASSET) }
+                val original = sf.texture("$artwork[alpha]", 512)
+                val mask = ParsedObject(sf, original)
+                mask.value["m_Width"] = 2200L
+                mask.value["m_Height"] = 2200L
+                original.data = mask.encode()
+                mask.value["m_Name"] = UnityString.of("${artwork}_alpha")
+                alternative = sf.objects.maxOf { it.pathId } + 1
+                sf.objects += ObjectInfo(alternative, original.typeIndex, original.classId, mask.encode())
+                if (reserveFirst) {
+                    val other = sf.objects.first { it.classId == ClassId.SPRITE && ParsedObject(sf, it).name != artwork }
+                    val parsed = ParsedObject(sf, other)
+                    @Suppress("UNCHECKED_CAST")
+                    val rd = parsed.value["m_RD"] as MutableMap<String, Any?>
+                    rd["alphaTexture"] = mapOf("m_FileID" to 0L, "m_PathID" to original.pathId)
+                    other.data = parsed.encode()
+                }
+            }
+            val picked = contents.images.single { it.name == artwork && it.width == 2200 }.texture.alpha?.pathId
+            if (reserveFirst) assertEquals(alternative, picked) else assertNull(picked)
+        }
+    }
+
+    @Test
+    fun doesNotChooseBetweenConflictingMaterialMasks() {
+        for (withSprite in listOf(false, true)) {
+            var firstMask = 0L
+            val contents = editedSkadi { sf ->
+                val color = sf.texture(artwork, 2200).pathId
+                firstMask = sf.texture("$artwork[alpha]", 512).pathId
+                val originalMask = sf.objects.single { it.pathId == firstMask }
+                val secondMask = sf.objects.maxOf { it.pathId } + 1
+                sf.objects += ObjectInfo(secondMask, originalMask.typeIndex, originalMask.classId, originalMask.data.copyOf())
+                val info = sf.objects.first { it.classId == ClassId.MATERIAL && ParsedObject(sf, it).name == "${artwork}_Material" }
+                val parsed = ParsedObject(sf, info)
+                @Suppress("UNCHECKED_CAST")
+                val entries = parsed.value.map("m_SavedProperties")!!.list("m_TexEnvs")!! as List<Map<String, Any?>>
+                fun bind(name: String, id: Long) {
+                    @Suppress("UNCHECKED_CAST")
+                    val ptr = entries.single { it.string("first") == name }.map("second")!!.map("m_Texture")!! as MutableMap<String, Any?>
+                    ptr["m_PathID"] = id
+                }
+                bind("_MainTex", color)
+                info.data = parsed.encode()
+                bind("_AlphaTex", secondMask)
+                sf.objects += ObjectInfo(sf.objects.maxOf { it.pathId } + 1, info.typeIndex, info.classId, parsed.encode())
+                sf.objects.removeAll { it.classId in setOf(ClassId.MONO_BEHAVIOUR, ClassId.TEXT_ASSET) }
+                if (withSprite) {
+                    val sprite = sf.objects.first { it.classId == ClassId.SPRITE && ParsedObject(sf, it).name == artwork }
+                    val p = ParsedObject(sf, sprite)
+                    @Suppress("UNCHECKED_CAST")
+                    val rd = p.value["m_RD"] as MutableMap<String, Any?>
+                    rd["alphaTexture"] = mapOf("m_FileID" to 0L, "m_PathID" to firstMask)
+                    sprite.data = p.encode()
+                }
+            }
+            val picked = contents.images.single { it.name == artwork && it.width == 2200 }.texture.alpha?.pathId
+            if (withSprite) assertEquals(firstMask, picked) else assertNull(picked)
+        }
     }
 
     @Test
