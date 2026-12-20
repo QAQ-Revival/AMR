@@ -284,7 +284,12 @@ class DeformTimeline(frameCount: Int, val slotIndex: Int, val attachment: Vertex
         val current = slot.attachment as? VertexAttachment ?: return
         if (current.deformAttachment !== attachment) return
         val frames = frames
-        if (time < frames[0]) return
+        if (time < frames[0]) {
+            // Binary exports can key the same path twice. The later timeline
+            // owns its setup shape until its first key, except during a mix.
+            if (alpha == 1f) slot.deformSize = 0
+            return
+        }
         val vertexCount = vertices[0]!!.size
         val hadDeform = slot.deformSize == vertexCount
         val deform = slot.ensureDeform(vertexCount)
