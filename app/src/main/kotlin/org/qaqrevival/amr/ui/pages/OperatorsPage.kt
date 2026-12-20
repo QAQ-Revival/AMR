@@ -121,6 +121,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
         title = stringResource(R.string.tab_operators),
         subtitle = stringResource(R.string.operators_subtitle, operators.size, withMods),
         main = true,
+        startAlignedTitle = true,
         scrollKey = filter to profession,
         switch = switch,
         search = PageSearch(stringResource(R.string.operators_search_hint)) { query ->

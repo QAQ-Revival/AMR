@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -157,6 +159,7 @@ fun PageScaffold(
     subtitle: String = "",
     onBack: (() -> Unit)? = null,
     main: Boolean = false,
+    startAlignedTitle: Boolean = false,
     scrollKey: Any? = null,
     extraBottom: Dp = 0.dp,
     switch: PageSwitch? = null,
@@ -193,6 +196,9 @@ fun PageScaffold(
                     subtitle = subtitle,
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
+                    // Suppress compact-title centering, while the bar still accounts for
+                    // the actual action widths when measuring its available title space.
+                    centerObstructionStart = if (startAlignedTitle) with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } else Dp.Unspecified,
                     modifier = Modifier.glassSearchBarTransition(searching, blurEnabled = backdrop != null) { barAlpha.value },
                     navigationIcon = {
                         if (onBack != null) TopBarButton(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.action_back), onClick = onBack)

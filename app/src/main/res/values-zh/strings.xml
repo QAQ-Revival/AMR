@@ -475,6 +475,9 @@
     <string name="viewer_role_entrance">登场</string>
     <string name="viewer_role_portrait">半身像</string>
     <string name="viewer_expression_label">表情 %1$s</string>
+    <string name="viewer_portrait_label">立绘 %1$d</string>
+    <string name="viewer_scene_label">画面 %1$d</string>
+    <string name="viewer_image_label">图片 %1$d</string>
     <string name="op_redraw_previews">更新预览图</string>
     <string name="voice_line_001">任命助理</string>
     <string name="voice_line_002">交谈1</string>

@@ -501,6 +501,9 @@
     <string name="viewer_role_entrance">Entrance</string>
     <string name="viewer_role_portrait">Portrait</string>
     <string name="viewer_expression_label">Expression %1$s</string>
+    <string name="viewer_portrait_label">Portrait %1$d</string>
+    <string name="viewer_scene_label">Scene %1$d</string>
+    <string name="viewer_image_label">Image %1$d</string>
     <string name="op_redraw_previews">Redrawing previews</string>
     <string name="voice_line_001">Appointed as Assistant</string>
     <string name="voice_line_002">Talk 1</string>

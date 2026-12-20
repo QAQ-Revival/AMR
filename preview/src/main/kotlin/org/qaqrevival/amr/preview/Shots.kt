@@ -262,6 +262,7 @@ object Shots {
             snap("categories-story-scrolled")
             tap(325, 26)
             tap(250, 280)
+            scroll(600)
         },
         Shot("professions-menu", tab = MainTab.OPERATORS) { tap(350, 130) },
         Shot("operators-filter-edge", tab = MainTab.OPERATORS) { swipe(245, 130, 40, 130) },
@@ -330,6 +331,7 @@ object Shots {
         Shot("viewer-voice", routes = listOf(Route.Viewer("mod:sample:voice"))) { settle(2000) },
         Shot("viewer-story", routes = listOf(Route.Viewer("mod:sample:avg"))) { settle(2500) },
         Shot("viewer-story-nian", routes = listOf(Route.Viewer("mod:sample:char_2014_nian_1"))) { settle(1200) },
+        Shot("viewer-cg-scenes", routes = listOf(Route.Viewer("mod:sample:asp_41_0"))) { settle(1200) },
         Shot("viewer-packed-skadi", routes = listOf(Route.Viewer("mod:sample:skinpack__char_1012_skadi2"))) { settle(1200) },
         Shot("viewer-packed-nearl", routes = listOf(Route.Viewer("mod:sample:skinpack__char_1014_nearl2"))) { settle(1200) },
         Shot("viewer-game", routes = listOf(Route.Viewer("game:char_002_amiya"))) { settle(2500) },

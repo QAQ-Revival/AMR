@@ -522,14 +522,21 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
         Column(Modifier.padding(vertical = 6.dp)) { ImageRow(viewer, images.single()) }
         return
     }
-    if (images.size > 12) {
+    if (images.size > 12 && images.all { it.crop != null } && viewer.file.type !in setOf(ContentTypes.CG, ContentTypes.STORY)) {
         TextureGrid(viewer, images)
         return
     }
     // 默认 / 精一 / 精二 only mean something in a default-look pack; story bundles use the same names.
     val stages = viewer.file.type == ContentTypes.ORIGINAL
     val ordered = remember(images) { images.sortedWith(compareBy({ (if (stages) stageOf(it.name) else null) ?: 3 }, { it.name.lowercase() })) }
-    val labels = ordered.map { if (stages) artworkLabel(it.name) else if (viewer.file.type == ContentTypes.SKIN) outfitLabel(it.name) else it.name.substringBefore('$') }
+    val labels = ordered.mapIndexed { i, image ->
+        when {
+            stages -> artworkLabel(image.name)
+            viewer.file.type == ContentTypes.SKIN -> outfitLabel(image.name)
+            viewer.file.type == ContentTypes.CG -> stringResource(R.string.viewer_scene_label, i + 1)
+            else -> stringResource(R.string.viewer_image_label, i + 1)
+        }
+    }
     // Two pictures of one outfit get numbered rather than sharing a name.
     val shown = numberedLabels(labels)
     var index by rememberSaveable(viewer.file.key) { mutableIntStateOf(0) }
@@ -589,7 +596,9 @@ private fun StoryPanel(viewer: BundleViewer, sets: List<FaceSet>) {
     var index by rememberSaveable(viewer.file.key) { mutableIntStateOf(0) }
     val current = index.coerceIn(0, sets.size - 1)
     Column(Modifier.padding(vertical = 8.dp)) {
-        if (sets.size > 1) ChipRow(sets.indices.toList(), current, { sets[it].label }) { index = it }
+        if (sets.size > 1) ChipRow(sets.indices.toList(), current, {
+            stringResource(R.string.viewer_portrait_label, it + 1)
+        }) { index = it }
         FacePanel(viewer, sets[current])
     }
 }
