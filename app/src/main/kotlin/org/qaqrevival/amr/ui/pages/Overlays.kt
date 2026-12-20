@@ -107,6 +107,9 @@ fun GlobalOverlays(bottomBar: Dp?) {
     // A failure is reported in a dialog. What went well is a snackbar, with the way to the details
     // when something was skipped along the way.
     var failure by remember { mutableStateOf<OperationResult?>(null) }
+    var resolving by remember { mutableStateOf<List<String>?>(null) }
+    val mods by amr.mods.collectAsState()
+    val applied by amr.applied.collectAsState()
     val snackbars = remember { SnackbarHostState() }
     val joiner = stringResource(R.string.item_detail, "", "")
     val detailsLabel = stringResource(R.string.action_details)
@@ -117,13 +120,15 @@ fun GlobalOverlays(bottomBar: Dp?) {
                 failure = result
             } else {
                 launch {
-                    val detailed = result.details.isNotEmpty()
+                    val detailed = result.details.isNotEmpty() || result.conflictFiles.isNotEmpty()
                     val answer = snackbars.showSnackbar(
                         message = result.title + joiner + result.message,
                         actionLabel = detailsLabel.takeIf { detailed },
                         duration = if (detailed) SnackbarDuration.Long else SnackbarDuration.Short,
                     )
-                    if (answer == SnackbarResult.ActionPerformed) failure = result
+                    if (answer == SnackbarResult.ActionPerformed) {
+                        if (result.conflictFiles.isNotEmpty()) resolving = result.conflictFiles else failure = result
+                    }
                 }
             }
         }
@@ -174,19 +179,26 @@ fun GlobalOverlays(bottomBar: Dp?) {
     // The dialog shows the first few lines; all of them open in a sheet.
     val shownFailure = rememberLast(failure)
     val details = shownFailure?.details.orEmpty()
+    val failedConflicts = shownFailure?.conflictFiles.orEmpty()
     var allDetails by remember { mutableStateOf(false) }
     AmrDialog(
         show = failure != null && !allDetails,
         title = shownFailure?.title,
         summary = shownFailure?.message,
         onDismissRequest = { failure = null },
-        dismiss = stringResource(R.string.action_details).takeIf { details.size > PREVIEW_LINES },
-        onDismissAction = { allDetails = true },
+        dismiss = if (failedConflicts.isNotEmpty()) stringResource(R.string.modded_conflict) else stringResource(R.string.action_details).takeIf { details.size > PREVIEW_LINES },
+        onDismissAction = {
+            if (failedConflicts.isNotEmpty()) { resolving = failedConflicts; failure = null } else allDetails = true
+        },
         confirm = stringResource(R.string.action_got_it),
         onConfirm = { failure = null },
     ) {
         PreviewLines(details, max = PREVIEW_LINES)
     }
+    val conflictGroups = remember(mods, applied, resolving) {
+        if (resolving == null) emptyMap() else org.qaqrevival.amr.ui.conflictGroups(mods, applied, resolving)
+    }
+    org.qaqrevival.amr.ui.viewer.ModdedSheet(resolving != null, conflictGroups, conflictsOnly = true) { resolving = null }
     AmrSheet(
         show = failure != null && allDetails,
         title = shownFailure?.title.orEmpty(),

@@ -119,12 +119,12 @@ fun ModsPage() {
     val types = remember(mods) { ContentTypes.ALL.filter { t -> mods.any { t in it.info.tags } } }
     val currentType = type?.takeIf { it in types }
     LaunchedEffect(types) { if (type !in types) type = null }
-    val visible = remember(mods, filter, currentType, statuses) {
+    val visible = remember(mods, filter, currentType, statuses, applied) {
         mods.filter { mod ->
             when (filter) {
                 ModFilter.ENABLED -> mod.enabled
                 ModFilter.DISABLED -> !mod.enabled
-                ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || mod.info.warnings.isNotEmpty()
+                ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || org.qaqrevival.amr.ui.hasConflict(mod, applied) || mod.info.warnings.isNotEmpty()
                 ModFilter.ALL -> true
             }
         }.filter { currentType == null || currentType in it.info.tags }
@@ -164,6 +164,7 @@ fun ModsPage() {
         ModCard(
             mod = mod,
             status = statuses[mod.id],
+            conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
             style = style,
             onClick = {
                 if (!selecting) {

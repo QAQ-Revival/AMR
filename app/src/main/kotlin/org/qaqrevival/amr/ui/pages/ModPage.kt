@@ -75,6 +75,8 @@ import org.qaqrevival.amr.ui.modKind
 import org.qaqrevival.amr.ui.modSubject
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.statusOf
+import org.qaqrevival.amr.ui.conflictHighlight
+import org.qaqrevival.amr.ui.ConflictTags
 import org.qaqrevival.amr.ui.warningText
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -111,9 +113,7 @@ fun ModPage(id: String) {
     }
     val info = mod.info
     val status = statusOf(mod, applied, update)
-    val stacked = remember(applied, id) {
-        info.files.any { file -> file.logical?.lowercase()?.let { applied.bundles[it] }?.layers?.let { it.size > 1 } == true }
-    }
+    val conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied)
 
     FullscreenHost {
         PageScaffold(
@@ -135,24 +135,15 @@ fun ModPage(id: String) {
                 }
                 item("switch") {
                     Section {
-                        SwitchPreference(
-                            checked = mod.enabled,
-                            onCheckedChange = { amr.setEnabled(listOf(id), it) },
-                            title = stringResource(R.string.action_enable),
-                            summary = stringResource(status?.detail ?: R.string.mod_status_off),
-                            enabled = status != ModStatus.UNRESOLVED || mod.enabled,
-                        )
-                        if (mod.enabled && stacked) {
-                            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    stringResource(R.string.mod_priority_summary),
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                AmrButton(stringResource(R.string.mod_priority), { amr.bringToFront(id) })
-                            }
+                        Column(Modifier.fillMaxWidth().conflictHighlight(conflict)) {
+                            SwitchPreference(
+                                checked = mod.enabled,
+                                onCheckedChange = { amr.setEnabled(listOf(id), it) },
+                                title = stringResource(R.string.action_enable),
+                                summary = stringResource(status?.detail ?: R.string.mod_status_off),
+                                enabled = status != ModStatus.UNRESOLVED || mod.enabled,
+                                endActions = { ConflictTags(conflict, status == ModStatus.ACTIVE) },
+                            )
                         }
                     }
                 }

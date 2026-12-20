@@ -198,6 +198,26 @@ object Shots {
     private val pagerSample = PagerSample()
     private val tabsFollowSample = TabsFollowSample()
 
+    private fun conflictSample(controller: FakeController) {
+        val paths = listOf("skinpack/char_103_angel.ab", "skinpack/char_103_angel.ab", "chararts/char_103_angel.ab")
+        val ids = listOf("conflict-old", "conflict-new", "conflict-unrelated")
+        val names = listOf("整合包", "新的皮肤 MOD", "原皮 MOD")
+        controller.settings.value = controller.settings.value.copy(onlineImages = false)
+        controller.mods.value = paths.mapIndexed { i, path ->
+            org.qaqrevival.amr.library.LibraryMod(
+                org.qaqrevival.amr.library.ModInfo(ids[i], names[i], characters = listOf("char_103_angel"),
+                    tags = listOf(if (i == 2) "original" else "skin"),
+                    importedAt = 1797699048438,
+                    files = listOf(org.qaqrevival.amr.library.ModFile(path, logical = path, size = 2_000_000, sha1 = ids[i]))),
+                org.qaqrevival.amr.library.ModState(enabled = true, priority = i + 1),
+            )
+        }
+        controller.applied.value = SampleData.applied(controller.mods.value)
+        controller.picked.value = controller.applied.value.bundles.values.map { record ->
+            org.qaqrevival.amr.viewer.ViewerFile(record.logical, record.physical, "skin", record.outputSize) { ByteArray(0) }
+        }
+    }
+
     private fun angelSample(controller: FakeController, dynamic: Boolean) {
         val logical = if (dynamic) "arts/dynchars/char_1041_angel2_iteration#6.ab" else "skinpack/char_1041_angel2.ab"
         val id = if (dynamic) "sample-angel-dynamic" else "sample-angel-skin"
@@ -213,6 +233,17 @@ object Shots {
     }
 
     private val shots = listOf(
+        Shot("conflict-operator", routes = listOf(Route.Operator("char_103_angel")), prepare = ::conflictSample),
+        Shot("conflict-mod", routes = listOf(Route.Mod("conflict-new")), prepare = ::conflictSample),
+        Shot("conflict-overridden", routes = listOf(Route.Mod("conflict-old")), prepare = ::conflictSample),
+        Shot("enabled-mods-sheet", routes = listOf(Route.Viewer("picked")), prepare = ::conflictSample) { settle(400) },
+        Shot("conflict-result", routes = listOf(Route.Operator("char_103_angel")), prepare = ::conflictSample) {
+            controller.results.emit(org.qaqrevival.amr.work.OperationResult("应用 MOD", "替换 1 个文件，1 处冲突", true,
+                details = listOf("skinpack/char_103_angel.ab"), conflictFiles = listOf("skinpack/char_103_angel.ab")))
+            settle(300)
+            snap("conflict-snackbar")
+            tap(365, 858)
+        },
         Shot("preview-tab-follow", content = { tabsFollowSample.Content(it) }) {
             scroll(220)
             snap("preview-tab-follow-start")

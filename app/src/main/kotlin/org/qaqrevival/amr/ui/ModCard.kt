@@ -56,6 +56,7 @@ fun ModCard(
     style: ModCardStyle = ModCardStyle.FULL,
     selected: Boolean? = null,
     onLongPress: (() -> Unit)? = null,
+    conflict: Boolean = false,
 ) {
     val info = mod.info
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -73,7 +74,7 @@ fun ModCard(
         onClick = onClick,
         onLongPress = onLongPress,
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().conflictHighlight(conflict && mod.enabled).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             ModThumbnail(mod, Modifier.size(56.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -82,8 +83,12 @@ fun ModCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(line, style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     // Working as it should is the usual case and goes unmarked.
-                    if (status != null && status.needsAttention) StatusTag(status)
+                    if (!conflict && status != null && status.needsAttention) StatusTag(status)
                     if (attention) Tag(stringResource(R.string.tag_attention), color = AmrColors.Warning)
+                }
+                if (conflict) {
+                    Spacer(Modifier.height(4.dp))
+                    ConflictTags(true, status == ModStatus.ACTIVE)
                 }
                 if (source != null) {
                     Spacer(Modifier.height(2.dp))

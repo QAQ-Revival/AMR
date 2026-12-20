@@ -23,7 +23,17 @@ data class AppliedBundle(
     val appliedAt: Long,
     val conflicts: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
+    /** Optional for old records; IDs involved in conflicts and IDs still contributing output. */
+    val conflictMods: List<String>? = null,
+    val activeMods: List<String>? = null,
 )
+
+fun AppliedBundle.conflictingModIds(): List<String> = conflictMods
+    ?: if (conflicts.isNotEmpty()) layers.map { it.substringBefore(':') }.distinct() else emptyList()
+
+fun AppliedBundle.activeModIds(): List<String> = activeMods
+    ?: if (conflicts.isNotEmpty()) layers.lastOrNull()?.substringBefore(':')?.let(::listOf).orEmpty()
+    else layers.map { it.substringBefore(':') }.distinct()
 
 @Serializable
 data class AppliedState(

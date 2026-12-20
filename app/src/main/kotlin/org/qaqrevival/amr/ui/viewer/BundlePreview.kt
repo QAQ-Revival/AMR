@@ -970,7 +970,7 @@ fun rememberModded(logicals: List<String>): Map<String, List<LibraryMod>> {
         val byId = mods.associateBy { it.id }
         logicals.mapNotNull { logical ->
             val record = applied.bundles[logical.lowercase()] ?: return@mapNotNull null
-            val list = record.layers.mapNotNull { byId[it.substringBefore(':')] }.distinct()
+            val list = record.layers.mapNotNull { byId[it.substringBefore(':')] }.filter { it.enabled }.distinctBy { it.id }
             if (list.isEmpty()) null else logical to list
         }.toMap()
     }
@@ -979,8 +979,9 @@ fun rememberModded(logicals: List<String>): Map<String, List<LibraryMod>> {
 /** Compact management entry in the page header; its badge counts distinct applied mods. */
 @Composable
 fun ModdedAction(modded: Map<String, List<LibraryMod>>, onManage: () -> Unit) {
+    val applied by LocalAmr.current.applied.collectAsState()
     val count = modded.values.flatten().distinctBy { it.id }.size
-    val conflict = modded.values.any { it.size > 1 }
+    val conflict = modded.values.flatten().any { org.qaqrevival.amr.ui.hasConflict(it, applied) }
     val label = stringResource(if (conflict) R.string.modded_conflict_notice else R.string.modded_notice, count)
     val tint = if (conflict) org.qaqrevival.amr.ui.AmrColors.Warning else MiuixTheme.colorScheme.onBackground
     GlassIconButton(onClick = onManage, modifier = Modifier.semantics { contentDescription = label }) {
@@ -1007,17 +1008,18 @@ fun ModdedAction(modded: Map<String, List<LibraryMod>>, onManage: () -> Unit) {
  * changes until save; closing drops the changes. A row opens its mod.
  */
 @Composable
-fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, onDismiss: () -> Unit) {
+fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, conflictsOnly: Boolean = false, onDismiss: () -> Unit) {
     val amr = LocalAmr.current
     val navigator = org.qaqrevival.amr.ui.LocalNavigator.current
     val mods by amr.mods.collectAsState()
     // The switches start from the library, not the record of what was last written.
     val groups = remember(modded, mods) { modded.mapValues { (_, layered) -> layered.map { m -> mods.firstOrNull { it.id == m.id } ?: m } } }
-    val draft = remember(show, groups) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>().apply { groups.values.flatten().forEach { put(it.id, it.enabled) } } }
-    val conflict = groups.values.any { it.size > 1 }
+    val draft = remember(show, groups.mapValues { (_, list) -> list.map { it.id } }, conflictsOnly) {
+        androidx.compose.runtime.mutableStateMapOf<String, Boolean>().apply { putAll(org.qaqrevival.amr.ui.initialModSelection(groups, conflictsOnly)) }
+    }
     org.qaqrevival.amr.ui.AmrSheet(
         show = show,
-        title = stringResource(if (conflict) R.string.modded_conflict else R.string.modded_title),
+        title = stringResource(if (conflictsOnly) R.string.modded_conflict else R.string.modded_title),
         onDismissRequest = onDismiss,
         confirm = stringResource(R.string.action_save),
         onConfirm = {
@@ -1030,14 +1032,14 @@ fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, onDismiss:
         LazyColumn(Modifier.fillMaxWidth()) {
             item("summary") {
                 Text(
-                    stringResource(R.string.modded_summary),
+                    stringResource(if (conflictsOnly) R.string.modded_conflict_summary else R.string.modded_summary),
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp),
                 )
             }
             items(groups.entries.toList(), key = { it.key }) { (logical, list) ->
-                if (groups.size > 1) org.qaqrevival.amr.ui.Footnote(logical, Modifier.padding(top = 6.dp))
+                org.qaqrevival.amr.ui.Footnote(logical, Modifier.padding(top = 6.dp))
                 Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
                     list.forEach { mod ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1059,9 +1061,7 @@ fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, onDismiss:
                             top.yukonga.miuix.kmp.basic.Switch(
                                 checked = draft[mod.id] == true,
                                 onCheckedChange = { on ->
-                                    if (on) groups.values.filter { group -> group.any { it.id == mod.id } }.flatten()
-                                        .forEach { other -> if (other.id != mod.id) draft[other.id] = false }
-                                    draft[mod.id] = on
+                                    org.qaqrevival.amr.ui.selectModForFiles(draft, groups, mod.id, on)
                                 },
                             )
                         }

@@ -573,8 +573,13 @@
     <string name="subject_stacked">%1$d on at once</string>
     <string name="subject_stacked_hint">%1$d mods are on for this file. They are laid over each other in order; if you want only one, switch the others off.</string>
     <string name="subject_mods">Mods</string>
-    <string name="modded_title">Changed by mods</string>
-    <string name="modded_summary">What the game has now is this file as these mods made it. One mod per file: switching one on switches the others off, and with all off the game keeps its own. Nothing changes until you save.</string>
+    <string name="modded_title">Enabled mods</string>
+    <string name="modded_summary">Game file paths and details of the mods currently enabled for this character.</string>
+    <string name="modded_conflict_summary">These mods conflict. Choose which one to keep.</string>
+    <string name="mod_conflict_tag">Conflict</string>
+    <string name="mod_active">Enabled</string>
+    <string name="mod_inactive">Not enabled</string>
+    <string name="mod_status_overridden">Overridden by another mod</string>
     <string name="modded_conflict">Mod conflict</string>
     <string name="modded_conflict_notice">Mod conflict: %1$d mods change the same file</string>
     <string name="modded_notice">Changed by %1$d mods in the game</string>

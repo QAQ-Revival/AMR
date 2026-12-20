@@ -333,7 +333,7 @@ class EngineFlowTest {
             val bytes = byteArrayOf(byte.toByte())
             val file = ModFile(logical, logical, FileKind.RAW, 1, Hashes.sha1(bytes), Hashes.md5(bytes))
             File(library.dir(id), "files/$logical").apply { parentFile.mkdirs(); writeBytes(bytes) }
-            library.save(ModInfo(id, id, files = listOf(file)))
+            library.save(ModInfo(id, if (logical == "a.ab") "Same pack" else id, files = listOf(file)))
         }
         library.setEnabled(mapOf("a1" to true, "a2" to true, "b" to true))
         val touched = ArrayList<String>()
@@ -348,7 +348,11 @@ class EngineFlowTest {
         val store = AppliedStore(File(tmp, "applied"))
         val engine = ApplyEngine(library, BackupStore(File(tmp, "backups")), store, OperationLog(File(tmp, "log"))) { id, _ -> "text$id" }
         fun session() = GameSession(GameServer.OFFICIAL, null, fs, GameIndex.parse(File(paths.hotUpdateList).readText()), paths)
-        assertTrue(engine.sync(session(), library.enabledInOrder()).ok)
+        val initial = engine.sync(session(), library.enabledInOrder())
+        assertTrue(initial.ok)
+        assertEquals(listOf("a.ab"), initial.conflictFiles)
+        assertEquals(listOf("a1", "a2"), engine.appliedState(GameServer.OFFICIAL).bundles.getValue("a.ab").conflictMods)
+        assertEquals(listOf("a2"), engine.appliedState(GameServer.OFFICIAL).bundles.getValue("a.ab").activeMods)
         val bRecord = engine.appliedState(GameServer.OFFICIAL).bundles.getValue("b.ab")
         // A known returned original and an unrelated external change must survive a switch.
         owned.writeBytes(paths.bundle("c.ab"), originals.getValue("c.ab"))

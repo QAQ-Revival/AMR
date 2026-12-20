@@ -14,6 +14,7 @@ data class OperationResult(
     val message: String,
     val success: Boolean,
     val details: List<String> = emptyList(),
+    val conflictFiles: List<String> = emptyList(),
 )
 
 data class PasswordRequest(val sessionId: String, val archive: String, val wrong: Boolean)

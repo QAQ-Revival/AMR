@@ -51,6 +51,7 @@ data class SyncReport(
     val errors: List<String> = emptyList(),
     /** null when a complete reconciliation was needed, otherwise the affected logical files. */
     val targets: Set<String>? = null,
+    val conflictFiles: List<String> = emptyList(),
 ) {
     val ok: Boolean get() = errors.isEmpty()
 }
@@ -112,6 +113,7 @@ class ApplyEngine(
         val restored = ArrayList<String>()
         val skipped = ArrayList<String>()
         val conflicts = ArrayList<String>()
+        val conflictFiles = LinkedHashSet<String>()
         val errors = ArrayList<String>()
         var unchanged = 0
         val listChanges = HashMap<String, Pair<String, Long>>()
@@ -158,7 +160,11 @@ class ApplyEngine(
                         continue
                     }
                     val signature = layers.map { "${it.mod.id}:${it.file.sha1}" }
-                    if (record != null && intact && record.layers == signature && key !in force) {
+                    if (record != null && intact && record.layers == signature && key !in force && (record.layers.size < 2 || record.activeMods != null)) {
+                        if (record.conflicts.isNotEmpty()) {
+                            conflictFiles += display
+                            conflicts += record.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
+                        }
                         listChanges[info.logical.lowercase()] = record.outputMd5 to record.outputSize
                         unchanged++
                         continue
@@ -182,6 +188,7 @@ class ApplyEngine(
                     }
                     val built = build(session, original.bytes, layers)
                     conflicts += built.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
+                    if (built.conflicts.isNotEmpty()) conflictFiles += display
                     if (built.bytes == null) {
                         // The mods change nothing here; make sure the original is in place.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
@@ -213,6 +220,8 @@ class ApplyEngine(
                         appliedAt = System.currentTimeMillis(),
                         conflicts = built.conflicts,
                         warnings = built.warnings,
+                        conflictMods = built.conflictMods,
+                        activeMods = built.activeMods,
                     )
                     listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
                     written += display
@@ -242,7 +251,7 @@ class ApplyEngine(
                 ),
             )
         }
-        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors, selected)
+        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors, selected, conflictFiles.toList())
     }
 
     /** Compares the game with what this app last wrote. */
@@ -433,7 +442,7 @@ class ApplyEngine(
         runCatching { session.fs.stat(path) }.getOrNull()?.let { returned[key] = it.modified }
     }
 
-    private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>)
+    private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>, val conflictMods: List<String> = emptyList(), val activeMods: List<String> = emptyList())
 
     private fun build(session: GameSession, original: ByteArray, layers: List<Layer>): Built {
         val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
@@ -441,9 +450,9 @@ class ApplyEngine(
         if (!BundleFile.isUnityFs(original) || files.any { !isUnityFs(it.second) }) {
             val top = files.last()
             val bytes = top.second.readBytes()
-            val names = files.map { it.first.mod.info.name }.distinct()
-            val conflicts = if (names.size > 1) listOf(texts.get(R.string.sync_whole_file, top.first.mod.info.name)) else emptyList()
-            return Built(if (bytes.contentEquals(original)) null else bytes, conflicts, emptyList(), emptyMap())
+            val ids = files.map { it.first.mod.id }.distinct()
+            val conflicts = if (ids.size > 1) listOf(texts.get(R.string.sync_whole_file, top.first.mod.info.name)) else emptyList()
+            return Built(if (bytes.contentEquals(original)) null else bytes, conflicts, emptyList(), emptyMap(), if (ids.size > 1) ids else emptyList(), listOf(top.first.mod.id))
         }
         val base = BundleFile.read(original)
         // Each mod file is parsed and let go of at once, and the merge empties the parsed bundles as
@@ -460,7 +469,8 @@ class ApplyEngine(
         }
         val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } }
         val deltas = result.layers.associate { it.id to it.delta }
-        return Built(result.bytes, conflicts, warnings, deltas)
+        return Built(result.bytes, conflicts, warnings, deltas,
+            result.conflicts.flatMap { it.layers }.distinct(), layers.map { it.mod.id }.filter { it in result.activeLayers }.distinct())
     }
 
     private fun isUnityFs(file: java.io.File): Boolean {

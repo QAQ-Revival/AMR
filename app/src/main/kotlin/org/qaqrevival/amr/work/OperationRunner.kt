@@ -146,7 +146,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             if (report.skipped.isNotEmpty()) add(q(R.plurals.sync_skipped, report.skipped.size))
             if (report.errors.isNotEmpty()) add(q(R.plurals.sync_errors, report.errors.size))
         }
-        return OperationResult(title, parts.joinToString(t(R.string.list_separator)), report.ok, report.errors + report.conflicts + report.skipped)
+        return OperationResult(title, parts.joinToString(t(R.string.list_separator)), report.ok, report.errors + report.conflicts + report.skipped, report.conflictFiles)
     }
 
     // ---- updates & repair ------------------------------------------------------------------

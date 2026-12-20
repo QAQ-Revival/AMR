@@ -547,8 +547,13 @@
     <string name="subject_stacked">%1$d 個同時啟用</string>
     <string name="subject_stacked_hint">這個檔案同時啟用了 %1$d 個 MOD，會按順序疊加；只想要其中一個時，把其他的關掉。</string>
     <string name="subject_mods">MOD</string>
-    <string name="modded_title">已被 MOD 替換</string>
-    <string name="modded_summary">遊戲裡現在是這些 MOD 改過的版本。同一個檔案只能開一個：打開一個會關掉其他的，全部關掉就是遊戲原版。點儲存後才會生效。</string>
+    <string name="modded_title">已啟用 MOD</string>
+    <string name="modded_summary">此角色目前已啟用 MOD 的檔案路徑與詳情。</string>
+    <string name="modded_conflict_summary">目前 MOD 存在衝突，請選擇保留的 MOD。</string>
+    <string name="mod_conflict_tag">衝突</string>
+    <string name="mod_active">已啟用</string>
+    <string name="mod_inactive">未啟用</string>
+    <string name="mod_status_overridden">已被其他 MOD 覆蓋</string>
     <string name="modded_conflict">MOD 衝突</string>
     <string name="modded_conflict_notice">MOD 衝突：%1$d 個 MOD 改了同一個檔案</string>
     <string name="modded_notice">遊戲裡已被 %1$d 個 MOD 替換</string>

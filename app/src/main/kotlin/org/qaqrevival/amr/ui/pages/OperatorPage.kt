@@ -151,6 +151,7 @@ fun OperatorPage(id: String) {
                     ModCard(
                         mod = mod,
                         status = statusOf(mod, applied, update),
+                        conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
                         style = ModCardStyle.IN_TYPE,
                         onClick = { navigator.push(Route.Mod(mod.id)) },
                         onToggle = { amr.setEnabled(listOf(mod.id), it) },

@@ -53,6 +53,8 @@ class MergeResult(
     val bytes: ByteArray?,
     val layers: List<LayerReport>,
     val conflicts: List<Conflict>,
+    /** Layers that still own at least one output object after all overrides. */
+    val activeLayers: Set<String> = emptySet(),
 ) {
     val changed: Boolean get() = bytes != null
 }
@@ -171,7 +173,7 @@ object BundleMerger {
         val output = BundleFile(base.formatVersion, base.playerVersion, base.engineVersion, base.flags, outNodes, compression)
         val bytes = output.write(compression)
         verify(bytes, base, targets.values.toList())
-        return MergeResult(bytes, reports, conflicts)
+        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet())
     }
 
     /** Re-reads the output and checks every untouched object survived byte for byte. */
