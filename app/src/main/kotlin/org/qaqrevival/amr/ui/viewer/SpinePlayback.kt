@@ -36,12 +36,13 @@ class SpinePlayback(val spine: LoadedSpine, looping: Boolean = false) {
     /** Seconds into the animation, within one loop. */
     var time by mutableFloatStateOf(0f)
         private set
-    val duration: Float get() = spine.data.findAnimation(animation)?.duration ?: 0f
+    val duration: Float get() = animator.current?.duration ?: 0f
 
     /** Counts the frames built, so stages redraw when it changes. */
     var frame by mutableLongStateOf(0L)
         private set
-    private var dirty = true
+    private var dirty by mutableStateOf(true)
+    internal val needsFrame: Boolean get() = playing || dirty
 
     init {
         animator.play(animation, loop = looping, crossfade = false)
@@ -118,9 +119,9 @@ fun rememberSpinePlayback(spine: LoadedSpine): SpinePlayback {
     val settings by LocalAmr.current.settings.collectAsState()
     val playback = remember(spine) { SpinePlayback(spine, settings.repeatAnimations) }
     LaunchedEffect(playback, settings.repeatAnimations) { playback.updateLooping(settings.repeatAnimations) }
-    LaunchedEffect(playback) {
+    LaunchedEffect(playback, playback.needsFrame) {
         var last = 0L
-        while (true) {
+        while (playback.needsFrame) {
             withFrameNanos { now ->
                 // Clamped both ways: a clock that steps back would put the pose before the animation.
                 val delta = if (last == 0L) 0f else ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
