@@ -321,7 +321,8 @@ private fun SubjectHeader(subject: Subject) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    subject.logical?.substringAfterLast('/') ?: subject.key.removePrefix("?"),
+                    // The file's name without the game's `[uc]` mark, which tells a reader nothing.
+                    subject.logical?.substringAfterLast('/')?.removePrefix("[uc]") ?: subject.key.removePrefix("?"),
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 2,
