@@ -342,8 +342,9 @@ fun fileTabLabel(file: ViewerFile): String {
                 else -> ContentTypes.voiceFolder(file.title)?.let { stringResource(voiceLabel(it)) } ?: stem
             }
             val form = amiyaFormLabel(operatorId)?.let { stringResource(it) }
-            val skin = if (form != null) LocalAmr.current.skin(stem)?.takeUnless { it.isDefault }?.name?.takeIf { it.isNotEmpty() } else null
-            listOfNotNull(form, language).joinToString(" ") + (skin?.let { " · $it" } ?: "")
+            // An outfit that speaks its own lines is named; the default set is just its language.
+            val skin = LocalAmr.current.skin(stem)?.takeUnless { it.isDefault }?.name?.takeIf { it.isNotEmpty() }
+            listOfNotNull(skin ?: form, language).joinToString(" ")
         }
         ContentTypes.STORY, ContentTypes.CG -> org.qaqrevival.amr.ui.resourceName(file.title)
         ContentTypes.OTHER -> stem

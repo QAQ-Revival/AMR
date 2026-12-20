@@ -149,7 +149,11 @@ fun modSubject(info: ModInfo): String {
 fun modVariant(info: ModInfo): String {
     val amr = LocalAmr.current
     val file = info.files.singleOrNull() ?: return ""
-    ContentTypes.voiceFolder(file.logical)?.let { return stringResource(voiceLabel(it)) }
+    ContentTypes.voiceFolder(file.logical)?.let { folder ->
+        // An outfit's own voice set is named after the outfit; the default one is just its language.
+        val outfit = amr.skin(resourceStem(file.logical.orEmpty()))?.takeUnless { it.isDefault }?.name?.takeIf(String::isNotEmpty)
+        return listOfNotNull(outfit, stringResource(voiceLabel(folder))).joinToString(" ")
+    }
     return info.skins.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }.joinToString(listSeparator())
 }
 

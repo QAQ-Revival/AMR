@@ -41,7 +41,11 @@ fun PreviewLabelsSample(controller: FakeController) {
             val ordinaryChinese = fileTabLabel(ViewerFile("cn", "audio/sound_beta_2/voice_cn/char_103_angel.ab", "voice", 0) { ByteArray(0) })
             check(ordinaryChinese == chinese)
             val skinVoice = fileTabLabel(ViewerFile("skin", "audio/sound_beta_2/voice/char_1001_amiya2_sale#16.d143b5.ab", "voice", 0) { ByteArray(0) })
-            check(skinVoice == "${forms[1]} $japanese · ${controller.skin("char_1001_amiya2_sale#16")!!.name}")
+            check(skinVoice == "${controller.skin("char_1001_amiya2_sale#16")!!.name} $japanese")
+            // Any operator's outfit with lines of its own is named; the tag in the file name is not part of it.
+            val later = fileTabLabel(ViewerFile("later", "audio/sound_beta_2/voice_cn/char_1016_agoat2_epoque#57.e645b1.ab", "voice", 0) { ByteArray(0) })
+            check(later == "后来的故事 $chinese") { later }
+            check(fileTabLabel(ViewerFile("plain", "audio/sound_beta_2/voice/char_1016_agoat2.ab", "voice", 0) { ByteArray(0) }) == japanese)
             var selected by remember { mutableIntStateOf(0) }
             val pages = defaults.mapIndexed { i, label -> PreviewPage(ids[i], label, setOf(ids[i])) {} }
             val modded = mapOf(ids[1] to listOf(controller.mods.value.first()), ids[2] to listOf(controller.mods.value.last()))
