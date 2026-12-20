@@ -318,7 +318,19 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     /** From the sample bundles where there are any, else what the catalog says the operator has. */
     override suspend fun gameParts(target: String): List<org.qaqrevival.amr.library.PartRef> {
-        if (!target.startsWith(ViewerTarget.GAME) || !gameReadable) return emptyList()
+        if (!gameReadable) return emptyList()
+        if (target.startsWith(ViewerTarget.STORY)) {
+            // What the catalog says the story shows: its pictures (in their album where it has one) and portraits.
+            val story = target.removePrefix(ViewerTarget.STORY)
+            val pictures = resources.pictures.filterValues { story in it }.keys.sorted().map { name ->
+                val album = resources.textures.entries.firstOrNull { name in it.value.values }?.key
+                val folder = if (name.startsWith("bg_")) "avg/bg" else if (album != null) "avg/imgs" else "avg/images"
+                org.qaqrevival.amr.library.PartRef("$folder/${album ?: name}.ab", "cg:$name")
+            }
+            val portraits = resources.portraits.filterValues { story in it }.keys.sorted().map { org.qaqrevival.amr.library.PartRef("avg/characters/$it.ab", "story:$it") }
+            return pictures + portraits
+        }
+        if (!target.startsWith(ViewerTarget.GAME)) return emptyList()
         val op = operator(target.removePrefix(ViewerTarget.GAME)) ?: return emptyList()
         val samples = sampleFiles()
         val out = ArrayList<org.qaqrevival.amr.library.PartRef>()

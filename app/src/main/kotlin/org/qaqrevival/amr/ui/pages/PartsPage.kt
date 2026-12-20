@@ -133,8 +133,8 @@ internal fun PartModeRow(tabs: List<String>, selected: Int, onSelect: (Int) -> U
 private val numbers = Regex("""\d+""")
 private fun sortPart(name: String) = numbers.replace(name) { it.value.padStart(8, '0') }
 private val outfitKinds = listOf(BundleParts.ART, BundleParts.BATTLE, BundleParts.BASE, BundleParts.DYNAMIC)
-/** In the order the type tabs have them. */
-private val categories = ContentTypes.ALL.filter { it in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.CG, ContentTypes.STORY) }
+/** An operator's looks, then a story's pictures, then the portraits both have. */
+private val categories = listOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.CG, ContentTypes.STORY)
 
 private fun category(key: String): String = when (key.substringBefore(':')) {
     BundleParts.CG -> ContentTypes.CG

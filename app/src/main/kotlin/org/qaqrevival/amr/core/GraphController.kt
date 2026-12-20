@@ -42,6 +42,7 @@ import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.privileged.ShizukuStatus
 import org.qaqrevival.amr.ui.AmrController
+import org.qaqrevival.amr.ui.storyIds
 import org.qaqrevival.amr.ui.AppInfo
 import org.qaqrevival.amr.work.AppVisibility
 import org.qaqrevival.amr.work.HeldImport
@@ -277,13 +278,45 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     private val gamePartLists = java.util.concurrent.ConcurrentHashMap<String, List<PartRef>>()
 
+    /**
+     * A story's pictures, backgrounds and portraits, from the game's own list of what each bundle
+     * holds: no bundle is opened for it. A picture belongs to the stories the catalog says show it.
+     */
+    private suspend fun storyParts(session: org.qaqrevival.amr.engine.GameSession, storyId: String): List<PartRef>? {
+        val manifest = graph.games.manifest(session) ?: return null
+        val catalog = graph.catalog.resources
+        val folders = listOf("/avg/images/", "/avg/imgs/", "/avg/bg/", "/avg/backgrounds/")
+        return withContext(Dispatchers.Default) {
+            val parts = ArrayList<PartRef>()
+            for ((bundle, assets) in manifest.assetsByBundle) {
+                if (!bundle.startsWith("avg/") || session.index.resolve(bundle) == null) continue
+                val stem = bundle.substringAfterLast('/').removeSuffix(".ab")
+                if (bundle.startsWith("avg/characters/")) {
+                    if (storyId in catalog.portraits[stem].orEmpty()) parts += PartRef(bundle, "story:$stem")
+                } else if (folders.any { bundle.startsWith(it.drop(1)) }) {
+                    for (asset in assets) {
+                        val path = "/" + asset.lowercase()
+                        if (folders.none { it in path }) continue
+                        val picture = path.substringAfterLast('/').substringBeforeLast('.')
+                        val shown = catalog.pictureStories(picture).ifEmpty { catalog.storyIds(bundle) }
+                        if (storyId in shown) parts += PartRef(bundle, "cg:$picture")
+                    }
+                }
+            }
+            parts.distinct()
+        }
+    }
+
     override suspend fun gameParts(target: String): List<PartRef> {
-        if (!target.startsWith(ViewerTarget.GAME)) return emptyList()
-        val operatorId = target.removePrefix(ViewerTarget.GAME)
         // Never asks for access: the list shows what mods offer until the game can be read.
         val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return emptyList()
-        val cacheKey = "${session.server.packageName}|${session.index.versionId}|$operatorId"
+        val cacheKey = "${session.server.packageName}|${session.index.versionId}|$target"
         gamePartLists[cacheKey]?.let { return it }
+        if (target.startsWith(ViewerTarget.STORY)) {
+            return runCatching { storyParts(session, target.removePrefix(ViewerTarget.STORY)) }.getOrNull()?.also { gamePartLists[cacheKey] = it }.orEmpty()
+        }
+        if (!target.startsWith(ViewerTarget.GAME)) return emptyList()
+        val operatorId = target.removePrefix(ViewerTarget.GAME)
         return runCatching {
             val splittable = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.STORY)
             val applied = withContext(Dispatchers.IO) { graph.engine.appliedState(session.server) }

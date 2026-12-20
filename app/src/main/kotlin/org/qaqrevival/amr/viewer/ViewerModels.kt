@@ -39,6 +39,11 @@ object ViewerTarget {
     fun game(operatorId: String) = GAME + operatorId
     fun bundle(logical: String) = BUNDLE + logical
     fun original(logical: String) = ORIGINAL + logical
+
+    /** A story, by its id; names what its pictures, backgrounds and portraits are asked for. */
+    const val STORY = "story:"
+
+    fun story(id: String) = STORY + id
 }
 
 /** One bundle the viewer can open; [read] loads it when it is shown. */

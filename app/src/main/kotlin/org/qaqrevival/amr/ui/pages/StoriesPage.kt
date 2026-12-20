@@ -61,6 +61,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
@@ -190,12 +191,14 @@ fun StoryPage(id: String) {
     // that cannot be taken apart is still listed whole under the parts.
     val supportsParts = group?.mods?.any { it.partFile() != null } == true
     val inParts = settings.byPart && supportsParts
-    val parts = if (inParts) rememberParts(group?.mods.orEmpty(), storyId = id) else null
+    // By part everything the story shows is listed, mod or no mod: its pictures, backgrounds and portraits.
+    val parts = if (inParts) rememberParts(group?.mods.orEmpty(), storyId = id, game = ViewerTarget.story(id)) else null
     val listed = remember(all, parts, inParts) {
         if (!inParts) all
         else parts?.let { model -> all.mapValues { (_, list) -> list.filter { it.id !in model.covered } }.filterValues { it.isNotEmpty() } }.orEmpty()
     }
-    val types = remember(listed, parts) { ContentTypes.ALL.filter { it in listed || parts?.types?.contains(it) == true } }
+    // The pictures drawn for the story lead, as in the lists; the portraits it shares with others follow.
+    val types = remember(listed, parts) { listOf(ContentTypes.CG, ContentTypes.STORY).filter { it in listed || parts?.types?.contains(it) == true } }
     val current = filter?.takeIf { it in types }
     PageScaffold(
         title = storyTitle(id),

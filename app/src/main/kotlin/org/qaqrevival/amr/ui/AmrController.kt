@@ -122,8 +122,10 @@ interface AmrController {
      */
     suspend fun partThumbnail(modId: String?, logical: String, key: String): File?
     /**
-     * Every part the game has for [target] (a [org.qaqrevival.amr.viewer.ViewerTarget.game]
-     * operator), with or without a mod for it. Empty while the game cannot be read.
+     * Every part the game has for [target], with or without a mod for it: an operator's
+     * ([org.qaqrevival.amr.viewer.ViewerTarget.game]) artwork, models and portraits, or a story's
+     * ([org.qaqrevival.amr.viewer.ViewerTarget.story]) pictures, backgrounds and portraits.
+     * Empty while the game cannot be read.
      */
     suspend fun gameParts(target: String): List<PartRef>
     fun delete(ids: Collection<String>)
