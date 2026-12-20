@@ -1,0 +1,96 @@
+package org.qaqrevival.amr.ui
+
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.catalog.StoryPortraits
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.unity.ark.LogicalPath
+
+@StringRes
+fun subjectSection(subject: Subject): Int = when {
+    subject.key.startsWith("arts/ui/hometheme/") -> R.string.resource_theme
+    subject.key.startsWith("arts/charportraits/") -> R.string.resource_portrait
+    subject.key.startsWith("avg/effects/") -> R.string.resource_story_effect
+    subject.key.startsWith("battle/prefabs/effects/") -> R.string.resource_battle_effect
+    subject.key.startsWith("activity/") -> R.string.story_activity
+    subject.type == ContentTypes.SOUND && subject.key.substringAfterLast('/').startsWith("avg_se_") -> R.string.resource_story_sound
+    else -> ContentTypes.label(subject.type)
+}
+
+@Composable
+fun subjectName(subject: Subject): String = resourceName(subject.logical ?: subject.key.removePrefix("?"))
+
+private val cgNumber = Regex("""^(?:pic_rogue_\d+_|avg_\d+_|\d+_(?:i|mini))(\d+(?:_\d+)*)$""")
+private val rogueAlbum = Regex("""asp_rl\d+_(\d+)_\d+""")
+private val activity = Regex("""(?:^|[/_])(act\d+(?:side|mini|d\d+)|rogue_\d+)(?=[/_.]|$)""")
+
+/** Use game labels only where the file identifies the resource. Keep unlabelled stems intact. */
+@Composable
+fun resourceName(logical: String, delta: List<Long>? = null): String {
+    val amr = LocalAmr.current
+    val catalog = amr.resources
+    val original = resourceStem(logical)
+    val stem = original.lowercase()
+    val path = logical.lowercase()
+    val type = ContentTypes.classify(path)
+    if (type == ContentTypes.STORY) {
+        val op = catalog.portraitOwner(stem)?.let { amr.operator(it) }
+        val name = op?.let { operatorName(it) } ?: StoryPortraits.npcNames[StoryPortraits.identity(stem)] ?: return original
+        val variant = stem.substringAfterLast('_').toIntOrNull()
+        val suffix = when {
+            "_summer" in stem -> stringResource(R.string.resource_summer)
+            stem.startsWith("avgnew_") -> stringResource(R.string.resource_new_portrait)
+            else -> null
+        }
+        return listOfNotNull(name, suffix, variant?.toString()).joinToString(" · ")
+    }
+    if (type == ContentTypes.CG) {
+        val ids = catalog.pictureStories(stem, delta)
+        if (ids.isEmpty()) return original
+        val title = ids.singleOrNull()?.let { catalog.titles[it] }
+        val number = cgNumber.matchEntire(stem)?.groupValues?.get(1)
+        val album = rogueAlbum.matchEntire(stem)?.groupValues?.get(1)?.toIntOrNull()
+        return when {
+            number != null -> stringResource(R.string.resource_cg, number.replace("_", "-"))
+            album != null -> stringResource(R.string.resource_album) + " " + (album + 1)
+            stem in catalog.albums -> stringResource(R.string.resource_album) + " · " +
+                (title ?: stringResource(R.string.story_shared_count, ids.size))
+            else -> original
+        }
+    }
+    if (type == ContentTypes.CHIBI || type == ContentTypes.AVATAR || type == ContentTypes.VOICE) {
+        val operator = LogicalPath.characterIds(stem).singleOrNull()?.let { amr.operator(it) }
+        if (operator != null) return operatorName(operator)
+    }
+    val event = activity.find(path)?.groupValues?.get(1)?.let { catalog.titles[it] }
+    return when (type) {
+        ContentTypes.HOME -> when {
+            stem == "common" && "/hometheme/" in path -> stringResource(R.string.resource_theme_common)
+            stem == "common" -> stringResource(R.string.resource_background_common)
+            "/hometheme/" in path -> catalog.themes[stem]
+            else -> catalog.backgrounds[stem]
+        }
+        ContentTypes.NAMECARD -> catalog.cards[stem]
+        ContentTypes.ENEMY -> catalog.enemies[stem]
+        ContentTypes.MUSIC -> {
+            val bank = stem.removeSuffix("_intro").removeSuffix("_loop")
+            val track = catalog.music[bank]
+            val scene = when (bank) {
+                "m_sys_title" -> stringResource(R.string.resource_login)
+                "m_sys_void" -> stringResource(R.string.resource_home)
+                "m_sys_science" -> stringResource(R.string.resource_base)
+                else -> event
+            }
+            val part = when {
+                stem.endsWith("_intro") -> stringResource(R.string.resource_intro)
+                stem.endsWith("_loop") -> stringResource(R.string.resource_loop)
+                else -> null
+            }
+            if (scene == null && track == null) null else listOfNotNull(scene, track ?: original.takeIf { event != null }, part).joinToString(" · ")
+        }
+        ContentTypes.UI, ContentTypes.OTHER -> event?.let { if (it == catalog.titles[stem]) it else "$it · $original" }
+        else -> null
+    }?.takeIf { it.isNotBlank() } ?: original
+}

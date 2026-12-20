@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.catalog.CharacterCatalog
+import org.qaqrevival.amr.core.AppJson
 import org.qaqrevival.amr.core.Hashes
 import org.qaqrevival.amr.core.OperationLog
 import org.qaqrevival.amr.core.newId
@@ -430,6 +431,78 @@ class ModImporter(
         return if (start >= 0 && relative.endsWith(".ab", true)) segments.drop(start).joinToString("/").lowercase() else summary?.logicalName
     }
 
+    /** Inspect a newly imported or refreshed file without applying it to the game. */
+    private suspend fun inspectFile(
+        path: String, name: String, origin: String, logical: String?, bytes: ByteArray, sha1: String,
+        bundle: BundleFile?, summary: BundleSummary?, game: GameSession?, warnings: MutableCollection<ModWarning>,
+        noop: Boolean = false, previous: ModFile? = null,
+    ): ModFile {
+        val md5 = Hashes.md5(bytes)
+        if (summary != null && summary.targetPlatform != 0 && summary.targetPlatform != BundleSummary.PLATFORM_ANDROID) {
+            warnings += ModWarning(ModWarning.PLATFORM, name, BundleSummary.platformName(summary.targetPlatform))
+        }
+        if (logical == null) warnings += ModWarning(ModWarning.UNRESOLVED, name)
+        var delta: List<Long>? = null
+        var deltaVersion: String? = null
+        var replaced = 0
+        var added = 0
+        var identical = 0
+        if (previous != null && previous.delta != null && previous.sha1 == sha1 && previous.logical == logical) {
+            // A delta is based on the original at import. Keep it across game upgrades.
+            delta = previous.delta
+            deltaVersion = previous.deltaVersion
+            replaced = previous.replaced
+            added = previous.added
+            identical = previous.identical
+            if (delta.isEmpty()) warnings += ModWarning(ModWarning.NO_CHANGE, name)
+        } else if (noop) {
+            // The game's own file, imported at the user's wish: known to change nothing.
+            delta = emptyList()
+            deltaVersion = game?.index?.versionId
+        } else if (game != null && logical != null && bundle != null) {
+            runCatching {
+                val info = game.index.resolve(logical) ?: return@runCatching
+                val current = game.fs.md5(game.paths.bundle(info.stored))
+                if (current == md5) {
+                    warnings += ModWarning(ModWarning.SAME_AS_GAME, name)
+                    return@runCatching
+                }
+                // Measure against the unmodified original; skip when none can be trusted.
+                val original = engine.pristineOriginal(game, info) ?: return@runCatching
+                val result = BundleMerger.delta(BundleFile.read(original), bundle)
+                if (result.matchedFile) {
+                    delta = result.delta.sorted()
+                    deltaVersion = game.index.versionId
+                    replaced = result.replaced
+                    added = result.added
+                    identical = result.identical
+                    if (result.delta.isEmpty()) warnings += ModWarning(ModWarning.NO_CHANGE, name)
+                } else {
+                    warnings += ModWarning(ModWarning.FILE_MISMATCH, name)
+                }
+            }.onFailure { log.warn(t(R.string.import_compare_failed, name, it.message ?: "")) }
+        }
+        val type = ContentTypes.classify(logical)
+        return ModFile(
+            path = path,
+            logical = logical,
+            kind = if (bundle == null) FileKind.RAW else FileKind.BUNDLE,
+            size = bytes.size.toLong(),
+            sha1 = sha1,
+            md5 = md5,
+            assetBundleName = summary?.assetBundleName,
+            platform = summary?.targetPlatform ?: 0,
+            unityVersion = summary?.unityVersion.orEmpty(),
+            delta = delta,
+            deltaVersion = deltaVersion,
+            replaced = replaced,
+            added = added,
+            identical = identical,
+            contents = listOf(type),
+            origin = origin,
+        )
+    }
+
     private suspend fun save(
         unit: Staged,
         found: Found,
@@ -448,67 +521,13 @@ class ModImporter(
         val id = newId()
         val dir = library.dir(id)
         try {
-            val md5 = Hashes.md5(bytes)
             val path = logical ?: "unresolved/${sha1.take(8)}_${found.file.name}"
             val target = File(dir, "files/$path")
             target.parentFile?.mkdirs()
             found.file.copyTo(target, overwrite = true)
             val warnings = LinkedHashSet<ModWarning>()
-            if (summary != null && summary.targetPlatform != 0 && summary.targetPlatform != BundleSummary.PLATFORM_ANDROID) {
-                warnings += ModWarning(ModWarning.PLATFORM, found.file.name, BundleSummary.platformName(summary.targetPlatform))
-            }
-            if (logical == null) warnings += ModWarning(ModWarning.UNRESOLVED, found.file.name)
-            var delta: List<Long>? = null
-            var deltaVersion: String? = null
-            var replaced = 0
-            var added = 0
-            var identical = 0
-            if (noop) {
-                // The game's own file, imported at the user's wish: known to change nothing.
-                delta = emptyList()
-                deltaVersion = game?.index?.versionId
-            } else if (game != null && logical != null && bundle != null) {
-                runCatching {
-                    val info = game.index.resolve(logical) ?: return@runCatching
-                    val current = game.fs.md5(game.paths.bundle(info.stored))
-                    if (current == md5) {
-                        warnings += ModWarning(ModWarning.SAME_AS_GAME, found.file.name)
-                        return@runCatching
-                    }
-                    // Measure against the unmodified original; skip when none can be trusted.
-                    val original = engine.pristineOriginal(game, info) ?: return@runCatching
-                    val result = BundleMerger.delta(BundleFile.read(original), bundle)
-                    if (result.matchedFile) {
-                        delta = result.delta.sorted()
-                        deltaVersion = game.index.versionId
-                        replaced = result.replaced
-                        added = result.added
-                        identical = result.identical
-                        if (result.delta.isEmpty()) warnings += ModWarning(ModWarning.NO_CHANGE, found.file.name)
-                    } else {
-                        warnings += ModWarning(ModWarning.FILE_MISMATCH, found.file.name)
-                    }
-                }.onFailure { log.warn(t(R.string.import_compare_failed, found.file.name, it.message ?: "")) }
-            }
+            val file = inspectFile(path, found.file.name, found.relative, logical, bytes, sha1, bundle, summary, game, warnings, noop)
             val type = ContentTypes.classify(logical)
-            val file = ModFile(
-                path = path,
-                logical = logical,
-                kind = if (bundle == null) FileKind.RAW else FileKind.BUNDLE,
-                size = bytes.size.toLong(),
-                sha1 = sha1,
-                md5 = md5,
-                assetBundleName = summary?.assetBundleName,
-                platform = summary?.targetPlatform ?: 0,
-                unityVersion = summary?.unityVersion.orEmpty(),
-                delta = delta,
-                deltaVersion = deltaVersion,
-                replaced = replaced,
-                added = added,
-                identical = identical,
-                contents = listOf(type),
-                origin = found.relative,
-            )
 
             val previewDir = File(dir, "previews").apply { mkdirs() }
             val previews = ArrayList<String>()
@@ -551,37 +570,30 @@ class ModImporter(
      * inside (an avatar hub) belongs to no one. [summary] is only asked for when the path is silent.
      */
     private fun operatorsOf(logical: String?, summary: () -> BundleSummary?): List<String> {
+        if (logical != null && ContentTypes.classify(logical) == ContentTypes.STORY) {
+            return listOfNotNull(catalog.resources.portraitOwner(logical)?.let { catalog.operator(it)?.id })
+        }
         val named = logical?.let { LogicalPath.characterIds(it) }.orEmpty()
         val ids = named.ifEmpty { summary()?.characterIds.orEmpty().takeIf { it.size <= SHARED_LIMIT }.orEmpty() }
         return ids.mapNotNull { catalog.operator(it)?.id }.distinct()
-    }
-
-    /**
-     * Reconciles stored operator IDs and game paths with the current catalog, including forms.
-     * Unknown stored associations are retained; only changed records are written.
-     */
-    suspend fun assignOperators() = withContext(Dispatchers.IO) {
-        for (mod in library.mods.value) {
-            val stored = mod.info.characters.map { catalog.operator(it)?.id ?: it }
-            val named = mod.info.files.flatMap { file -> file.logical?.let { operatorsOf(it) { null } }.orEmpty() }
-            val found = (stored + named).distinct()
-            if (found != mod.info.characters) library.update(mod.id) { it.copy(characters = found) }
-        }
     }
 
     /** Only a bundle made for one outfit (animated artwork) names it; `skinpack/` holds them all. */
     private fun skinsOf(logical: String?): List<String> = logical?.let { catalog.skinsIn(listOf(it)) }.orEmpty().toList()
 
     /** Renders up to [limit] textures of [bundle] into [dir]; returns the file names. */
-    private fun renderPreviews(bundle: BundleFile, dir: File, limit: Int): List<String> {
+    private fun renderPreviews(bundle: BundleFile, dir: File, limit: Int, prefix: String = "render${PREVIEW_VERSION}"): List<String> {
         dir.mkdirs()
         val names = ArrayList<String>()
         runCatching {
             PreviewRenderer.render(bundle, limit, media).forEachIndexed { i, bitmap ->
-                val out = File(dir, "render${PREVIEW_VERSION}_$i.webp")
-                out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
-                bitmap.recycle()
-                names += out.name
+                val out = File(dir, "${prefix}_$i.webp")
+                try {
+                    out.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it)) }
+                    names += out.name
+                } finally {
+                    bitmap.recycle()
+                }
             }
         }.onFailure { log.warn(t(R.string.import_preview_failed, it.message ?: "")) }
         return names
@@ -677,16 +689,93 @@ class ModImporter(
     }
 
     private fun savePreview(source: File, target: File): File? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(source.path, bounds)
-        if (bounds.outWidth <= 0) return@runCatching null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
-        val bitmap = BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
-        target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
-        bitmap.recycle()
+        writePreview(target) { source.inputStream() }
         target
     }.getOrNull()
+
+    private fun writePreview(target: File, open: () -> java.io.InputStream) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        open().use { BitmapFactory.decodeStream(it, null, bounds) }
+        check(bounds.outWidth > 0 && bounds.outHeight > 0) { t(R.string.preview_invalid) }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+        val bitmap = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+            ?: error(t(R.string.preview_invalid))
+        try {
+            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it)) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /** The editor holds document URIs until Save. Only app-owned file names reach mod.json. */
+    suspend fun edit(id: String, name: String, description: String, previews: List<String>) = withContext(Dispatchers.IO) {
+        val old = library.get(id)?.info ?: error(t(R.string.mod_deleted))
+        val created = mutableListOf<File>()
+        try {
+            val names = previews.map { source ->
+                if (source in old.previews) return@map source
+                val uri = Uri.parse(source)
+                require(uri.scheme == "content") { t(R.string.preview_invalid) }
+                val target = library.previewOf(id, "custom_${newId()}.webp")
+                target.parentFile?.mkdirs()
+                created += target
+                writePreview(target) { context.contentResolver.openInputStream(uri) ?: error(t(R.string.preview_invalid)) }
+                target.name
+            }
+            library.commitPreviews(old, old.copy(
+                name = name.trim().ifEmpty { old.name }, description = description.trim().take(4000),
+                previews = names, previewVersion = if (names == old.previews) old.previewVersion else PREVIEW_VERSION,
+            ))
+        } finally {
+            val saved = library.get(id)?.info?.previews.orEmpty()
+            created.filterNot { it.name in saved }.forEach { it.delete() }
+        }
+    }
+
+    /** Inspect the installed copy, without reimporting it or changing its switch or priority. */
+    suspend fun refreshMod(id: String, game: GameSession?): Boolean = withContext(Dispatchers.IO) {
+        val previous = library.get(id)?.info ?: error(t(R.string.mod_deleted))
+        val dir = library.dir(id)
+        val disk = AppJson.decodeFromString(ModInfo.serializer(), File(dir, "mod.json").readText())
+        check(disk.id == id && disk.files.map { it.path } == previous.files.map { it.path })
+        val generated = mutableListOf<String>()
+        val owners = linkedSetOf<String>()
+        val skins = linkedSetOf<String>()
+        val warnings = mutableListOf<ModWarning>()
+        try {
+            val files = disk.files.map { file ->
+                val source = library.fileOf(id, file)
+                val bytes = source.readBytes()
+                val bundle = if (file.kind == FileKind.BUNDLE || BundleFile.isUnityFs(bytes)) BundleFile.read(bytes) else null
+                val summary = bundle?.let(BundleInspector::summarize)
+                val logical = resolveLogical(file.origin.ifEmpty { file.path }, summary, game) ?: file.logical
+                val sha1 = Hashes.sha1(bytes)
+                owners += operatorsOf(logical) { summary }
+                skins += skinsOf(logical)
+                val refreshed = inspectFile(
+                    file.path, source.name, file.origin, logical, bytes, sha1, bundle, summary, game, warnings, previous = file,
+                )
+                if (bundle != null && generated.isEmpty()) {
+                    generated += renderPreviews(bundle, File(dir, "previews"), 2, "render${PREVIEW_VERSION}_${newId()}")
+                }
+                refreshed
+            }
+            val kept = disk.previews.filter { name ->
+                File(name).name == name && library.previewOf(id, name).isFile && (generated.isEmpty() || !name.startsWith("render"))
+            }
+            val fingerprint = files.singleOrNull()?.let { Hashes.sha256("${it.logical ?: it.origin}|${it.sha1}") } ?: disk.fingerprint
+            library.commitPreviews(previous, disk.copy(
+                files = files, tags = ContentTypes.of(files), characters = owners.toList(), skins = skins.toList(),
+                warnings = warnings, fingerprint = fingerprint, previews = kept + generated,
+                previewVersion = if (generated.isNotEmpty()) PREVIEW_VERSION else disk.previewVersion,
+            ))
+            generated.isNotEmpty()
+        } finally {
+            val saved = library.get(id)?.info?.previews.orEmpty()
+            generated.filterNot { it in saved }.forEach { library.previewOf(id, it).delete() }
+        }
+    }
 
     /** Generated pictures affected by renderer fixes; supplied pictures are left intact. */
     fun previewsToRedraw(): List<ModInfo> = library.mods.value.map { it.info }.filter(::needsPreviewRedraw)
@@ -706,7 +795,10 @@ class ModImporter(
             } else {
                 emptyList()
             }
-            if (library.get(info.id) == null) return@forEachIndexed
+            if (library.get(info.id)?.info != info) {
+                pictures.forEach { it.recycle() }
+                return@forEachIndexed
+            }
             // A failed render has not upgraded the stored picture; keep it eligible for retry.
             if (pictures.isEmpty()) return@forEachIndexed
             val names = run {
@@ -720,9 +812,12 @@ class ModImporter(
                     out.name
                 }
             }
-            library.update(info.id) { it.copy(previews = names, previewVersion = PREVIEW_VERSION) }
+            library.update(info.id) { current ->
+                if (current.previews == info.previews) current.copy(previews = names, previewVersion = PREVIEW_VERSION) else current
+            }
+            val saved = library.get(info.id)?.info?.previews.orEmpty()
             File(library.dir(info.id), "previews").listFiles()
-                ?.filter { it.name.startsWith("render") && it.name !in names }?.forEach { it.delete() }
+                ?.filter { it.name.startsWith("render") && it.name !in saved }?.forEach { it.delete() }
         }
         progress.update("", mods.size, mods.size)
     }

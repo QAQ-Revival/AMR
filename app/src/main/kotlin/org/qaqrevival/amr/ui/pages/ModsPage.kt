@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.LocalStoryActions
+import org.qaqrevival.amr.ui.storyIds
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.ui.AmrButton
@@ -96,6 +98,7 @@ private sealed interface ModRow {
 
 @Composable
 fun ModsPage() {
+    val storyActions = LocalStoryActions.current
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val chrome = LocalMainChrome.current
@@ -175,7 +178,7 @@ fun ModsPage() {
                     selected.add(mod.id)
                 }
             },
-            onToggle = { amr.setEnabled(listOf(mod.id), it) },
+            onToggle = { storyActions.setEnabled(listOf(mod.id), it) },
             selected = if (selecting) ticked else null,
             onLongPress = {
                 if (!selecting) {
@@ -193,7 +196,8 @@ fun ModsPage() {
         val found = mods.filter { mod ->
             mod.info.name.lowercase().contains(q) || mod.info.author.lowercase().contains(q) ||
                 mod.info.characters.any { it in names || it.contains(q) } ||
-                mod.info.files.any { it.logical?.contains(q) == true }
+                mod.info.files.any { it.logical?.contains(q, ignoreCase = true) == true } ||
+                amr.resources.storyIds(mod.info).any { amr.resources.titles[it]?.contains(q, ignoreCase = true) == true }
         }
         if (found.isEmpty()) item("empty") { EmptyState(title = stringResource(R.string.mods_empty_filtered), icon = MiuixIcons.Symbol.Backup) }
         items(found, key = { it.id }) { Entry(it, ModCardStyle.FULL) }
@@ -246,11 +250,11 @@ fun ModsPage() {
                             selected.addAll(next)
                         }
                         ToolbarAction(MiuixIcons.Symbol.Ok, stringResource(R.string.action_enable), enabled = chosen.isNotEmpty()) {
-                            amr.setEnabled(chosen, true)
+                            storyActions.setEnabled(chosen, true)
                             stopSelecting()
                         }
                         ToolbarAction(MiuixIcons.Symbol.Prohibit, stringResource(R.string.action_disable), enabled = chosen.isNotEmpty()) {
-                            amr.setEnabled(chosen, false)
+                            storyActions.setEnabled(chosen, false)
                             stopSelecting()
                         }
                         ToolbarAction(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), enabled = chosen.isNotEmpty(), tint = AmrColors.Danger) {

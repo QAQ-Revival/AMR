@@ -43,10 +43,11 @@ data class Operator(
     val profession: String = "",
     val branch: String = "",
     val skins: List<Skin> = emptyList(),
+    val forms: List<String> = emptyList(),
 ) {
     /** Forms share one catalog entry, but keep their own IDs in game bundles (e.g. Amiya). */
     val resourceIds: Set<String>
-        get() = setOf(id.lowercase()) + skins.flatMap { LogicalPath.characterIds(it.id) }
+        get() = setOf(id.lowercase()) + forms + skins.flatMap { LogicalPath.characterIds(it.id) }
 
     companion object {
         val PROFESSIONS = listOf("PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL")

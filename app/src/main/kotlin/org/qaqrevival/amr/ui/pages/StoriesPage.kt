@@ -1,0 +1,231 @@
+package org.qaqrevival.amr.ui.pages
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.ui.AmrColors
+import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.Category
+import org.qaqrevival.amr.catalog.StoryPortraits
+import org.qaqrevival.amr.ui.EmptyState
+import org.qaqrevival.amr.ui.LocalAmr
+import org.qaqrevival.amr.ui.LocalNavigator
+import org.qaqrevival.amr.ui.LocalStoryActions
+import org.qaqrevival.amr.ui.ModCard
+import org.qaqrevival.amr.ui.ModCardStyle
+import org.qaqrevival.amr.ui.ModThumbnail
+import org.qaqrevival.amr.ui.PageScaffold
+import org.qaqrevival.amr.ui.PageSearch
+import org.qaqrevival.amr.ui.PageSwitch
+import org.qaqrevival.amr.ui.PageTabs
+import org.qaqrevival.amr.ui.Route
+import org.qaqrevival.amr.ui.StoryGroup
+import org.qaqrevival.amr.ui.StoryKind
+import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.ui.hasConflict
+import org.qaqrevival.amr.ui.statusOf
+import org.qaqrevival.amr.ui.storyGroups
+import org.qaqrevival.amr.ui.storyTitle
+import org.qaqrevival.amr.ui.resourceName
+import org.qaqrevival.amr.ui.subjectsOf
+import org.qaqrevival.amr.ui.viewer.ModdedAction
+import org.qaqrevival.amr.ui.viewer.ModdedSheet
+import org.qaqrevival.amr.ui.viewer.rememberModded
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Backup
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
+
+@Composable
+private fun rememberStories(): List<StoryGroup> {
+    val amr = LocalAmr.current
+    val mods by amr.mods.collectAsState()
+    return remember(mods, amr.resources) { storyGroups(subjectsOf(mods, Category.STORY), amr.resources) }
+}
+
+@Composable
+fun StoriesPage(switch: PageSwitch?) {
+    val all = rememberStories()
+    val count = remember(all) { all.flatMap { it.mods }.distinctBy { it.id }.size }
+    var filter by rememberSaveable { mutableStateOf(SubjectFilter.ALL) }
+    var kind by rememberSaveable { mutableStateOf<StoryKind?>(null) }
+    val kinds = all.map { it.kind }.distinct()
+    val current = kind?.takeIf { it in kinds }
+    val visible = all.filter {
+        (current == null || it.kind == current) && when (filter) {
+            SubjectFilter.ALL -> true
+            SubjectFilter.ENABLED -> it.enabled > 0
+            SubjectFilter.STACKED -> it.stacked
+        }
+    }
+    val amr = LocalAmr.current
+    val operators by amr.operators.collectAsState()
+    val searchText = remember(all, operators, amr.resources) {
+        all.associate { group ->
+            group.id to buildString {
+                appendLine(amr.resources.titles[group.id].orEmpty())
+                appendLine(group.id)
+                for (file in group.files) {
+                    appendLine(file.key)
+                    if (file.type == ContentTypes.STORY) {
+                        val stem = file.key.substringAfterLast('/').substringBefore('.')
+                        StoryPortraits.npcNames[StoryPortraits.identity(stem)]?.let { appendLine(it) }
+                    }
+                    for (mod in file.mods) {
+                        appendLine(mod.info.name)
+                        for (id in mod.info.characters) amr.operator(id)?.let { appendLine(it.name); appendLine(it.en) }
+                    }
+                }
+            }
+        }
+    }
+    PageScaffold(
+        title = stringResource(R.string.category_story),
+        subtitle = stringResource(R.string.stories_subtitle, all.size, count),
+        main = true,
+        startAlignedTitle = true,
+        scrollKey = filter to current,
+        switch = switch,
+        search = PageSearch(stringResource(R.string.stories_search)) { query ->
+            val q = query.trim()
+            if (q.isEmpty()) return@PageSearch
+            val found = all.filter { searchText.getValue(it.id).contains(q, ignoreCase = true) }
+            if (found.isEmpty()) item { EmptyState(stringResource(R.string.subjects_search_empty), icon = MiuixIcons.Symbol.Backup) }
+            items(found, key = { it.id }) { StoryRow(it) }
+        },
+        pinned = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                PageTabs(SubjectFilter.entries.map { stringResource(it.label) }, filter.ordinal, { filter = SubjectFilter.entries[it] })
+                if (kinds.size > 1) PageTabs(
+                    listOf(stringResource(R.string.filter_all_types)) + kinds.map { stringResource(it.label) },
+                    kinds.indexOfFirst { it == current } + 1, { kind = kinds.getOrNull(it - 1) }, neutral = true,
+                )
+            }
+        },
+    ) { padding, modifier ->
+        LazyColumn(modifier = modifier, contentPadding = padding) {
+            if (visible.isEmpty()) item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
+            for ((section, groups) in visible.groupBy { it.kind }) {
+                if (current == null) item("section:$section") { SmallTitle(stringResource(section.label)) }
+                items(groups, key = { it.id }) { StoryRow(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryRow(group: StoryGroup) {
+    val navigator = LocalNavigator.current
+    val lead = group.types[ContentTypes.CG]?.firstOrNull() ?: group.mods.first()
+    Card(
+        modifier = Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = 8.dp).fillMaxWidth(),
+        pressFeedbackType = PressFeedbackType.Sink,
+        onClick = { navigator.push(Route.Story(group.id)) },
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ModThumbnail(lead, Modifier.size(52.dp), corner = 10.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(storyTitle(group.id), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    group.types.forEach { (type, mods) ->
+                        val label = if (type == ContentTypes.CG) R.string.story_cg_count else R.string.story_portrait_count
+                        Tag(stringResource(label, mods.size))
+                    }
+                    if (group.stacked) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
+                    else if (group.enabled > 0) Tag(stringResource(R.string.subject_enabled, group.enabled), color = AmrColors.Success)
+                }
+            }
+        }
+    }
+}
+
+/** Like an operator, one story exposes its mods directly. Shared files keep the same mod ID. */
+@Composable
+fun StoryPage(id: String) {
+    val amr = LocalAmr.current
+    val navigator = LocalNavigator.current
+    val actions = LocalStoryActions.current
+    val showMenu = rememberModMenu()
+    val applied by amr.applied.collectAsState()
+    val update by amr.update.collectAsState()
+    val group = rememberStories().firstOrNull { it.id == id }
+    val types = group?.types.orEmpty()
+    var filter by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    val current = filter?.takeIf { it in types }
+    val modded = rememberModded(group?.files.orEmpty().mapNotNull { it.logical })
+    var managing by remember(id) { mutableStateOf(false) }
+    val count = group?.mods?.size ?: 0
+    PageScaffold(
+        title = storyTitle(id),
+        subtitle = pluralStringResource(R.plurals.operator_mods, count, count),
+        onBack = { navigator.pop() },
+        actions = { if (modded.isNotEmpty()) ModdedAction(modded) { managing = true } },
+        pinned = {
+            if (types.size > 1) PageTabs(
+                listOf(stringResource(R.string.filter_all)) + types.map { (type, mods) ->
+                    stringResource(R.string.group_count, stringResource(ContentTypes.label(type)), mods.size)
+                },
+                types.keys.indexOfFirst { it == current } + 1,
+                { filter = types.keys.elementAtOrNull(it - 1) },
+                Modifier.padding(bottom = 8.dp),
+            )
+        },
+        scrollKey = current,
+    ) { padding, modifier ->
+        LazyColumn(modifier = modifier, contentPadding = padding) {
+            if (group == null) {
+                item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
+                return@LazyColumn
+            }
+            for ((type, list) in types) {
+                if (current != null && current != type) continue
+                item("header:$type") { SmallTitle(stringResource(R.string.group_count, stringResource(ContentTypes.label(type)), list.size)) }
+                items(list, key = { "$type:${it.id}" }) { mod ->
+                    val files = group.files.filter { it.type == type && mod in it.mods }
+                    val logical = files.singleOrNull()?.logical
+                    val target = if (logical != null) {
+                        resourceName(logical, mod.info.files.firstOrNull { it.logical.equals(logical, true) }?.delta)
+                    } else stringResource(R.string.mod_files, files.size)
+                    ModCard(
+                        mod = mod, style = ModCardStyle.IN_TYPE, target = target,
+                        status = statusOf(mod, applied, update), conflict = hasConflict(mod, applied),
+                        onClick = { navigator.push(Route.Mod(mod.id)) },
+                        onLongPress = { showMenu(mod.id) },
+                        onToggle = { actions.setEnabled(listOf(mod.id), it) },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+    ModdedSheet(managing, modded) { managing = false }
+}

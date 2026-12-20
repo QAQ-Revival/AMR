@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.catalog.Operator
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.ui.AmrColors
@@ -63,6 +64,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun OperatorPage(id: String) {
+    val storyActions = LocalStoryActions.current
+    val showMenu = rememberModMenu()
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val operators by amr.operators.collectAsState()
@@ -154,7 +157,8 @@ fun OperatorPage(id: String) {
                         conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
                         style = ModCardStyle.IN_TYPE,
                         onClick = { navigator.push(Route.Mod(mod.id)) },
-                        onToggle = { amr.setEnabled(listOf(mod.id), it) },
+                        onLongPress = { showMenu(mod.id) },
+                        onToggle = { storyActions.setEnabled(listOf(mod.id), it) },
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
@@ -165,7 +169,7 @@ fun OperatorPage(id: String) {
 
 @Composable
 private fun OperatorHeader(operator: Operator, mods: Int, hidden: Boolean, online: Boolean) {
-    Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
+    Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
         Row(Modifier.padding(AmrDimens.Card), verticalAlignment = Alignment.CenterVertically) {
             OperatorAvatar(operator.id, operator.name, 64.dp, online)
             Spacer(Modifier.width(14.dp))

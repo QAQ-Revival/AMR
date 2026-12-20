@@ -215,6 +215,21 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     // ---- library ---------------------------------------------------------------------------
 
+    fun refreshMod(id: String) {
+        scope.launch {
+            val title = t(R.string.mod_refresh)
+            runCatching {
+                exclusive(title) {
+                    val session = runCatching { graph.games.session(askPermission = false) }.getOrNull()
+                    graph.importer.refreshMod(id, session)
+                }
+            }.onSuccess { rendered ->
+                checkForUpdates()
+                emit(OperationResult(title, t(if (rendered) R.string.mod_refreshed else R.string.mod_refreshed_no_image), true))
+            }.onFailure { failure(title, it) }
+        }
+    }
+
     fun delete(ids: Collection<String>) {
         scope.launch {
             val title = t(R.string.op_delete)

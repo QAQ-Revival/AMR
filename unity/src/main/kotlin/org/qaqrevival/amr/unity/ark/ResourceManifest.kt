@@ -46,7 +46,7 @@ class ResourceManifest(
     companion object {
         private const val SIGNATURE_SIZE = 128
 
-        fun parse(bytes: ByteArray): ResourceManifest {
+        fun parse(bytes: ByteArray, includeBundle: (String) -> Boolean = { true }): ResourceManifest {
             if (bytes.size <= SIGNATURE_SIZE + 8) throw UnityFormatException("Manifest too small")
             val buf = ByteBuffer.wrap(bytes, SIGNATURE_SIZE, bytes.size - SIGNATURE_SIZE).slice().order(ByteOrder.LITTLE_ENDIAN)
             val root = buf.getInt(0)
@@ -64,13 +64,13 @@ class ResourceManifest(
                 if (length < 0 || p + 4 + length > buf.limit()) throw UnityFormatException("Bad manifest string")
                 return String(bytes, SIGNATURE_SIZE + p + 4, length, Charsets.UTF_8)
             }
-            fun tables(table: Int, slot: Int): List<Int> {
+            fun tables(table: Int, slot: Int): Sequence<Int> {
                 val o = field(table, slot)
-                if (o == 0) return emptyList()
+                if (o == 0) return emptySequence()
                 val vector = table + o + buf.getInt(table + o)
                 val count = buf.getInt(vector)
                 if (count < 0 || count > 10_000_000) throw UnityFormatException("Bad manifest vector")
-                return List(count) { i ->
+                return (0 until count).asSequence().map { i ->
                     val q = vector + 4 + 4 * i
                     q + buf.getInt(q)
                 }
@@ -79,14 +79,15 @@ class ResourceManifest(
                 val o = field(table, slot)
                 return if (o == 0) 0 else buf.getInt(table + o)
             }
-            val bundleNames = tables(root, 1).map { string(it, 0).orEmpty() }
+            val bundleNames = tables(root, 1).map { string(it, 0).orEmpty() }.toList()
+            val selected = bundleNames.map { LogicalPath.of(it).lowercase().takeIf(includeBundle) }
             val assets = HashMap<String, MutableList<String>>()
             for (entry in tables(root, 2)) {
                 val index = int(entry, 1)
+                val bundle = selected.getOrNull(index) ?: continue
                 val path = string(entry, 3) ?: continue
-                val bundle = bundleNames.getOrNull(index) ?: continue
                 if (path.isEmpty() || bundle.isEmpty()) continue
-                assets.getOrPut(LogicalPath.of(bundle).lowercase()) { ArrayList() } += path
+                assets.getOrPut(bundle) { ArrayList() } += path
             }
             return ResourceManifest(bundleNames, assets)
         }

@@ -219,7 +219,10 @@ fun SettingsPage() {
                         title = stringResource(R.string.settings_catalog),
                         summary = when {
                             catalogBusy -> working
-                            else -> catalogNote ?: stringResource(R.string.settings_catalog_summary, operators.size, catalogDate.take(10))
+                            else -> catalogNote ?: stringResource(
+                                if (amr.resources.gameVersion == null) R.string.settings_catalog_fallback else R.string.settings_catalog_summary,
+                                operators.size, amr.resources.titles.size, catalogDate.take(10),
+                            )
                         },
                         enabled = !catalogBusy,
                         onClick = {

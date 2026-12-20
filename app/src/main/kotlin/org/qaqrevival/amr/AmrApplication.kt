@@ -24,9 +24,10 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
         Notifications.createChannels(this)
         graph.scope.launch {
             graph.catalog.load()
+            graph.deviceCatalog.prepare()
             graph.library.load()
+            launch { graph.deviceCatalog.observe() }
             graph.importer.cleanupStale()
-            graph.importer.assignOperators()
             graph.operations.upgradeLibrary()
             graph.operations.redrawPreviews()
         }

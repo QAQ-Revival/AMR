@@ -3,6 +3,7 @@ package org.qaqrevival.amr.ui.pages
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,20 +22,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -44,22 +45,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.FileKind
 import org.qaqrevival.amr.ui.viewer.FullscreenHost
 import org.qaqrevival.amr.ui.viewer.ContentPager
+import org.qaqrevival.amr.ui.viewer.ZoomState
+import org.qaqrevival.amr.ui.viewer.rememberOpenPreview
+import org.qaqrevival.amr.ui.viewer.zoomable
+import org.qaqrevival.amr.ui.viewer.zoomed
 import org.qaqrevival.amr.ui.viewer.ModPreview
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModInfo
 import org.qaqrevival.amr.ui.AmrButton
+import org.qaqrevival.amr.ui.Category
+import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
-import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.InfoRow
-import org.qaqrevival.amr.ui.AmrSheet
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModStatus
@@ -75,12 +81,13 @@ import org.qaqrevival.amr.ui.modKind
 import org.qaqrevival.amr.ui.modSubject
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.statusOf
+import org.qaqrevival.amr.ui.storyIds
+import org.qaqrevival.amr.ui.storyTitle
 import org.qaqrevival.amr.ui.conflictHighlight
 import org.qaqrevival.amr.ui.ConflictTags
 import org.qaqrevival.amr.ui.warningText
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -93,6 +100,7 @@ import java.util.Date
 
 @Composable
 fun ModPage(id: String) {
+    val storyActions = LocalStoryActions.current
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val mods by amr.mods.collectAsState()
@@ -100,7 +108,7 @@ fun ModPage(id: String) {
     val update by amr.update.collectAsState()
     val applied by amr.applied.collectAsState()
     val mod = mods.firstOrNull { it.id == id }
-    var editing by remember { mutableStateOf(false) }
+    var editing by rememberSaveable(id) { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
 
     if (mod == null) {
@@ -112,6 +120,7 @@ fun ModPage(id: String) {
         return
     }
     val info = mod.info
+    val stories = remember(info, amr.resources) { amr.resources.storyIds(info) }
     val status = statusOf(mod, applied, update)
     val conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied)
 
@@ -138,7 +147,7 @@ fun ModPage(id: String) {
                         Column(Modifier.fillMaxWidth().conflictHighlight(conflict)) {
                             SwitchPreference(
                                 checked = mod.enabled,
-                                onCheckedChange = { amr.setEnabled(listOf(id), it) },
+                                onCheckedChange = { storyActions.setEnabled(listOf(id), it) },
                                 title = stringResource(R.string.action_enable),
                                 summary = stringResource(status?.detail ?: R.string.mod_status_off),
                                 enabled = status != ModStatus.UNRESOLVED || mod.enabled,
@@ -179,6 +188,9 @@ fun ModPage(id: String) {
                         }
                     }
                 }
+                if (stories.isNotEmpty()) {
+                    item("stories") { StoryLinks(id, stories) }
+                }
                 item("info") {
                     Section(stringResource(R.string.mod_info)) {
                         Column(Modifier.padding(vertical = 5.dp)) {
@@ -201,7 +213,16 @@ fun ModPage(id: String) {
                 item("files") {
                     Section(stringResource(R.string.mod_files, info.files.size)) {
                         Column(Modifier.padding(vertical = 5.dp)) {
-                            info.files.forEach { file -> FileRow(mod, file, applied) }
+                            info.files.forEach { file ->
+                                FileRow(mod, file, applied)
+                                val path = file.logical
+                                if (path != null && ContentTypes.classify(path) in Category.STORY.types) {
+                                    ArrowPreference(
+                                        title = stringResource(R.string.viewer_game_open),
+                                        onClick = { navigator.push(Route.Viewer(ViewerTarget.bundle(path))) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -215,56 +236,44 @@ fun ModPage(id: String) {
             }
         }
     }
-    EditSheet(
-        show = editing,
-        info = info,
-        onDismiss = { editing = false },
-        onSave = { name, description ->
-            amr.edit(id, name, description)
-            editing = false
-        },
-    )
-    ConfirmDialog(
-        show = delete,
-        title = stringResource(R.string.mod_delete_title, info.name),
-        message = stringResource(if (mod.enabled) R.string.mod_delete_enabled else R.string.mod_delete_disabled),
-        confirm = stringResource(R.string.action_delete),
-        danger = true,
-        onDismiss = { delete = false },
-        onConfirm = {
-            navigator.pop()
-            amr.delete(listOf(id))
-        },
-    )
+    EditSheet(editing, info) { editing = false }
+    DeleteModDialog(delete, mod, onDismiss = { delete = false }, onDeleted = { navigator.pop() })
 }
 
-/** A mod's name and description, as the user wants them shown; a sheet, since the description runs to many lines. */
+/** Short lists are fully visible. Longer ones expand inline without leaving this mod. */
 @Composable
-private fun EditSheet(show: Boolean, info: ModInfo, onDismiss: () -> Unit, onSave: (name: String, description: String) -> Unit) {
-    val name = rememberTextFieldState(info.name)
-    val description = rememberTextFieldState(info.description)
-    LaunchedEffect(show) {
-        if (show) {
-            name.edit { replace(0, length, info.name) }
-            description.edit { replace(0, length, info.description) }
+private fun StoryLinks(modId: String, stories: List<String>) {
+    val navigator = LocalNavigator.current
+    var expanded by rememberSaveable(modId) { mutableStateOf(false) }
+    val folded = stories.size > 3 && !expanded
+    val surface = MiuixTheme.colorScheme.surfaceContainer
+    val title = if (stories.size == 1) stringResource(R.string.category_story)
+        else stringResource(R.string.group_count, stringResource(R.string.category_story), stories.size)
+    Section(title) {
+        Box(Modifier.fillMaxWidth()) {
+            Column {
+                for (id in if (folded) stories.take(3) else stories) {
+                    ArrowPreference(title = storyTitle(id), onClick = { navigator.push(Route.Story(id)) })
+                }
+            }
+            if (folded) {
+                Spacer(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(40.dp)
+                        .background(Brush.verticalGradient(listOf(surface.copy(alpha = 0f), surface))),
+                )
+            }
         }
-    }
-    AmrSheet(
-        show = show,
-        title = stringResource(R.string.mod_edit_title),
-        onDismissRequest = onDismiss,
-        confirm = stringResource(R.string.action_save),
-        confirmEnabled = name.text.isNotBlank(),
-        onConfirm = { onSave(name.text.toString(), description.text.toString()) },
-    ) {
-        Column(Modifier.padding(horizontal = AmrDimens.Page), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassTextField(state = name, label = stringResource(R.string.mod_name), lineLimits = TextFieldLineLimits.SingleLine, modifier = Modifier.fillMaxWidth())
-            GlassTextField(
-                state = description,
-                label = stringResource(R.string.mod_description),
-                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4, maxHeightInLines = 10),
-                modifier = Modifier.fillMaxWidth(),
-            )
+        if (stories.size > 3) {
+            Box(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded }.height(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (folded) stringResource(R.string.story_expand, stories.size) else stringResource(R.string.story_collapse),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
@@ -283,15 +292,18 @@ private fun Previews(mod: LibraryMod) {
         ContentPager(state = pager, pageSpacing = 10.dp, modifier = Modifier.fillMaxWidth().clip(shape), key = { previews[it] }) { page ->
             val name = previews[page]
             val height by animateDpAsState(minOf(width / (ratios[name] ?: 1.2f), limit), tween(180), label = "previewImageHeight")
+            val model = remember(mod.id, name) { amr.preview(mod.id, name) }
+            val zoom = remember(name) { ZoomState() }
+            val open = rememberOpenPreview { m -> AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit, modifier = m) }
             AsyncImage(
-                model = remember(mod.id, previews[page]) { amr.preview(mod.id, previews[page]) },
+                model = model,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 onSuccess = { state ->
                     val size = state.painter.intrinsicSize
                     if (size.isSpecified && size.height > 0f) ratios[name] = (size.width / size.height).coerceIn(0.8f, 1.78f)
                 },
-                modifier = Modifier.fillMaxWidth().height(height).background(MiuixTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth().height(height).background(MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom, open).zoomed(zoom),
             )
         }
         if (previews.size > 1) {

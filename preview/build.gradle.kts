@@ -83,7 +83,7 @@ kotlin {
 sourceSets.main {
     resources.srcDir(rootProject.layout.projectDirectory.dir("app/src/main/res"))
     resources.srcDir(rootProject.layout.projectDirectory.dir("app/src/main/assets"))
-    resources.include("values*/strings.xml", "catalog/operators.json")
+    resources.include("values*/strings.xml", "catalog/operators.json", "catalog/resources.json")
 }
 
 dependencies {

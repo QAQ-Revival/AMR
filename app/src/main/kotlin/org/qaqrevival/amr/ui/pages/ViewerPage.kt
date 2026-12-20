@@ -30,6 +30,7 @@ import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.viewer.FileContent
 import org.qaqrevival.amr.ui.viewer.ContentPager
 import org.qaqrevival.amr.ui.viewer.FullscreenHost
+import org.qaqrevival.amr.ui.viewer.hasVisualPreview
 import org.qaqrevival.amr.ui.viewer.ModdedAction
 import org.qaqrevival.amr.ui.viewer.ModdedSheet
 import org.qaqrevival.amr.ui.viewer.PreviewPage
@@ -78,7 +79,7 @@ fun ViewerPage(target: String) {
     val pages: List<PreviewPage>? = if (target.startsWith(ViewerTarget.GAME)) {
         rememberGamePages(list)
     } else {
-        list.map { file -> PreviewPage(file.key, fileTabLabel(file), setOfNotNull(sources[file.key])) { FileContent(file) } }
+        list.map { file -> PreviewPage(file.key, fileTabLabel(file), setOfNotNull(sources[file.key]), visual = file.hasVisualPreview) { FileContent(file) } }
     }
     val shown = pages.orEmpty()
     val modded = rememberModded(sources.values.filterNotNull())
@@ -135,7 +136,7 @@ fun ViewerPage(target: String) {
                     }
                 }
             } else {
-                ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false) { page ->
+                ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false, visual = shown.map { it.visual }) { page ->
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                         item(shown[page].key) { shown[page].content() }
                     }

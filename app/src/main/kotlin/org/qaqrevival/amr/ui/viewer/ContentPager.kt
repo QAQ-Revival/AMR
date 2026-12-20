@@ -29,8 +29,11 @@ fun ContentPager(
     key: (Int) -> Any = { it },
     pageSpacing: Dp = 0.dp,
     matchContentHeight: Boolean = true,
+    preload: Boolean = matchContentHeight,
+    visual: List<Boolean>? = null,
     content: @Composable (Int) -> Unit,
 ) {
+    val level = rememberPreviewLevel(state.pageCount, state, visual)
     val heights = remember { mutableStateMapOf<Any, Int>() }
     val frame = if (!matchContentHeight) modifier else modifier.clipToBounds().layout { measurable, constraints ->
         // Measuring against the interpolated height would shrink the pages themselves and
@@ -50,12 +53,12 @@ fun ContentPager(
         state = state,
         key = key,
         pageSpacing = pageSpacing,
-        beyondViewportPageCount = if (matchContentHeight) 1 else 0,
+        beyondViewportPageCount = if (preload) 1 else 0,
         verticalAlignment = Alignment.Top,
         modifier = frame,
     ) { page ->
         if (!matchContentHeight) {
-            content(page)
+            level.Page(page) { content(page) }
             return@HorizontalPager
         }
         val pageKey = key(page)
@@ -64,7 +67,7 @@ fun ContentPager(
             if (heights[pageKey] != placeable.height) heights[pageKey] = placeable.height
             layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
         }) {
-            content(page)
+            level.Page(page) { content(page) }
         }
     }
 }

@@ -28,10 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Category
+import org.qaqrevival.amr.ui.subjectSection
 import org.qaqrevival.amr.ui.categoryCount
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.LocalAmr
@@ -65,7 +67,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Tags
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
-private enum class SubjectFilter(@StringRes val label: Int) {
+internal enum class SubjectFilter(@StringRes val label: Int) {
     ALL(R.string.subject_filter_all),
     ENABLED(R.string.subject_filter_enabled),
     STACKED(R.string.subject_filter_stacked),
@@ -81,9 +83,9 @@ fun CategoriesPage() {
     val amr = LocalAmr.current
     val mods by amr.mods.collectAsState()
     val operators by amr.operators.collectAsState()
-    val counts = remember(mods, operators) {
+    val counts = remember(mods, operators, amr.resources) {
         val ids = operators.mapTo(HashSet()) { it.id }
-        Category.entries.associateWith { categoryCount(mods, it, ids) }
+        Category.entries.associateWith { categoryCount(mods, it, ids, amr.resources) }
     }
     var category by rememberSaveable { mutableStateOf(Category.OPERATORS) }
     val shown = remember(counts) { Category.entries.filter { it == Category.OPERATORS || counts.getValue(it).subjects > 0 } }
@@ -95,7 +97,12 @@ fun CategoriesPage() {
             stringResource(R.string.tab_categories),
             shown.map { c ->
                 val count = counts.getValue(c).let {
-                    stringResource(if (c == Category.OPERATORS) R.string.operators_category_subtitle else R.string.subjects_subtitle, it.subjects, it.mods)
+                    val label = when (c) {
+                        Category.OPERATORS -> R.string.operators_category_subtitle
+                        Category.STORY -> R.string.stories_subtitle
+                        else -> R.string.subjects_subtitle
+                    }
+                    stringResource(label, it.subjects, it.mods)
                 }
                 DropdownItem(text = stringResource(c.label), selected = c == current, summary = count, onClick = { category = c })
             },
@@ -105,7 +112,11 @@ fun CategoriesPage() {
     }
     // Each category starts at the top instead of inheriting another category's collapsed title.
     key(current) {
-        if (current == Category.OPERATORS) OperatorsPage(switch) else SubjectsPage(current, switch)
+        when (current) {
+            Category.OPERATORS -> OperatorsPage(switch)
+            Category.STORY -> StoriesPage(switch)
+            else -> SubjectsPage(current, switch)
+        }
     }
 }
 
@@ -147,8 +158,11 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (visible.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
-            items(visible, key = { it.key }) { subject ->
-                SubjectRow(subject, names[subject.key].orEmpty(), Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(subject.key)) }
+            for ((section, files) in visible.groupBy(::subjectSection)) {
+                item("section:$section") { SmallTitle(stringResource(section)) }
+                items(files, key = { it.key }) { subject ->
+                    SubjectRow(subject, names[subject.key].orEmpty(), Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(subject.key)) }
+                }
             }
         }
     }
@@ -187,6 +201,8 @@ private fun SubjectRow(subject: Subject, name: String, modifier: Modifier = Modi
  */
 @Composable
 fun SubjectPage(key: String) {
+    val storyActions = LocalStoryActions.current
+    val showMenu = rememberModMenu()
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val mods by amr.mods.collectAsState()
@@ -198,7 +214,7 @@ fun SubjectPage(key: String) {
     FullscreenHost {
         PageScaffold(
             title = subject?.let { subjectName(it) } ?: key.substringAfterLast('/'),
-            subtitle = subject?.logical.orEmpty(),
+            subtitle = subject?.let { stringResource(subjectSection(it)) }.orEmpty(),
             onBack = { navigator.pop() },
             actions = { if (modded.isNotEmpty()) ModdedAction(modded) { managing = true } },
         ) { padding, modifier ->
@@ -219,7 +235,8 @@ fun SubjectPage(key: String) {
                         conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
                         style = ModCardStyle.IN_TYPE,
                         onClick = { navigator.push(Route.Mod(mod.id)) },
-                        onToggle = { amr.setEnabled(listOf(mod.id), it) },
+                        onLongPress = { showMenu(mod.id) },
+                        onToggle = { storyActions.setEnabled(listOf(mod.id), it) },
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }

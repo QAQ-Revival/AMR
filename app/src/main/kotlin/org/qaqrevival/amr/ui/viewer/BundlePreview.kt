@@ -34,12 +34,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
@@ -169,7 +168,7 @@ fun <T> TabRow(items: List<T>, selected: T?, label: @Composable (T) -> String, o
 }
 
 @Composable
-private fun <T> ChipRow(items: List<T>, selected: T?, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
+internal fun <T> ChipRow(items: List<T>, selected: T?, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
     FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items.forEach { item ->
             InlineAction(label(item), { onSelect(item) }, tone = if (item == selected) ActionTone.Primary else ActionTone.Neutral)
@@ -195,12 +194,14 @@ fun ModPreview(mod: LibraryMod, placeholder: @Composable () -> Unit) {
     val own = remember(mod.info.previews) { mod.info.previews.filter { !it.startsWith("render") } }
     val pictures = if (own.isEmpty()) emptyList() else listOf(
         PreviewPage("pictures", stringResource(R.string.viewer_tab_pictures)) {
-            Column(Modifier.padding(vertical = 6.dp)) { own.forEach { OwnPicture(mod, it) } }
+            PreviewChoices(own.indices.map { stringResource(R.string.viewer_image_label, it + 1) }, Modifier.padding(vertical = 6.dp)) {
+                OwnPicture(mod, own[it])
+            }
         },
     )
     val list = files?.getOrNull().orEmpty()
     if (list.size > 1) {
-        PagesCard(list.map { file -> PreviewPage(file.key, fileTabLabel(file)) { FileContent(file) } } + pictures)
+        PagesCard(list.map { file -> PreviewPage(file.key, fileTabLabel(file), visual = file.hasVisualPreview) { FileContent(file) } } + pictures)
         return
     }
     val result = rememberViewerResult(list.firstOrNull())
@@ -237,7 +238,7 @@ fun PagesCard(pages: List<PreviewPage>) {
                 scope.launch { pager.animateScrollToPage(index) }
             }
         }
-        ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }) { page ->
+        ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }, visual = pages.map { it.visual }) { page ->
             pages[page].content()
         }
     }
@@ -271,13 +272,13 @@ fun GamePreview(logical: String, title: String? = null) {
 @Composable
 private fun OwnPicture(mod: LibraryMod, name: String) {
     val amr = LocalAmr.current
-    val open = LocalFullscreen.current
     val zoom = remember(name) { ZoomState() }
     val model = remember(mod.id, name) { amr.preview(mod.id, name) }
+    val open = rememberOpenPreview { m -> AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit, modifier = m) }
     Box(
         Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer)
-            .zoomable(zoom) { open { m -> AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit, modifier = m) } },
+            .zoomable(zoom, open),
     ) {
         AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().zoomed(zoom))
     }
@@ -321,9 +322,9 @@ fun fileTabLabel(file: ViewerFile): String {
             val skin = if (form != null) LocalAmr.current.skin(stem)?.takeUnless { it.isDefault }?.name?.takeIf { it.isNotEmpty() } else null
             listOfNotNull(form, language).joinToString(" ") + (skin?.let { " · $it" } ?: "")
         }
-        ContentTypes.STORY -> stringResource(R.string.content_story) + " " + stem.substringAfterLast('_')
+        ContentTypes.STORY, ContentTypes.CG -> org.qaqrevival.amr.ui.resourceName(file.title)
         ContentTypes.OTHER -> stem
-        else -> stringResource(ContentTypes.label(file.type)) + " · " + stem
+        else -> stringResource(ContentTypes.label(file.type)) + " · " + org.qaqrevival.amr.ui.resourceName(file.title)
     }
 }
 
@@ -351,16 +352,10 @@ private fun numberedLabels(labels: List<String>): List<String> = labels.mapIndex
 @Composable
 private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
     val subjects = remember(entries) { entries.map { it.subject }.distinct().sortedBy { it.endsWith("_sp", true) } }
-    var subject by rememberSaveable(viewer.file.key, entries.size) { mutableStateOf(subjects.first()) }
-    val current = subject.takeIf { it in subjects } ?: subjects.first()
     val labels = numberedLabels(subjects.map { outfitLabel(it) })
-    val roles = remember(entries, current) { entries.filter { it.subject == current }.sortedBy { it.role.ordinal } }
-    var roleIndex by rememberSaveable(viewer.file.key, current) { mutableIntStateOf(0) }
-    val entry = roles.getOrNull(roleIndex) ?: roles.first()
-    Column(Modifier.padding(vertical = 8.dp)) {
-        if (subjects.size > 1) ChipRow(subjects, current, { labels[subjects.indexOf(it)] }) { subject = it }
-        if (roles.size > 1) ChipRow(roles.indices.toList(), roles.indexOf(entry), { roleLabel(roles[it].role) }) { roleIndex = it }
-        SpineView(viewer, entry)
+    PreviewChoices(labels, Modifier.padding(vertical = 8.dp)) { subject ->
+        val roles = remember(entries, subject) { entries.filter { it.subject == subjects[subject] }.sortedBy { it.role.ordinal } }
+        PreviewChoices(roles.map { roleLabel(it.role) }) { role -> SpineView(viewer, roles[role]) }
     }
 }
 
@@ -368,7 +363,6 @@ private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
 @Composable
 fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
     val amr = LocalAmr.current
-    val fullscreen = LocalFullscreen.current
     val loaded by produceState<Result<LoadedSpine>?>(null, entry) {
         value = null
         value = viewer.loadSpine(entry)
@@ -390,14 +384,14 @@ fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
                     val error = result.exceptionOrNull()
                     val message = if (error is SkeletonBinary.UnsupportedVersion) stringResource(R.string.viewer_spine_version, error.version)
                     else stringResource(R.string.viewer_spine_failed, error?.message ?: "")
+                    rememberOpenPreview { Text(message, color = Color.White, modifier = Modifier.padding(16.dp)) }
                     Text(message, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(16.dp))
                 }
                 else -> {
-                    Box(
-                        Modifier.fillMaxSize().zoomable(zoom) {
-                            fullscreen.open({ SpineControls(playback, overlay = true) }) { m -> SpineStage(playback, amr.media, m, fill = 0.85f) }
-                        },
-                    ) {
+                    val open = rememberOpenPreview({ SpineControls(playback, overlay = true) }) { m ->
+                        SpineStage(playback, amr.media, m, fill = 0.85f)
+                    }
+                    Box(Modifier.fillMaxSize().zoomable(zoom, open)) {
                         SpineStage(playback, amr.media, Modifier.fillMaxSize().zoomed(zoom))
                     }
                 }
@@ -471,13 +465,16 @@ private fun rememberImage(viewer: BundleViewer, entry: ImageEntry, maxSide: Int 
 @Composable
 private fun ImageRow(viewer: BundleViewer, entry: ImageEntry) {
     val image = rememberImage(viewer, entry)
-    val open = LocalFullscreen.current
+    val open = rememberOpenPreview { m ->
+        if (image == null) Text(stringResource(R.string.viewer_loading), color = Color.White)
+        else Image(image, null, contentScale = ContentScale.Fit, modifier = m)
+    }
     val zoom = remember(entry) { ZoomState() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         val ratio = if (entry.height > 0) (entry.width.toFloat() / entry.height).coerceIn(0.5f, 2.5f) else 1f
         Box(
             Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
-                .zoomable(zoom) { image?.let { bitmap -> open { m -> Image(bitmap, null, contentScale = ContentScale.Fit, modifier = m) } } },
+                .zoomable(zoom, open),
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) Image(image, contentDescription = entry.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().zoomed(zoom))
@@ -539,31 +536,27 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
     }
     // Two pictures of one outfit get numbered rather than sharing a name.
     val shown = numberedLabels(labels)
-    var index by rememberSaveable(viewer.file.key) { mutableIntStateOf(0) }
-    val current = index.coerceIn(0, ordered.size - 1)
-    Column(Modifier.padding(vertical = 8.dp)) {
-        ChipRow(ordered.indices.toList(), current, { shown[it] }) { index = it }
-        ImageRow(viewer, ordered[current])
-    }
+    PreviewChoices(shown, Modifier.padding(vertical = 8.dp)) { ImageRow(viewer, ordered[it]) }
 }
 
 @Composable
 private fun TextureGrid(viewer: BundleViewer, entries: List<ImageEntry>) {
-    val open = LocalFullscreen.current
+    val level = rememberPreviewLevel(entries.size)
     FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        entries.forEach { entry ->
+        entries.forEachIndexed { index, entry -> level.Page(index) {
             val image = rememberImage(viewer, entry, 512)
+            val open = rememberOpenPreview { m -> image?.let { Image(it, null, contentScale = ContentScale.Fit, modifier = m) } }
             Column(Modifier.width(96.dp)) {
                 Box(
                     Modifier.size(96.dp).clip(RoundedCornerShape(10.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
-                        .clickable(enabled = image != null) { image?.let { bitmap -> open { m -> Image(bitmap, null, contentScale = ContentScale.Fit, modifier = m) } } },
+                        .clickable(enabled = image != null, onClick = open),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (image != null) Image(image, contentDescription = entry.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(4.dp))
                 }
                 Text(entry.name, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
-        }
+        } }
     }
 }
 
@@ -593,41 +586,26 @@ private fun Portrait(set: FaceSet, body: ImageBitmap?, face: ImageBitmap?, whole
 /** A bundle's story portraits: which one (`1`, `2`) when there are several, then its expressions. */
 @Composable
 private fun StoryPanel(viewer: BundleViewer, sets: List<FaceSet>) {
-    var index by rememberSaveable(viewer.file.key) { mutableIntStateOf(0) }
-    val current = index.coerceIn(0, sets.size - 1)
-    Column(Modifier.padding(vertical = 8.dp)) {
-        if (sets.size > 1) ChipRow(sets.indices.toList(), current, {
-            stringResource(R.string.viewer_portrait_label, it + 1)
-        }) { index = it }
-        FacePanel(viewer, sets[current])
-    }
-}
-
-@Composable
-private fun FacePanel(viewer: BundleViewer, set: FaceSet) {
-    val body = rememberImage(viewer, set.body)
-    val open = LocalFullscreen.current
-    var faceIndex by rememberSaveable(set.body.name) { mutableIntStateOf(0) }
-    val selected = set.faces.getOrNull(faceIndex)
-    // Whole-body pictures are as large as the body; faces are small patches.
-    val face by produceState<ImageBitmap?>(null, selected) { value = selected?.let { viewer.loadImage(it.image, if (it.wholeBody) 2048 else 1024) } }
-    val wholeBody = selected?.wholeBody == true
-    val zoom = remember(set) { ZoomState() }
-    Column {
-        val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.55f
-        Box(
-            Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)
-                .zoomable(zoom) { val f = face; open { m -> Portrait(set, body, f, wholeBody, m) } },
-        ) {
-            Portrait(set, body, face, wholeBody, Modifier.fillMaxSize().zoomed(zoom))
+    val labels = sets.indices.map { stringResource(R.string.viewer_portrait_label, it + 1) }
+    PreviewChoices(labels, Modifier.padding(vertical = 8.dp)) { index ->
+        val set = sets[index]
+        val body = rememberImage(viewer, set.body)
+        val faces = set.faces.map {
+            if (it.label.toIntOrNull() != null) stringResource(R.string.viewer_expression_label, it.label) else it.label
         }
-        if (set.faces.size > 1) {
-            Spacer(Modifier.height(4.dp))
-            ChipRow(set.faces.indices.toList(), faceIndex, {
-                val label = set.faces[it].label
-                if (label.toIntOrNull() != null) stringResource(R.string.viewer_expression_label, label) else label
-            }) { faceIndex = it }
+        PreviewChoices(faces.ifEmpty { listOf("") }, tabsBelow = true) { faceIndex ->
+            val selected = set.faces.getOrNull(faceIndex)
+            val face = selected?.let { rememberImage(viewer, it.image, if (it.wholeBody) 2048 else 1024) }
+            val wholeBody = selected?.wholeBody == true
+            val open = rememberOpenPreview { m -> Portrait(set, body, face, wholeBody, m) }
+            val zoom = remember(set, selected) { ZoomState() }
+            val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.55f
+            Box(
+                Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp))
+                    .background(MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom, open),
+            ) {
+                Portrait(set, body, face, wholeBody, Modifier.fillMaxSize().zoomed(zoom))
+            }
         }
     }
 }
@@ -734,7 +712,13 @@ private fun clock(seconds: Float): String {
 // ---- pages ---------------------------------------------------------------------------------------
 
 /** One tab of a preview: what it is called and what it shows. */
-class PreviewPage(val key: String, val label: String, val sources: Set<String> = emptySet(), val content: @Composable () -> Unit)
+class PreviewPage(
+    val key: String, val label: String, val sources: Set<String> = emptySet(),
+    val visual: Boolean = true, val content: @Composable () -> Unit,
+)
+
+val ViewerFile.hasVisualPreview: Boolean
+    get() = type !in setOf(ContentTypes.VOICE, ContentTypes.SOUND, ContentTypes.MUSIC)
 
 private val OPERATOR = Regex("char_\\d+_[a-z0-9]+")
 
@@ -778,11 +762,8 @@ private class Choice(val label: String, val content: @Composable () -> Unit)
 /** One outfit: its artwork and each of its models (and animated artwork), one at a time. */
 @Composable
 private fun OutfitPanel(key: String, choices: List<Choice>) {
-    var index by rememberSaveable(key) { mutableIntStateOf(0) }
-    val current = index.coerceIn(0, (choices.size - 1).coerceAtLeast(0))
-    Column(Modifier.padding(vertical = 8.dp)) {
-        if (choices.size > 1) ChipRow(choices.indices.toList(), current, { choices[it].label }) { index = it }
-        choices.getOrNull(current)?.content?.invoke()
+    key(key) {
+        PreviewChoices(choices.map { it.label }, Modifier.padding(vertical = 8.dp)) { choices[it].content() }
     }
 }
 
@@ -834,6 +815,7 @@ fun rememberViewer(file: ViewerFile?): BundleViewer? = rememberViewerResult(file
 
 @Composable
 private fun PreviewReadError(error: Throwable) {
+    rememberOpenPreview { Text(stringResource(R.string.viewer_failed), color = Color.White) }
     org.qaqrevival.amr.ui.EmptyState(stringResource(R.string.viewer_failed), summary = error.message)
 }
 
@@ -879,7 +861,10 @@ fun rememberPages(viewer: BundleViewer): List<PreviewPage> {
             pages += PreviewPage(tab.name, tabLabel(tab, type)) { TabContent(viewer, tab) }
         }
     }
-    for (tab in rest) pages += PreviewPage(tab.name, tabLabel(tab, type)) { TabContent(viewer, tab) }
+    for (tab in rest) {
+        val visual = tab != PreviewTab.SOUNDS && tab != PreviewTab.TEXTS
+        pages += PreviewPage(tab.name, tabLabel(tab, type), visual = visual) { TabContent(viewer, tab) }
+    }
     return pages
 }
 
@@ -927,10 +912,10 @@ fun rememberGamePages(files: List<ViewerFile>): List<PreviewPage>? {
     }
     for ((file, result) in results) {
         val error = result?.exceptionOrNull() ?: continue
-        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title)) { PreviewReadError(error) }
+        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title), visual = false) { PreviewReadError(error) }
     }
     for (file in files.filter { it.type != ContentTypes.ORIGINAL && it.type != ContentTypes.SKIN && it.type != ContentTypes.DYNAMIC }) {
-        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title)) { FileContent(file) }
+        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title), visual = file.hasVisualPreview) { FileContent(file) }
     }
     return pages
 }
@@ -953,8 +938,11 @@ fun FileContent(file: ViewerFile) {
         Text(stringResource(R.string.viewer_nothing), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
         return
     }
+    val level = rememberPreviewLevel(pages.size, visual = pages.map { it.visual })
     Column {
-        for (page in pages) org.qaqrevival.amr.ui.Section(page.label) { page.content() }
+        pages.forEachIndexed { index, page ->
+            org.qaqrevival.amr.ui.Section(page.label) { level.Page(index) { page.content() } }
+        }
     }
 }
 
@@ -1009,6 +997,7 @@ fun ModdedAction(modded: Map<String, List<LibraryMod>>, onManage: () -> Unit) {
  */
 @Composable
 fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, conflictsOnly: Boolean = false, onDismiss: () -> Unit) {
+    val storyActions = LocalStoryActions.current
     val amr = LocalAmr.current
     val navigator = org.qaqrevival.amr.ui.LocalNavigator.current
     val mods by amr.mods.collectAsState()
@@ -1025,7 +1014,7 @@ fun ModdedSheet(show: Boolean, modded: Map<String, List<LibraryMod>>, conflictsO
         onConfirm = {
             val all = groups.values.flatten().distinctBy { it.id }
             val changes = all.filter { draft[it.id] != it.enabled }.associate { it.id to (draft[it.id] == true) }
-            amr.setEnabled(changes)
+            storyActions.setEnabled(changes)
             onDismiss()
         },
     ) {

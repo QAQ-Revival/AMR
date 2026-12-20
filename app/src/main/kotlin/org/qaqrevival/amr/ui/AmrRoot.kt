@@ -43,6 +43,7 @@ import org.qaqrevival.amr.ui.pages.ModsPage
 import org.qaqrevival.amr.ui.pages.OperatorPage
 import org.qaqrevival.amr.ui.pages.CategoriesPage
 import org.qaqrevival.amr.ui.pages.SubjectPage
+import org.qaqrevival.amr.ui.pages.StoryPage
 import org.qaqrevival.amr.ui.pages.ScanFoldersPage
 import org.qaqrevival.amr.ui.pages.SettingsPage
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -116,12 +117,14 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
     AmrTheme(settings.themeMode, settings.glassEffects) {
         val backStack = rememberNavBackStack<Route>(Route.Main, *startRoutes.toTypedArray())
         val navigator = remember(backStack) { Navigator(backStack) }
+        val stories = remember(controller) { StoryActions(controller) }
         val backdrop = rememberPageBackdrop()
         val chrome = rememberSaveable(saver = MainChrome.Saver) { MainChrome(startTab) }
 
         CompositionLocalProvider(
             LocalAmr provides controller,
             LocalNavigator provides navigator,
+            LocalStoryActions provides stories,
             LocalRootBackdrop provides backdrop,
             LocalMainChrome provides chrome,
         ) {
@@ -143,6 +146,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.Main> { MainPage(chrome) }
                         entry<Route.Operator>(swipeDismiss = swipe) { OperatorPage(it.id) }
                         entry<Route.Mod>(swipeDismiss = swipe) { ModPage(it.id) }
+                        entry<Route.Story>(swipeDismiss = swipe) { StoryPage(it.id) }
                         entry<Route.Subject>(swipeDismiss = swipe) { SubjectPage(it.key) }
                         entry<Route.Viewer>(swipeDismiss = swipe) { ViewerPage(it.target) }
                         entry<Route.Applied>(swipeDismiss = swipe) { AppliedPage() }
@@ -153,6 +157,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.About>(swipeDismiss = swipe) { AboutPage() }
                     }
                 }
+                stories.Dialog()
                 // Floating notices sit above whatever bar the page in front has at the bottom.
                 val onTabs = backStack.lastOrNull() == Route.Main
                 GlobalOverlays(bottomBar = if (onTabs) maxOf(chrome.barHeight, AmrDimens.NavBar) else null)

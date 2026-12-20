@@ -236,7 +236,11 @@ class SerializedFile(
             return version in 5..50
         }
 
-        fun read(bytes: ByteArray): SerializedFile {
+        fun read(bytes: ByteArray): SerializedFile = readSelected(bytes) { _, _, _, _ -> true }
+
+        /** Report object ranges and copy only selected payloads. Lets the catalog hash individual
+         * TextAssets in place without duplicating an entire decompressed story pack. */
+        fun readSelected(bytes: ByteArray, retain: (classId: Int, pathId: Long, start: Int, size: Int) -> Boolean): SerializedFile {
             val reader = ByteReader(bytes, bigEndian = true)
             var metadataSize = reader.u32()
             var fileSize = reader.u32()
@@ -286,7 +290,7 @@ class SerializedFile(
                 val stripped = if (version == 15 || version == 16) reader.u8() else 0
                 val from = dataOffset + start
                 if (from < 0 || from + size > bytes.size) throw UnityFormatException("Object $pathId outside file")
-                objects += ObjectInfo(
+                if (retain(classId, pathId, from.toInt(), size.toInt())) objects += ObjectInfo(
                     pathId, typeId, classId,
                     bytes.copyOfRange(from.toInt(), (from + size).toInt()),
                     destroyed, script, stripped,

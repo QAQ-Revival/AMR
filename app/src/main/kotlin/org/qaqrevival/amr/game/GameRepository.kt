@@ -24,7 +24,11 @@ class GameRepository(
     private val _status = MutableStateFlow(GameStatus())
     val status: StateFlow<GameStatus> = _status.asStateFlow()
 
-    private var cachedIndex: Triple<GameServer, Long, GameIndex>? = null
+    /** A fresh listing is also the trigger for read-only, asynchronous catalog maintenance. */
+    private val _sessions = MutableStateFlow<GameSession?>(null)
+    val sessions = _sessions.asStateFlow()
+
+    @Volatile private var cachedIndex: Triple<GameServer, Long, GameIndex>? = null
     private var cachedManifest: Pair<String, ResourceManifest>? = null
 
     fun selectedServer(): GameServer {
@@ -56,7 +60,7 @@ class GameRepository(
             ?: throw IOException(context.getString(R.string.error_no_resource_list))
         // Both lists make the index: one names the bundles, the other says what the downloaded ones are called on disk.
         val stored = fs.stat(paths.persistentResList)
-        val stamp = stat.modified * 31 + (stored?.modified ?: 0)
+        val stamp = listOf(stat.modified, stat.size, stored?.modified ?: 0L, stored?.size ?: 0L, installed.lastUpdated).fold(0L) { h, v -> h * 31 + v }
         val index = cachedIndex?.takeIf { it.first == server && it.second == stamp }?.third
             ?: GameIndex.parse(
                 fs.readBytes(paths.hotUpdateList).toString(Charsets.UTF_8),
@@ -64,15 +68,16 @@ class GameRepository(
             ).also { cachedIndex = Triple(server, stamp, it) }
         val running = runCatching { fs.isRunning(server.packageName) }.getOrDefault(false)
         _status.update { it.copy(server = server, versionId = index.versionId, bundleCount = index.size, running = running, error = null) }
-        GameSession(server, installed, fs, index)
+        GameSession(server, installed, fs, index).also { _sessions.value = it }
     }
 
     /** Asset paths per bundle from the game's `.idx`; used to follow bundles that moved. */
     suspend fun manifest(session: GameSession): ResourceManifest? = withContext(Dispatchers.IO) {
         val name = session.index.manifestName ?: return@withContext null
-        cachedManifest?.takeIf { it.first == name }?.let { return@withContext it.second }
+        val key = "${session.server}:${session.index.versionId}:$name"
+        cachedManifest?.takeIf { it.first == key }?.let { return@withContext it.second }
         runCatching {
-            ResourceManifest.parse(session.fs.readBytes(session.paths.bundle(name))).also { cachedManifest = name to it }
+            ResourceManifest.parse(session.fs.readBytes(session.paths.bundle(name))).also { cachedManifest = key to it }
         }.getOrNull()
     }
 

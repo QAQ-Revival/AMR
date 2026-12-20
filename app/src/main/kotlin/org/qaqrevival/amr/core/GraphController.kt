@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -60,6 +61,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     interface Host {
         fun pickImport(folder: Boolean)
         fun pickViewerFiles()
+        fun pickPreviewImages()
         fun requestNotifications()
     }
 
@@ -83,6 +85,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override val mods: StateFlow<List<LibraryMod>> get() = graph.library.mods
     override val libraryLoaded: StateFlow<Boolean> get() = graph.library.loaded
     override val operators: StateFlow<List<Operator>> get() = graph.catalog.operators
+    override val resources get() = graph.catalog.resources
     override val catalogDate: StateFlow<String> get() = graph.catalog.generatedAt
     override val update: StateFlow<UpdateReport?> get() = graph.operations.update
     override val progress: StateFlow<OperationProgress?> get() = graph.operations.progress
@@ -207,10 +210,12 @@ class GraphController(private val graph: AppGraph) : AmrController {
         val session = graph.games.session()
         // `charpack/` holds only the battle prefab; its models are in `chararts/` and `skinpack/`.
         val patterns = org.qaqrevival.amr.viewer.gameBundlePatterns(graph.catalog.operator(operatorId)?.resourceIds ?: setOf(operatorId))
+        val portraits = graph.catalog.resources.portraitOwners
         val infos = withContext(Dispatchers.IO) {
             session.index.all.mapNotNull { info ->
                 val logical = info.logical.lowercase()
-                val rank = patterns.indexOfFirst { it.matches(logical) }
+                val portrait = if (logical.startsWith("avg/characters/")) portraits[logical.substringAfterLast('/').removeSuffix(".ab")] else null
+                val rank = if (portrait == null) patterns.indexOfFirst { it.matches(logical) } else if (portrait == operatorId) 3 else -1
                 // Listed is not the same as present: a voice language never downloaded is missing.
                 if (rank < 0 || !session.originals.has(info)) null else Triple(rank, logical, info)
             }.sortedWith(compareBy({ it.first }, { it.second }))
@@ -281,12 +286,30 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override fun bringToFront(id: String) = graph.operations.bringToFront(id)
 
-    override fun edit(id: String, name: String, description: String) {
-        val trimmed = name.trim()
-        scope.launch {
-            graph.library.update(id) { it.copy(name = trimmed.ifEmpty { it.name }, description = description.trim().take(4000)) }
+    private var imagePick: CompletableDeferred<List<String>>? = null
+
+    override suspend fun pickPreviewImages(): List<String> {
+        val activity = host ?: return emptyList()
+        if (imagePick != null) return emptyList()
+        val pending = CompletableDeferred<List<String>>()
+        imagePick = pending
+        return try {
+            activity.pickPreviewImages()
+            pending.await()
+        } finally {
+            imagePick = null
         }
     }
+
+    fun onPreviewImages(uris: List<Uri>) {
+        imagePick?.complete(uris.filter { it.scheme == "content" }.map { it.toString() })
+    }
+
+    override suspend fun edit(id: String, name: String, description: String, previews: List<String>) {
+        graph.importer.edit(id, name, description, previews)
+    }
+
+    override fun refreshMod(id: String) = graph.operations.refreshMod(id)
 
     override fun delete(ids: Collection<String>) {
         if (ids.isNotEmpty()) graph.operations.delete(ids)
@@ -354,13 +377,12 @@ class GraphController(private val graph: AppGraph) : AmrController {
         freed
     }
 
-    override suspend fun refreshCatalog(): Result<Int> = graph.catalog.refresh()
-        .onSuccess {
-            graph.importer.assignOperators()
-            graph.settings.setCatalogUpdated(System.currentTimeMillis())
-            graph.log.info(app.getString(R.string.log_catalog_updated, it))
-        }
-        .onFailure { graph.log.error(app.getString(R.string.log_catalog_failed), it) }
+    override suspend fun refreshCatalog(): Result<Int> = runCatching {
+        graph.deviceCatalog.sync(graph.games.session())
+    }.onSuccess {
+        graph.settings.setCatalogUpdated(System.currentTimeMillis())
+        graph.log.info(app.getString(R.string.log_catalog_updated, it))
+    }.onFailure { graph.log.error(app.getString(R.string.log_catalog_failed), it) }
 
     override suspend fun checkAppUpdate(): Result<AppRelease?> = graph.appUpdates.check(force = true)
         .onFailure { graph.log.warn(app.getString(R.string.log_app_update_failed, it.message.orEmpty())) }

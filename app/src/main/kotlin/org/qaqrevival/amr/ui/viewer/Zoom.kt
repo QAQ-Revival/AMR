@@ -31,7 +31,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.BackHandler
+import top.yukonga.miuix.kmp.basic.Text
 
 /** How far a preview is zoomed in and moved, about its centre. */
 @Stable
@@ -105,51 +108,66 @@ fun Modifier.zoomed(state: ZoomState): Modifier = graphicsLayer {
     translationY = state.offset.y
 }
 
-/**
- * Opens content over the whole screen; given by [FullscreenHost]. Called with just the content it
- * zooms that; [open] can add controls that stay at the bottom, unzoomed.
- */
-class Fullscreen internal constructor(private val show: (FullscreenContent) -> Unit) {
-    fun open(controls: (@Composable () -> Unit)?, content: @Composable (Modifier) -> Unit) = show(FullscreenContent(content, controls))
+internal class Fullscreen(val show: (PreviewSlot) -> Unit)
+internal class FullscreenContent(val content: @Composable (Modifier) -> Unit, val controls: @Composable () -> Unit)
+internal val LocalFullscreen = staticCompositionLocalOf { Fullscreen {} }
 
-    operator fun invoke(content: @Composable (Modifier) -> Unit) = open(null, content)
+/** Consume a horizontal drag even at the first/last picture, before swipe-to-dismiss sees it.
+ * The zoom and scrub handlers below us get first refusal on each movement. */
+private fun Modifier.fullscreenSwipe(root: PreviewSlot, zoom: ZoomState): Modifier = pointerInput(root, zoom) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var horizontal = false
+        var distance = 0f
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.singleOrNull() ?: break
+            if (change.isConsumed || zoom.zoomed) break
+            val delta = change.position - down.position
+            if (!change.pressed) {
+                if (horizontal && kotlin.math.abs(distance) >= 32.dp.toPx()) {
+                    root.children?.step(if (distance < 0) 1 else -1)
+                }
+                break
+            }
+            if (!horizontal && delta.getDistance() > viewConfiguration.touchSlop) {
+                if (kotlin.math.abs(delta.y) >= kotlin.math.abs(delta.x)) break
+                horizontal = true
+            }
+            if (horizontal) {
+                distance = delta.x
+                change.consume()
+            }
+        }
+    }
 }
 
-internal class FullscreenContent(val content: @Composable (Modifier) -> Unit, val controls: (@Composable () -> Unit)?)
-
-val LocalFullscreen = staticCompositionLocalOf { Fullscreen {} }
-
-/**
- * Lets previews inside [content] open over the whole screen, on black, where they zoom the same
- * way; a tap or back closes it.
- */
 @Composable
 fun FullscreenHost(content: @Composable () -> Unit) {
-    var shown by remember { mutableStateOf<FullscreenContent?>(null) }
+    var shown by remember { mutableStateOf<PreviewSlot?>(null) }
     val fullscreen = remember { Fullscreen { shown = it } }
     CompositionLocalProvider(LocalFullscreen provides fullscreen) {
         Box(Modifier.fillMaxSize()) {
             content()
-            shown?.let { body ->
+            shown?.let { root ->
                 BackHandler(enabled = true) { shown = null }
-                val state = remember(body) { ZoomState() }
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                val slot = root.selected
+                val state = remember(slot) { ZoomState() }
+                val body = slot.renderer
+                Box(Modifier.fillMaxSize().background(Color.Black).fullscreenSwipe(root, state)) {
                     Box(
                         Modifier.fillMaxSize().zoomable(state) { shown = null },
                         contentAlignment = Alignment.Center,
                     ) {
-                        body.content(Modifier.fillMaxSize().zoomed(state))
+                        if (body == null) Text(stringResource(R.string.viewer_loading), color = Color.White)
+                        else body.content(Modifier.fillMaxSize().zoomed(state))
                     }
-                    body.controls?.let { controls ->
+                    if (body != null) {
                         Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(bottom = 12.dp)
-                                // Taps between the controls must not close the view.
+                                .navigationBarsPadding().padding(bottom = 12.dp)
                                 .pointerInput(Unit) { detectTapGestures { } },
-                        ) {
-                            controls()
-                        }
+                        ) { body.controls() }
                     }
                 }
             }

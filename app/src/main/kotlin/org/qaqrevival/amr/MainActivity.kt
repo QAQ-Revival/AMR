@@ -32,6 +32,9 @@ class MainActivity : ComponentActivity(), GraphController.Host {
     private val viewerPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         controller.onViewerFilesPicked(uris)
     }
+    private val imagesPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        controller.onPreviewImages(uris)
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         controller.onNotificationPermissionResult()
     }
@@ -80,6 +83,10 @@ class MainActivity : ComponentActivity(), GraphController.Host {
 
     override fun pickViewerFiles() {
         runCatching { viewerPicker.launch(arrayOf("*/*")) }
+    }
+
+    override fun pickPreviewImages() {
+        imagesPicker.launch(arrayOf("image/*"))
     }
 
     override fun requestNotifications() {

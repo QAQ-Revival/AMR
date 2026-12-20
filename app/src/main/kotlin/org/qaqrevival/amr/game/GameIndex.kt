@@ -35,9 +35,12 @@ class GameIndex(
     val versionId: String,
     val manifestName: String?,
     private val byLogical: Map<String, AbInfo>,
+    /** Read-only metadata, deliberately kept out of mod matching and apply targets. */
+    val dataFiles: Map<String, AbInfo> = emptyMap(),
 ) {
     val size: Int get() = byLogical.size
     val all: Collection<AbInfo> get() = byLogical.values
+    internal val logicalPaths: Set<String> get() = byLogical.keys
 
     private val byFileName: Map<String, List<AbInfo>> by lazy {
         byLogical.values.groupBy { it.logical.substringAfterLast('/').lowercase() }
@@ -79,7 +82,7 @@ class GameIndex(
             root["abInfos"]?.jsonArray?.forEach { element ->
                 val item = element as? JsonObject ?: return@forEach
                 val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                if (!name.endsWith(".ab", ignoreCase = true)) return@forEach
+                if (!name.endsWith(".ab", true) && !name.endsWith(".bin", true) && name != manifest) return@forEach
                 val info = AbInfo(
                     name,
                     item["md5"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -96,7 +99,9 @@ class GameIndex(
                     entries[key] = listed.copy(stored = name, storedMd5 = item["md5"]?.jsonPrimitive?.contentOrNull ?: listed.md5)
                 }
             }
-            return GameIndex(version, manifest, entries)
+            val data = entries.filterKeys { !it.endsWith(".ab") }
+            data.keys.forEach(entries::remove)
+            return GameIndex(version, manifest, entries, data)
         }
     }
 }

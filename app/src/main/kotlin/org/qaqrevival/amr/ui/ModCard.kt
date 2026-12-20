@@ -57,11 +57,12 @@ fun ModCard(
     selected: Boolean? = null,
     onLongPress: (() -> Unit)? = null,
     conflict: Boolean = false,
+    target: String? = null,
 ) {
     val info = mod.info
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val title = if (style == ModCardStyle.IN_TYPE) info.name else modSubject(info)
-    val line = when (style) {
+    val title = target ?: if (style == ModCardStyle.IN_TYPE) info.name else modSubject(info)
+    val line = if (target != null) info.name else when (style) {
         ModCardStyle.IN_TYPE -> listOf(modVariant(info), dateTime(info.importedAt)).filter { it.isNotEmpty() }.joinToString(" · ")
         else -> modKind(info)
     }

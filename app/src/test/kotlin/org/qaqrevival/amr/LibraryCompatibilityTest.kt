@@ -47,6 +47,34 @@ class LibraryCompatibilityTest {
     }
 
     @Test
+    fun previewEditsCommitTogetherAndKeepSwitches() = runBlocking {
+        val dir = createTempDirectory("amr-preview-edits").toFile()
+        try {
+            val library = ModLibrary(File(dir, "library"), File(dir, "state.json"))
+            val old = ModInfo("one", "Name", previews = listOf("cover.webp", "keep.webp"))
+            library.save(old)
+            library.setEnabled(mapOf("one" to true))
+            val before = library.get("one")!!.state
+            for (name in listOf("cover.webp", "keep.webp", "new.webp")) {
+                library.previewOf(old.id, name).apply { parentFile?.mkdirs(); writeText(name) }
+            }
+            val updated = old.copy(previews = listOf("new.webp", "keep.webp"))
+            library.commitPreviews(old, updated)
+            assertFalse(library.previewOf("one", "cover.webp").exists())
+            assertTrue(library.previewOf("one", "keep.webp").exists())
+            assertTrue(runCatching { library.commitPreviews(old, old.copy(previews = emptyList())) }.isFailure)
+            library.load()
+            assertEquals(updated, library.get("one")!!.info)
+            assertEquals(before, library.get("one")!!.state)
+            library.commitPreviews(updated, updated.copy(previews = emptyList()))
+            library.load()
+            assertTrue(library.get("one")!!.info.previews.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun savedSwitchChangesKeepPriorityAndPersistTogether() = runBlocking {
         val dir = createTempDirectory("amr-switches").toFile()
         try {

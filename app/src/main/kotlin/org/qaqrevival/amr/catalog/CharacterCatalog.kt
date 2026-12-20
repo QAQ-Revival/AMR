@@ -1,6 +1,9 @@
 package org.qaqrevival.amr.catalog
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -8,16 +11,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import org.qaqrevival.amr.core.AppJson
-import org.qaqrevival.amr.core.writeTextAtomically
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
 @Serializable
 private data class CatalogFile(val schema: Int = 1, val generatedAt: String = "", val operators: List<Operator> = emptyList())
 
-/** Operator list bundled with the app, refreshable from ArknightsGameData. */
+/** Device tables replace the packaged fallback and older cached operator lists. */
 class CharacterCatalog(private val context: Context) {
+    // Observed even on a story-only patch, when neither mods nor operators change.
+    var resources by mutableStateOf(ResourceCatalog())
+        private set
+    internal var bundledResources = ResourceCatalog()
+        private set
+    private var fallback = CatalogFile()
+    internal val fallbackOperators get() = fallback.operators
     private val cacheFile = File(context.filesDir, "catalog/operators.json")
     private val _operators = MutableStateFlow<List<Operator>>(emptyList())
     val operators: StateFlow<List<Operator>> = _operators.asStateFlow()
@@ -28,6 +35,9 @@ class CharacterCatalog(private val context: Context) {
     @Volatile private var skinOwner: Map<String, Pair<Operator, Skin>> = emptyMap()
 
     suspend fun load() = withContext(Dispatchers.IO) {
+        bundledResources = context.assets.open("catalog/resources.json").use {
+            AppJson.decodeFromString(ResourceCatalog.serializer(), it.readBytes().decodeToString())
+        }
         val bundled = runCatching {
             context.assets.open("catalog/operators.json").use { AppJson.decodeFromString(CatalogFile.serializer(), it.readBytes().decodeToString()) }
         }.getOrNull()
@@ -35,12 +45,23 @@ class CharacterCatalog(private val context: Context) {
             cacheFile.takeIf { it.isFile }?.let { AppJson.decodeFromString(CatalogFile.serializer(), it.readText()) }
         }.getOrNull()
         val best = listOfNotNull(bundled, cached).maxByOrNull { it.generatedAt } ?: CatalogFile()
-        publish(best)
+        fallback = best
+        useFallback()
+    }
+
+    internal fun useFallback() {
+        publish(fallback)
+        resources = bundledResources
+    }
+
+    internal fun useDevice(data: Pair<ResourceCatalog, List<Operator>>, version: String) {
+        val date = if (version.matches(Regex("""\d{2}-\d{2}-\d{2}-.*"""))) "20" + version.take(8) else version
+        if (_operators.value != data.second) publish(CatalogFile(generatedAt = date, operators = data.second))
+        else _generatedAt.value = date
+        resources = data.first
     }
 
     private fun publish(file: CatalogFile) {
-        _operators.value = file.operators
-        _generatedAt.value = file.generatedAt
         byId = indexOperators(file.operators)
         skinOwner = buildMap {
             for (op in file.operators) for (skin in op.skins) {
@@ -48,6 +69,8 @@ class CharacterCatalog(private val context: Context) {
                 put(skin.id.lowercase(), op to skin)
             }
         }
+        _operators.value = file.operators
+        _generatedAt.value = file.generatedAt
     }
 
     fun operator(id: String): Operator? = byId[id.lowercase()]
@@ -81,67 +104,5 @@ class CharacterCatalog(private val context: Context) {
             op.name.lowercase().contains(q) || op.en.lowercase().contains(q) || op.id.contains(q) ||
                 op.skins.any { it.name.lowercase().contains(q) }
         }
-    }
-
-    /** Downloads the latest tables and rebuilds the catalog. */
-    suspend fun refresh(): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val characters = AppJson.parseToJsonElement(fetch(BASE + "character_table.json"))
-            val skins = AppJson.parseToJsonElement(fetch(BASE + "skin_table.json"))
-            val built = CatalogBuilder.build(characters, skins)
-            cacheFile.parentFile?.mkdirs()
-            cacheFile.writeTextAtomically(AppJson.encodeToString(CatalogFile.serializer(), built))
-            publish(built)
-            built.operators.size
-        }
-    }
-
-    private fun fetch(url: String): String {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 60_000
-        connection.setRequestProperty("User-Agent", "AMR")
-        return connection.inputStream.use { it.readBytes().decodeToString() }
-    }
-
-    private object CatalogBuilder {
-        private val operatorId = Regex("""^char_\d+_[a-z0-9]+$""", RegexOption.IGNORE_CASE)
-
-        fun build(characters: kotlinx.serialization.json.JsonElement, skinTable: kotlinx.serialization.json.JsonElement): CatalogFile {
-            fun kotlinx.serialization.json.JsonElement?.str(): String =
-                (this as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
-            val bySkinOwner = HashMap<String, MutableList<Skin>>()
-            val charSkins = (skinTable as? kotlinx.serialization.json.JsonObject)?.get("charSkins") as? kotlinx.serialization.json.JsonObject
-            charSkins?.values?.forEach { element ->
-                val skin = element as? kotlinx.serialization.json.JsonObject ?: return@forEach
-                val charId = skin["charId"].str()
-                if (!operatorId.matches(charId)) return@forEach
-                val display = skin["displaySkin"] as? kotlinx.serialization.json.JsonObject
-                bySkinOwner.getOrPut(charId) { ArrayList() } += Skin(
-                    skin["skinId"].str(), display?.get("skinName").str(), display?.get("skinGroupName").str(),
-                    skin["illustId"].str(), skin["dynIllustId"].str(), skin["portraitId"].str(),
-                    skin["avatarId"].str(), skin["buildingId"].str(),
-                )
-            }
-            val operators = (characters as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (id, element) ->
-                val item = element as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
-                if (!operatorId.matches(id)) return@mapNotNull null
-                if ((item["isNotObtainable"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true") return@mapNotNull null
-                val profession = item["profession"].str()
-                if (profession == "TOKEN" || profession == "TRAP") return@mapNotNull null
-                val rarityText = (item["rarity"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-                val rarity = rarityText.toIntOrNull()?.plus(1) ?: Regex("""\d+""").find(rarityText)?.value?.toIntOrNull() ?: 0
-                Operator(
-                    id, item["name"].str().ifEmpty { id }, item["appellation"].str(), rarity, profession,
-                    item["subProfessionId"].str(),
-                    bySkinOwner[id].orEmpty().sortedWith(compareBy({ it.name.isNotEmpty() }, { it.id })),
-                )
-            }.orEmpty().sortedWith(compareBy({ -it.rarity }, { it.id }))
-            return CatalogFile(1, java.time.Instant.now().toString(), operators)
-        }
-    }
-
-    companion object {
-        private const val BASE = "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/excel/"
     }
 }

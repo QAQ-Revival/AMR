@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.AmrApplication
@@ -94,9 +95,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
 class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val graph = AmrApplication.graph
-        graph.library.load()
+        graph.library.loaded.first { it }
         val repairOnly = inputData.getBoolean(KEY_REPAIR, false)
         val session = runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return Result.success()
+        runCatching { graph.deviceCatalog.sync(session) }.onFailure { graph.log.warn("Catalog: ${it.message}") }
         val enabled = graph.library.enabledInOrder()
         val report = runCatching { graph.engine.check(session, enabled) }.getOrNull() ?: return Result.success()
         if (!report.needsRepair && !repairOnly) return Result.success()

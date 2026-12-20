@@ -52,6 +52,7 @@ interface AmrController {
     val mods: StateFlow<List<LibraryMod>>
     val libraryLoaded: StateFlow<Boolean>
     val operators: StateFlow<List<Operator>>
+    val resources: org.qaqrevival.amr.catalog.ResourceCatalog
     val catalogDate: StateFlow<String>
     /** What the game currently holds from this app, reloaded after every operation. */
     val applied: StateFlow<AppliedState>
@@ -107,7 +108,9 @@ interface AmrController {
     fun setEnabled(ids: Collection<String>, enabled: Boolean) = setEnabled(ids.associateWith { enabled })
     fun bringToFront(id: String)
     /** Saves what the user typed as [id]'s name and description; a blank name keeps the old one. */
-    fun edit(id: String, name: String, description: String)
+    suspend fun pickPreviewImages(): List<String>
+    suspend fun edit(id: String, name: String, description: String, previews: List<String>)
+    fun refreshMod(id: String)
     fun delete(ids: Collection<String>)
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)

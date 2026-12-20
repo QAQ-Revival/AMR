@@ -35,6 +35,11 @@ object SampleData {
         text?.let { AppJson.decodeFromString(Catalog.serializer(), it) } ?: Catalog()
     }
 
+    val resources by lazy {
+        val text = checkNotNull(SampleData::class.java.getResourceAsStream("/catalog/resources.json")).use { it.readBytes().decodeToString() }
+        AppJson.decodeFromString(org.qaqrevival.amr.catalog.ResourceCatalog.serializer(), text)
+    }
+
     val operators: List<Operator> get() = catalog.operators
     val catalogDate: String get() = catalog.generatedAt
 
@@ -76,8 +81,11 @@ object SampleData {
             source: String = "$name.zip",
         ) {
             val id = "mod%03d".format(index)
-            val names = (0 until previews).map { "p$it.jpg" }
-            names.forEachIndexed { n, file -> writePicture(File(dir, "$id/previews/$file"), label, index * 3 + n, wide = (index + n) % 4 == 3) }
+            val story = files.any { it.logical?.startsWith("avg/") == true }
+            val names = (0 until previews).map { if (story) "story-${label.hashCode()}-$it.jpg" else "p$it.jpg" }
+            names.forEachIndexed { n, file ->
+                writePicture(File(dir, "$id/previews/$file"), label, index * 3 + n, wide = story || (index + n) % 4 == 3)
+            }
             out += LibraryMod(
                 ModInfo(
                     id = id,
@@ -143,7 +151,14 @@ object SampleData {
         add("NPC 083 立绘重绘", "npc", 5 * DAY, listOf(bundle("avg/characters/avg_npc_083.ab", 1_300_000L, 2)), enabled = true, label = "NPC", author = "鱼丸")
         add("NPC 083 换色版", "npc2", 6 * DAY, listOf(bundle("avg/characters/avg_npc_083.ab", 1_250_000L, 2)), enabled = true, label = "NPC")
         add("NPC 012 高清", "npc3", 7 * DAY, listOf(bundle("avg/characters/avg_npc_012_1.ab", 900_000L, 2)), label = "NPC")
-        add("生于黑夜 剧情 CG 高清化", "", 12 * DAY, List(6) { bundle("avg/imgs/avg_32_${it + 1}.ab", 4_100_000L + it * 90_000, 1) }, label = "CG", author = "Kuro")
+        add("剧情立绘重绘", "portrait", DAY, listOf(bundle("avg/characters/avg_1013_spchen_1.ab", 1_250_000L)), listOf("char_1013_chen2"), label = "陈")
+        add("剧情立绘重绘", "portrait", DAY, listOf(bundle("avg/characters/avg_1012_skadisp_1.ab", 1_300_000L)), listOf("char_1012_skadi2"), label = "浊心")
+        add("凯尔希 剧情立绘", "kalts-story", DAY, listOf(bundle("avg/characters/avg_003_kalts_1.ab", 1_300_000L)), listOf("char_003_kalts"), label = "凯尔希")
+        add("多索雷斯假日 高清化", "cg", DAY, listOf(bundle("avg/imgs/avg_img_20_0.ab", 8_500_000L)), label = "假日")
+        add("未许之地 高清化", "cg", DAY, listOf(bundle("avg/imgs/asp_68_0.ab", 6_800_000L)), label = "未许")
+        for (n in listOf(2, 17, 18, 19, 20)) {
+            add("黑流树海 高清化", "rogue", DAY, listOf(bundle("avg/images/pic_rogue_6_${n}.ab", 4_100_000L)), enabled = n < 19, label = "CG $n")
+        }
         add("unknown_pack_2024", "unknown", 14 * DAY, listOf(bundle(null, 1_200_000L)), previews = 0, warnings = listOf(ModWarning(ModWarning.UNRESOLVED, "unknown_pack.ab")))
         return out.sortedByDescending { it.info.importedAt }
     }

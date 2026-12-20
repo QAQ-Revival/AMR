@@ -1,23 +1,19 @@
 package org.qaqrevival.amr.ui
 
 import androidx.annotation.StringRes
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.stringResource
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.catalog.ResourceCatalog
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.FileKind
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModFile
-import org.qaqrevival.amr.unity.ark.LogicalPath
 
 /**
- * What the second tab is browsed by. Operators come first and keep their own page; the others
- * list the game files mods were made for, which belong to no operator (NPCs, CGs, music…).
+ * Browse by operator or story, and by game file within the remaining sections.
  */
 enum class Category(@StringRes val label: Int, val types: Set<String>) {
     OPERATORS(R.string.category_operators, emptySet()),
-    STORY(R.string.category_story, setOf(ContentTypes.STORY)),
-    CG(R.string.category_cg, setOf(ContentTypes.CG)),
+    STORY(R.string.category_story, setOf(ContentTypes.STORY, ContentTypes.CG)),
     AUDIO(R.string.category_audio, setOf(ContentTypes.MUSIC, ContentTypes.SOUND)),
     INTERFACE(R.string.category_interface, setOf(ContentTypes.HOME, ContentTypes.NAMECARD, ContentTypes.AVATAR, ContentTypes.UI)),
     OTHER(R.string.category_other, setOf(ContentTypes.CHIBI, ContentTypes.ENEMY, ContentTypes.EFFECT, ContentTypes.OTHER)),
@@ -78,35 +74,24 @@ fun subjectOf(mods: List<LibraryMod>, key: String): Subject? = allSubjects(mods)
 data class CategoryCount(val subjects: Int, val mods: Int)
 
 /** Counts objects with mods; a shared mod is counted once even when it belongs to several objects. */
-fun categoryCount(mods: List<LibraryMod>, category: Category, operatorIds: Set<String>): CategoryCount {
+fun categoryCount(
+    mods: List<LibraryMod>, category: Category, operatorIds: Set<String>,
+    catalog: ResourceCatalog = ResourceCatalog(),
+): CategoryCount {
     if (category == Category.OPERATORS) {
         val owned = mods.filter { it.info.characters.any(operatorIds::contains) }
         return CategoryCount(owned.flatMap { it.info.characters }.filter(operatorIds::contains).distinct().size, owned.distinctBy { it.id }.size)
     }
+    if (category == Category.STORY) {
+        val ids = mutableSetOf<String>()
+        val owners = mutableSetOf<String>()
+        for (mod in mods) for (file in mod.info.files) {
+            if (ContentTypes.classify(file.logical) !in category.types) continue
+            owners += mod.id
+            ids += catalog.storyIds(file.logical, file.delta).ifEmpty { listOf(UNASSIGNED) }
+        }
+        return CategoryCount(ids.size, owners.size)
+    }
     val subjects = subjectsOf(mods, category, operatorIds)
     return CategoryCount(subjects.size, subjects.flatMap { it.mods }.distinctBy { it.id }.size)
-}
-
-private val NPC = Regex("""avg_npc_(\d+)(?:_(\d+))?""")
-
-/**
- * What a file is called in lists: the operator and number of a story portrait (`子月 1`),
- * `NPC 083` for an NPC's, else the file's name.
- */
-@Composable
-fun subjectName(subject: Subject): String {
-    val amr = LocalAmr.current
-    val stem = (subject.logical ?: subject.key.removePrefix("?"))
-        .substringAfterLast('/').substringBeforeLast('.')
-    if (subject.type == ContentTypes.STORY) {
-        NPC.find(stem)?.let { m ->
-            return stringResource(R.string.subject_npc, m.groupValues[1]) + (m.groupValues[2].takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
-        }
-        val operator = LogicalPath.characterIds(stem).firstNotNullOfOrNull { amr.operator(it) }
-        if (operator != null) {
-            val number = stem.substringAfterLast('_').takeIf { it.all(Char::isDigit) }
-            return operatorName(operator) + (number?.let { " $it" } ?: "")
-        }
-    }
-    return stem
 }

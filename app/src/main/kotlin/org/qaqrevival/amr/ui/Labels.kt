@@ -131,10 +131,17 @@ fun amiyaFormLabel(id: String?): Int? = when (id?.lowercase()) {
 @Composable
 fun modSubject(info: ModInfo): String {
     val amr = LocalAmr.current
+    val logical = info.files.singleOrNull()?.logical
+    if (logical != null && ContentTypes.classify(logical) == ContentTypes.CG) {
+        val name = resourceName(logical, info.files.single().delta)
+        val title = amr.resources.storyIds(info).singleOrNull()?.let { amr.resources.titles[it] }
+        return if (title != null && !name.contains(title)) "$title · $name" else name
+    }
+    if (logical != null && ContentTypes.classify(logical) == ContentTypes.STORY) return resourceName(logical)
     val names = info.characters.take(2).mapNotNull { amr.operator(it) }.map { operatorName(it) }
     if (names.isNotEmpty()) return names.joinToString(listSeparator()) + if (info.characters.size > names.size) "…" else ""
     val file = info.files.singleOrNull() ?: return info.name
-    return (file.logical ?: file.origin).substringAfterLast('/').removeSuffix(".ab").ifEmpty { info.name }
+    return resourceName(file.logical ?: file.origin).ifEmpty { info.name }
 }
 
 /** What sets a mod apart from others of its type: the outfit of an animated artwork, the language of a voice bundle. */
@@ -149,7 +156,11 @@ fun modVariant(info: ModInfo): String {
 /** "Outfits · Coral Coast": a mod's types and what sets it apart. */
 @Composable
 fun modKind(info: ModInfo): String {
-    val types = info.tags.take(3).map { stringResource(ContentTypes.label(it)) }.joinToString(listSeparator())
+    val types = info.tags.take(3).map {
+        if (it == ContentTypes.HOME && info.files.singleOrNull()?.logical?.startsWith("arts/ui/hometheme/") == true) {
+            stringResource(R.string.resource_theme)
+        } else stringResource(ContentTypes.label(it))
+    }.joinToString(listSeparator())
     return listOf(types, modVariant(info)).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 

@@ -96,6 +96,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override val access = MutableStateFlow<AccessState>(if (scenario == Scenario.FRESH) AccessState.Idle else AccessState.Ready(AccessMode.ROOT, 0))
     override val mods: MutableStateFlow<List<LibraryMod>> = MutableStateFlow(samples)
     override val libraryLoaded = MutableStateFlow(true)
+    override val resources = SampleData.resources
     override val operators = MutableStateFlow(SampleData.operators)
     override val catalogDate = MutableStateFlow(SampleData.catalogDate)
     private val broken = if (scenario == Scenario.UPDATED) samples.filter { it.enabled }.take(3) else emptyList()
@@ -288,9 +289,23 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         operate("应用 MOD", 2, "替换 1 个文件")
     }
 
-    override fun edit(id: String, name: String, description: String) {
+    override suspend fun pickPreviewImages(): List<String> =
+        samples.mapNotNull { mod -> mod.info.previews.firstOrNull()?.let { preview(mod.id, it).toURI().toString() } }
+            .take(2)
+
+    override fun refreshMod(id: String) = operate("刷新 MOD", 1, "已更新预览图") {}
+
+    override suspend fun edit(id: String, name: String, description: String, previews: List<String>) {
+        val names = previews.map { source ->
+            if (!source.startsWith("file:")) source else {
+                val file = preview(id, "picked-${java.util.UUID.randomUUID()}.jpg")
+                file.parentFile.mkdirs()
+                File(java.net.URI(source)).copyTo(file)
+                file.name
+            }
+        }
         mods.update { list ->
-            list.map { if (it.id == id) it.copy(info = it.info.copy(name = name.trim().ifEmpty { it.info.name }, description = description.trim())) else it }
+            list.map { if (it.id == id) it.copy(info = it.info.copy(name = name.trim().ifEmpty { it.info.name }, description = description.trim(), previews = names)) else it }
         }
     }
 

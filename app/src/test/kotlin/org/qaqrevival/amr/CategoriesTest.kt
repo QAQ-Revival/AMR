@@ -35,8 +35,8 @@ class CategoriesTest {
             ModState(),
         ))
         assertEquals(CategoryCount(2, 1), categoryCount(mods, Category.OPERATORS, setOf("char_002_amiya", "char_103_angel")))
-        assertEquals(CategoryCount(2, 1), categoryCount(mods, Category.STORY, emptySet()))
-        assertEquals(CategoryCount(1, 1), categoryCount(mods, Category.CG, emptySet()))
+        assertEquals(3, subjectsOf(mods, Category.STORY).size)
+        assertEquals(CategoryCount(1, 1), categoryCount(mods, Category.STORY, emptySet()))
         assertEquals(paths[1], subjectOf(mods, paths[1])?.logical)
         assertEquals(ContentTypes.CG, subjectOf(mods, paths[2])?.type)
     }

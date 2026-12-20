@@ -196,6 +196,7 @@ object Shots {
     )
 
     private val pagerSample = PagerSample()
+    private val previewSwipe = PreviewSwipeSample()
     private val tabsFollowSample = TabsFollowSample()
 
     private fun conflictSample(controller: FakeController) {
@@ -255,6 +256,36 @@ object Shots {
             tabsFollowSample.checkPage(0)
         },
         Shot("preview-labels", content = { PreviewLabelsSample(it) }),
+        Shot("preview-inner", content = { previewSwipe.Content(it) }) {
+            swipe(345, 245, 42, 245)
+            snap("preview-second")
+            tap(190, 245)
+            settle(420)
+            previewSwipe.expect("精二")
+            swipe(345, 245, 42, 245)
+            previewSwipe.expect("战斗正面")
+            swipe(42, 245, 345, 245)
+            previewSwipe.expect("精二")
+            swipe(42, 245, 345, 245)
+            previewSwipe.expect("精一")
+            swipe(42, 245, 345, 245)
+            previewSwipe.expect("精一")
+            tap(180, 250)
+            settle(420)
+            previewSwipe.expect(null)
+            repeat(2) { swipe(345, 245, 42, 245) }
+            snap("preview-model")
+            swipe(42, 245, 345, 245)
+        },
+        Shot("preview-skin", content = { previewSwipe.Content(it, single = true) }) {
+            repeat(2) { swipe(345, 245, 42, 245) }
+            snap("preview-skin-back")
+            tap(180, 245)
+            settle(420)
+            previewSwipe.expect("战斗背面")
+            swipe(345, 245, 42, 245)
+            previewSwipe.expect("基建")
+        },
         Shot("pager-height", content = { pagerSample.Content(it) }) {
             pagerSample.checkHeight("start")
             snapNow("pager-height-start")
@@ -284,6 +315,29 @@ object Shots {
             scroll(500)
             snap("operators-filter-reset-before")
             tap(128, 70)
+        },
+        Shot("stories", tab = MainTab.OPERATORS) { tap(325, 26); tap(250, 100) },
+        Shot("story-mixed", routes = listOf(Route.Story("act12side"))),
+        Shot("story-rogue", routes = listOf(Route.Story("rogue_6"))),
+        Shot("story-links", pick = { c -> listOf(Route.Mod(c.mods.value.first { "char_1013_chen2" in it.info.characters && "story" in it.info.tags }.id)) }),
+        Shot("story-expanded", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "kalts-story" }.id)) }) {
+            snap("story-folded")
+            tap(180, 798)
+            scroll(510)
+        },
+        Shot("story-confirm", routes = listOf(Route.Story("act12side"))) {
+            val before = controller.mods.value
+            tap(360, 365)
+            check(controller.mods.value == before)
+            snap("story-confirm-dialog")
+            tap(90, 827)
+            check(controller.mods.value == before)
+            tap(360, 365)
+            tap(300, 827)
+            check(controller.mods.value.any { it.enabled && "char_1013_chen2" in it.info.characters && "story" in it.info.tags })
+        },
+        Shot("story-single", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "rogue" }.id)) }) {
+            tap(180, 498)
         },
         Shot("categories-menu", tab = MainTab.OPERATORS) { tap(325, 26) },
         Shot("categories-other-after-scroll", tab = MainTab.OPERATORS) {
@@ -317,6 +371,42 @@ object Shots {
         Shot("mod-unresolved", routes = listOf(Route.Mod("mod038"))),
         Shot("mod-deleted", routes = listOf(Route.Mod("gone"))),
         Shot("mod-delete-dialog", routes = listOf(Route.Mod("mod000"))) { tap(386, 26) },
+        Shot("operator-mod-menu", routes = listOf(Route.Operator("char_002_amiya"))) { hold(142, 425) },
+        Shot("story-mod-menu", routes = listOf(Route.Story("act12side"))) { hold(160, 355) },
+        Shot("preview-edit-save", routes = listOf(Route.Operator("char_002_amiya"))) {
+            val old = controller.mods.value.first { it.id == "mod000" }
+            hold(142, 425)
+            tap(135, 797)
+            tap(348, 525)
+            snap("preview-edit-added")
+            swipe(350, 700, 40, 700)
+            snap("preview-edit-last")
+            tap(50, 585)
+            snap("preview-edit-cover")
+            swipe(350, 700, 40, 700)
+            tap(360, 585)
+            snap("preview-edit-removed")
+            tap(379, 292)
+            val saved = controller.mods.value.first { it.id == old.id }
+            check(saved.state == old.state && saved.info.previews.size == 2 && saved.info.previews.first() != old.info.previews.first())
+        },
+        Shot("story-delete-confirm", routes = listOf(Route.Story("act12side"))) {
+            val before = controller.mods.value
+            hold(160, 355)
+            tap(150, 846)
+            check(controller.mods.value == before)
+        },
+        Shot("preview-fullscreen-nav", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.previews.size > 1 }.id)) }) {
+            tap(165, 227)
+            settle(420)
+            swipe(60, 350, 360, 350)
+            swipe(350, 350, 44, 350)
+            snap("preview-fullscreen-next")
+            swipe(44, 350, 350, 350)
+            snap("preview-fullscreen-first")
+            tap(150, 422)
+            settle(420)
+        },
         Shot("mod-rename-dialog", routes = listOf(Route.Mod("mod000"))) { tap(334, 26) },
         Shot("tab-switch") { tap(258, 850) },
         Shot("open-mod", tab = MainTab.MODS) { tap(200, 321) },

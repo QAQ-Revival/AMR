@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.qaqrevival.amr.catalog.CharacterCatalog
+import org.qaqrevival.amr.catalog.DeviceCatalog
 import org.qaqrevival.amr.engine.AppliedStore
 import org.qaqrevival.amr.engine.ApplyEngine
 import org.qaqrevival.amr.engine.BackupStore
@@ -29,6 +30,7 @@ class AppGraph(val app: Application) {
     val media = org.qaqrevival.amr.library.AndroidViewerMedia(app)
     val importer = ModImporter(app, library, catalog, engine, log, media)
     val games = GameRepository(app, settings, access)
+    val deviceCatalog = DeviceCatalog(File(app.filesDir, "catalog"), games, catalog, library, log)
     val operations = OperationRunner(app, this, scope)
     val appUpdates = AppUpdates()
 }

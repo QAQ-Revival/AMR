@@ -9,6 +9,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import org.qaqrevival.amr.catalog.Operator
+import org.qaqrevival.amr.catalog.ResourceCatalog
+import org.qaqrevival.amr.game.GameIndex
 import org.qaqrevival.amr.core.AppJson
 import org.qaqrevival.amr.core.writeTextAtomically
 import org.qaqrevival.amr.unity.bundle.BundleFile
@@ -28,6 +31,25 @@ class ModLibrary(val root: File, private val stateFile: File) {
         File(context.filesDir, "state/mods.json"),
     )
     private val mutex = Mutex()
+    private val associations = ModAssociations()
+
+    /** Change only dependent records in the in-memory view. Game-specific associations
+     * are derived again on load, never baked into the mod as an extra source of truth. */
+    suspend fun configure(operators: List<Operator>, resources: ResourceCatalog, index: GameIndex?): Int = mutex.withLock {
+        val affected = associations.configure(operators, resources, index)
+        if (affected.isEmpty()) return@withLock 0
+        var changed = 0
+        val next = _mods.value.map { mod ->
+            if (mod.id !in affected) return@map mod
+            val info = associations.attach(mod.info)
+            if (info === mod.info) mod else {
+                changed++
+                mod.copy(info = info)
+            }
+        }
+        if (changed > 0) _mods.value = next
+        changed
+    }
 
     private val _mods = MutableStateFlow<List<LibraryMod>>(emptyList())
     val mods: StateFlow<List<LibraryMod>> = _mods.asStateFlow()
@@ -45,6 +67,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
             root.mkdirs()
             states = runCatching { AppJson.decodeFromString(StateFile.serializer(), stateFile.readText()).mods.toMutableMap() }
                 .getOrDefault(HashMap())
+            associations.clear()
             val infos = root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
                 runCatching { AppJson.decodeFromString(ModInfo.serializer(), File(dir, "mod.json").readText()) }.getOrNull()
                     // Types follow the game paths, so mods saved under an older set of types read the current one.
@@ -58,7 +81,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
                             }.getOrDefault(false)
                             if (bundle) file.copy(kind = FileKind.BUNDLE) else file
                         }
-                        info.copy(files = files, tags = ContentTypes.of(files))
+                        associations.attach(info.copy(files = files, tags = ContentTypes.of(files)))
                     }
             }.orEmpty()
             states.keys.retainAll(infos.map { it.id }.toSet())
@@ -85,7 +108,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
     suspend fun save(info: ModInfo) = withContext(Dispatchers.IO) {
         mutex.withLock {
             File(dir(info.id), "mod.json").writeTextAtomically(AppJson.encodeToString(ModInfo.serializer(), info))
-            publish(currentInfos().filter { it.id != info.id } + info)
+            publish(currentInfos().filter { it.id != info.id } + associations.attach(info))
         }
     }
 
@@ -98,18 +121,38 @@ class ModLibrary(val root: File, private val stateFile: File) {
     suspend fun adopt(infos: List<ModInfo>) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val ids = infos.mapTo(HashSet()) { it.id }
-            publish(currentInfos().filter { it.id !in ids } + infos)
+            publish(currentInfos().filter { it.id !in ids } + infos.map(associations::attach))
         }
     }
 
-    suspend fun update(id: String, transform: (ModInfo) -> ModInfo) {
-        val existing = get(id)?.info ?: return
-        save(transform(existing))
+    suspend fun update(id: String, transform: (ModInfo) -> ModInfo) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val existing = get(id)?.info ?: return@withLock
+            val updated = transform(existing)
+            store(updated)
+            publish(currentInfos().map { if (it.id == id) associations.attach(updated) else it })
+        }
+    }
+
+    /** New images are written under fresh names before this call. Retire old files only
+     * after committing the record, and never delete outside this mod's previews. */
+    suspend fun commitPreviews(previous: ModInfo, updated: ModInfo) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val id = previous.id
+            check(id == updated.id && get(id)?.info == previous)
+            store(updated)
+            publish(currentInfos().map { if (it.id == id) associations.attach(updated) else it })
+            val folder = File(dir(id), "previews")
+            for (name in previous.previews - updated.previews.toSet()) {
+                val file = previewOf(id, name)
+                if (file.parentFile == folder && file.isFile) file.delete()
+            }
+        }
     }
 
     suspend fun delete(ids: Collection<String>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            ids.forEach { dir(it).deleteRecursively() }
+            ids.forEach { associations.forget(it); dir(it).deleteRecursively() }
             states.keys.removeAll(ids.toSet())
             writeStates()
             publish(currentInfos().filter { it.id !in ids })

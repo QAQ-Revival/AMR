@@ -1,0 +1,91 @@
+package org.qaqrevival.amr.catalog
+
+import kotlinx.serialization.Serializable
+
+/** Bundled by tools/update_resources.py. The keys are game IDs, never translated UI labels. */
+@Serializable
+class ResourceCatalog(
+    val titles: Map<String, String> = emptyMap(),
+    val gameVersion: String? = null,
+    val portraits: Map<String, List<String>> = emptyMap(),
+    val portraitOwners: Map<String, String> = emptyMap(),
+    val pictures: Map<String, List<String>> = emptyMap(),
+    val albums: Map<String, List<String>> = emptyMap(),
+    val textures: Map<String, Map<Long, String>> = emptyMap(),
+    val enemies: Map<String, String> = emptyMap(),
+    val backgrounds: Map<String, String> = emptyMap(),
+    val themes: Map<String, String> = emptyMap(),
+    val cards: Map<String, String> = emptyMap(),
+    val music: Map<String, String> = emptyMap(),
+) {
+    fun portraitOwner(path: String): String? =
+        portraitOwners[path.substringAfterLast('/').substringBefore('.').lowercase()] ?: StoryPortraits.operatorId(path)
+
+    /** A script may reference just one image from a large atlas. Keep all its uses. */
+    fun pictureStories(stem: String, delta: List<Long>? = null): List<String> {
+        // Only narrow the list if every changed object can be traced to a specific image.
+        // Old mods, different game versions and non-texture edits keep the full scope.
+        val atlas = textures[stem]
+        if (atlas != null && !delta.isNullOrEmpty()) {
+            val uses = delta.mapNotNull { id -> atlas[id]?.let(pictures::get) }
+            if (uses.size == delta.size) return uses.flatten().distinct()
+        }
+        val rogue = roguePicture.find(stem)?.let { "rogue_" + it.groupValues[1] }?.takeIf { it in titles }
+        val refs = albums[stem] ?: pictures[stem].orEmpty()
+        return if (rogue == null) refs else (listOf(rogue) + refs).distinct()
+    }
+
+    companion object {
+        private val roguePicture = Regex("""^(?:pic_rogue_|avg_img_rogue_|asp_rl)(\d+)(?:p\d+)?(?:_|$)""")
+    }
+}
+
+/** Story portraits use several generations of IDs. A number alone is ambiguous
+ * (1011_wizard and 1011_purgatory, for example, are different people). */
+object StoryPortraits {
+    private val identity = Regex("""^(?:avg(?:new)?_(?:char_)?|char_)(\d+_[a-z0-9]+)(?:_|$)""")
+    private val aliases = mapOf(
+        "003_kaltsn07" to "003_kalts", "003_kaltsn08" to "003_kalts", "003_kaltsn09" to "003_kalts",
+        "007_closre" to "4228_closur", "017_homura" to "017_huang", "112_seige" to "112_siege",
+        "150_snakekiller" to "150_snakek", "194_rosali" to "194_leto", "240_vanilla" to "240_wyvern",
+        "242_mayer" to "242_otter", "249_muesys" to "249_mlyss", "254_shamare" to "254_vodfox",
+        "259_jessica" to "235_jesica", "271_arene" to "271_spikes", "274_astesia" to "274_astesi",
+        "277_shaw" to "277_sqrrel", "298_sussu" to "298_susuro", "304_hvrain" to "304_zebra",
+        "336_scene" to "336_folivo", "343_tsukinogi" to "343_tknogi", "421_laplum" to "421_crow",
+        "426_carnli" to "426_billro", "437_mizukisummer" to "437_mizuki", "440_pinecone" to "440_pinecn",
+        "474_gladiia" to "474_glady", "482_pallas" to "485_pallas", "496_wdmane" to "496_wildmn",
+        "502_yato" to "502_nblade", "1011_purgatory" to "1011_lava2", "1012_skadisp" to "1012_skadi2",
+        "1013_spchen" to "1013_chen2", "1049_catap2a" to "1049_catap2", "1502_crowns" to "1502_crosly",
+        "1504_cqbw" to "113_cqbw", "4091_ulika2" to "4091_ulika",
+    )
+    val npcNames = mapOf(
+        "011_talula" to "塔露拉", "012_misa" to "米莎", "014_riope" to "Ace", "105_emper" to "大帝",
+        "1500_skulsr" to "碎骨", "1505_frstar" to "霜星", "1507_mephisto" to "梅菲斯特",
+        "1508_faust" to "浮士德", "2005_weiyw" to "魏彦吾",
+    )
+
+    fun identity(stem: String): String? = identity.find(stem)?.groupValues?.get(1)
+
+    fun operatorId(path: String): String? {
+        val id = identity(path.substringAfterLast('/').substringBefore('.').lowercase()) ?: return null
+        return "char_" + (aliases[id] ?: id)
+    }
+
+    /** Prefer a real catalog ID. An older portrait name may describe an alternate form
+     * by adding sp to the front or end. Never match the numeric portion alone. */
+    fun resolve(stem: String, operators: Map<String, Operator>): String? {
+        val token = identity(stem) ?: return null
+        operators["char_$token"]?.let { return it.id }
+        aliases[token]?.let { operators["char_$it"] }?.let { return it.id }
+        val code = token.substringAfter('_')
+        val base = code.removePrefix("sp").removeSuffix("sp")
+        if (code == base || base.isBlank()) return null
+        val id = token.substringBefore('_')
+        return operators["char_${id}_${base}2"]?.id
+    }
+
+    fun stems(operatorIds: Set<String>): Set<String> {
+        val ids = operatorIds.map { it.lowercase().removePrefix("char_") }.toSet()
+        return ids + aliases.filterValues { it in ids }.keys
+    }
+}

@@ -12,6 +12,7 @@ import top.yukonga.miuix.kmp.nav.gesture.PredictiveBackHandler
 sealed interface Route : NavKey {
     @Serializable data object Main : Route
     @Serializable data class Operator(val id: String) : Route
+    @Serializable data class Story(val id: String) : Route
     @Serializable data class Mod(val id: String) : Route
     /** A game file and the mods for it; @param key a [org.qaqrevival.amr.ui.Subject] key. */
     @Serializable data class Subject(val key: String) : Route
