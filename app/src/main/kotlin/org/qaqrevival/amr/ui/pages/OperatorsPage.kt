@@ -89,7 +89,8 @@ fun OperatorsPage(switch: PageSwitch? = null) {
     val mods by amr.mods.collectAsState()
     val settings by amr.settings.collectAsState()
     val byOperator = remember(mods) { modsByOperator(mods) }
-    var filter by rememberSaveable { mutableStateOf(OperatorFilter.WITH_MODS) }
+    val recent = remember(navigator) { navigator.recent() }
+    var filter by rememberSaveable { mutableStateOf(OperatorFilter.ALL) }
     var profession by rememberSaveable { mutableStateOf<String?>(null) }
 
     val visible = remember(operators, byOperator, settings.favoriteCharacters, settings.hiddenCharacters, filter, profession) {
@@ -105,7 +106,9 @@ fun OperatorsPage(switch: PageSwitch? = null) {
             }
             .filter { profession == null || it.profession == profession }
             .sortedWith(
-                compareByDescending<Operator> { it.id in settings.favoriteCharacters }
+                compareByDescending<Operator> { !byOperator[it.id].isNullOrEmpty() }
+                    .thenByDescending { it.id in settings.favoriteCharacters }
+                    .thenByDescending { recent[it.id] ?: 0 }
                     .thenByDescending { byOperator[it.id]?.size ?: 0 }
                     .thenByDescending { it.rarity },
             )

@@ -30,12 +30,29 @@ sealed interface Route : NavKey {
 
 @Stable
 class Navigator(val backStack: NavBackStack) {
+    // Only visits to catalogue entries affect the common order. Keep a
+    // bounded session history and leave saved Mod order untouched.
+    private val visits = linkedMapOf<String, Int>()
+    private var sequence = 0
+    fun recent() = visits.toMap()
+
     /**
      * Opens [route]. A route that is already open somewhere below is returned to instead: the
      * back stack cannot hold the same page twice, and operator ↔ mod links would otherwise
      * stack up endlessly.
      */
     fun push(route: Route) {
+        val visited = when (route) {
+            is Route.Subject -> route.key
+            is Route.Story -> route.id
+            is Route.Operator -> route.id
+            else -> null
+        }
+        if (visited != null) {
+            visits.remove(visited)
+            visits[visited] = ++sequence
+            if (visits.size > 200) visits.remove(visits.keys.first())
+        }
         val existing = backStack.indexOf(route)
         if (existing >= 0) {
             while (backStack.lastIndex > existing) backStack.removeAt(backStack.lastIndex)

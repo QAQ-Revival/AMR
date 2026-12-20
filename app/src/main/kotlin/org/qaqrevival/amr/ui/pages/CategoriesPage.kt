@@ -126,18 +126,16 @@ fun CategoriesPage() {
     }
 }
 
-private val digits = Regex("""\d+""")
 
 /** A name the catalog gives the file, for a search that does not draw every row to ask for it. */
 private fun catalogName(catalog: ResourceCatalog, key: String): String? {
     val stem = key.substringAfterLast('/').removeSuffix(".ab")
-    return catalog.cardName(stem) ?: catalog.enemyName(stem) ?: catalog.backgroundName(stem) ?: catalog.themeName(stem) ?: catalog.musicName(stem)
+    return catalog.gameName(key) ?: catalog.cardName(stem) ?: catalog.enemyName(stem) ?: catalog.backgroundName(stem) ?: catalog.themeName(stem) ?: catalog.musicName(stem)
 }
 
 /**
  * The files of [category]: those with mods, or under "all" everything the game has of the kind,
- * which shows what there is still no mod for. Files of no known kind are not listed without a
- * mod: that would be every other file of the game.
+ * which shows what there is still no mod for. Unrecognised ABs are grouped under Other.
  */
 @Composable
 private fun SubjectsPage(category: Category, switch: PageSwitch?) {
@@ -147,10 +145,13 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     val operators by amr.operators.collectAsState()
     val access by amr.access.collectAsState()
     val status by amr.game.collectAsState()
-    val all = remember(mods, category, operators) { subjectsOf(mods, category, operators.mapTo(HashSet()) { it.id }) }
-    // A category without a mod opens on what the game has; there is nothing else to show.
-    var filter by rememberSaveable(category) { mutableStateOf(if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS) }
-    val types = remember(category) { category.types - ContentTypes.OTHER }
+    val recent = remember(category) { navigator.recent() }
+    val all = remember(mods, category, operators, recent) {
+        subjectsOf(mods, category, operators.mapTo(HashSet()) { it.id }).sortedByDescending { recent[it.key] ?: 0 }
+    }
+    // Open the full inventory, keeping installed choices ahead of game-only entries.
+    var filter by rememberSaveable(category) { mutableStateOf(ListFilter.ALL) }
+    val types = category.types
     val game by produceState(emptyList<String>(), types, access, status.versionId) {
         value = try {
             amr.gameSubjects(types)
@@ -162,7 +163,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     }
     val everything = remember(all, game) {
         val known = all.mapTo(hashSetOf()) { it.key }
-        val rest = game.filter { it !in known }.sortedBy { path -> digits.replace(path) { it.value.padStart(8, '0') } }
+        val rest = game.filter { it !in known }.sortedByDescending { recent[it] ?: 0 }
         all + rest.map { Subject(it, it, ContentTypes.classify(it), emptyList()) }
     }
     // What kinds the list has (music, story sounds, enemy sounds…), to keep to one of them.
@@ -181,7 +182,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
         }.filter { current == null || subjectSection(it) == current }
     }
     // The sections stand in the order the menu names them, whichever file a switch brings to the top.
-    val sections = remember(visible, kinds) { visible.groupBy(::subjectSection).let { found -> kinds.mapNotNull { kind -> found[kind]?.let { kind to it } } } }
+    val sections = remember(visible, kinds) { visible.groupBy(::subjectSection).let { found -> kinds.mapNotNull { kind -> found[kind]?.let { kind to it } }.sortedByDescending { (_, rows) -> rows.any { it.mods.isNotEmpty() } } } }
     // Names of the files with mods, which are few; the others are named as their rows are drawn.
     val names = HashMap<String, String>(all.size)
     for (subject in all) names[subject.key] = subjectName(subject)
@@ -198,7 +199,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
             val q = query.trim().lowercase()
             if (q.isEmpty()) return@PageSearch
             val found = everything.filter {
-                names[it.key].orEmpty().lowercase().contains(q) || it.key.contains(q) || it.mods.any { m -> m.info.name.lowercase().contains(q) } ||
+                names[it.key].orEmpty().lowercase().contains(q) || it.key.contains(q) || amr.resources.members[it.key].orEmpty().any { name -> name.contains(q, true) } || it.mods.any { m -> m.info.name.lowercase().contains(q) } ||
                     (it.mods.isEmpty() && catalogName(amr.resources, it.key)?.lowercase()?.contains(q) == true)
             }
             if (found.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_search_empty), icon = MiuixIcons.Symbol.Backup) }
@@ -335,8 +336,7 @@ private fun SubjectHeader(subject: Subject) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    // The file's name without the game's `[uc]` mark, which tells a reader nothing.
-                    subject.logical?.substringAfterLast('/')?.removePrefix("[uc]") ?: subject.key.removePrefix("?"),
+                    LocalAmr.current.resources.members[subject.key]?.joinToString("、") ?: subjectName(subject),
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 2,

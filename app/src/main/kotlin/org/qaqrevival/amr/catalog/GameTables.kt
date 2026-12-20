@@ -70,7 +70,7 @@ internal object GameTables {
     )
     private val operatorId = Regex("""char_\d+_[a-z0-9]+""")
     private val tableName = Regex(
-        """^(story_review_table|roguelike_topic_table|character_table|skin_table|char_patch_table|display_meta_table|enemy_handbook_table|audio_data)(?:[._]?[a-f0-9]{6})?$""",
+        """^(story_review_table|roguelike_topic_table|character_table|skin_table|char_patch_table|stage_table|building_data|activity_table|display_meta_table|enemy_handbook_table|audio_data)(?:[._]?[a-f0-9]{6})?$""",
     )
 
     fun name(path: String): String? =
@@ -89,7 +89,28 @@ internal object GameTables {
                     Operator(id, c.string(0).ifBlank { id }, c.string(16), c.int(25) + 1, profession, c.string(27))
                 }.sortedWith(compareBy({ -it.rarity }, { it.id })).toList()
                 require(operators.isNotEmpty())
-                GameTable(characters = operators)
+                val summons = root.entries(0).filter { it.first.startsWith("token_") || it.first.startsWith("trap_") }
+                    .associate { (id, row) -> id to row.string(0) }
+                GameTable(characters = operators, names = summons)
+            }
+            "stage_table" -> GameTable(names = buildMap {
+                for ((key, row) in root.entries(0)) {
+                    val title = listOf(row.string(8), row.string(9)).filter { it.isNotBlank() }.joinToString(" · ")
+                    val level = row.string(6).lowercase().removeSuffix(".json")
+                    if (title.isNotBlank() && level.isNotEmpty()) {
+                        putIfAbsent(level, title)
+                        putIfAbsent(key, title)
+                    }
+                }
+            })
+            "activity_table" -> GameTable(names = root.entries(0).associate { (id, row) -> id to row.string(3) })
+            "building_data" -> {
+                val custom = root.child(64)
+                GameTable(names = buildMap {
+                    if (custom != null) for ((slot, field) in listOf(0 to 2, 1 to 3, 2 to 2)) {
+                        for ((id, row) in custom.entries(slot)) put(id, row.string(field))
+                    }
+                })
             }
             "skin_table" -> {
                 val skins = root.entries(0).map { it.second }.filter { operatorId.matches(it.string(1)) }.groupBy({ it.string(1) }) { s ->

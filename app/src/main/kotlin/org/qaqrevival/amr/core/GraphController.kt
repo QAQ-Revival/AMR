@@ -291,7 +291,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
         val cacheKey = "${session.server.packageName}|${session.index.versionId}|${types.sorted()}"
         gameSubjectLists[cacheKey]?.let { return it }
         return withContext(Dispatchers.Default) {
-            session.index.all.map { it.logical.lowercase() }.filter { ContentTypes.classify(it) in types }.distinct()
+            session.index.all.map { it.logical.lowercase() }.filter { it.endsWith(".ab") && ContentTypes.classify(it) in types }.distinct()
         }.also { gameSubjectLists[cacheKey] = it }
     }
 

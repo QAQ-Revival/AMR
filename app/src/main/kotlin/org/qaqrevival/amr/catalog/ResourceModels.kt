@@ -17,6 +17,10 @@ class ResourceCatalog(
     val themes: Map<String, String> = emptyMap(),
     val cards: Map<String, String> = emptyMap(),
     val music: Map<String, String> = emptyMap(),
+    val entities: Map<String, String> = emptyMap(),
+    val stages: Map<String, String> = emptyMap(),
+    val events: Map<String, String> = emptyMap(),
+    val members: Map<String, List<String>> = emptyMap(),
 ) {
     private val named: Map<String, Map<String, String>> by lazy {
         mapOf("card" to cards, "theme" to themes, "background" to backgrounds, "enemy" to enemies, "music" to music)
@@ -36,6 +40,25 @@ class ResourceCatalog(
     fun enemyName(stem: String): String? = name("enemy", stem)
     fun musicName(stem: String): String? = name("music", stem)
 
+    /** A single source of labels for the listing, search, details and preview.
+     * A pack containing several named enemies or pieces of furniture still has one switch. */
+    fun gameName(logical: String): String? {
+        val key = logical.lowercase()
+        val path = key.removeSuffix(".ab")
+        val stem = path.substringAfterLast('/').removePrefix("[uc]")
+        if (key.startsWith("scenes/")) {
+            return stages[path.removePrefix("scenes/").removeSuffix("/lightingdata").substringBeforeLast('/')]
+        }
+        val id = when {
+            key.startsWith("arts/shop/furngroup/") -> "furni_set_" + stem.replace(year, "")
+            key.startsWith("building/diy/") -> stem.replaceFirst("furni_", "furni_set_")
+            else -> stem
+        }
+        val direct = entities[stem] ?: entities[id] ?: stages[stem] ?: events[stem] ?: titles[stem]
+        if (!direct.isNullOrBlank()) return direct
+        return members[key]?.joinToString("、", limit = 2, truncated = "…")
+    }
+
     fun portraitOwner(path: String): String? =
         portraitOwners[path.substringAfterLast('/').substringBefore('.').lowercase()] ?: StoryPortraits.operatorId(path)
 
@@ -54,6 +77,7 @@ class ResourceCatalog(
     }
 
     companion object {
+        private val year = Regex("""_\d{4}$""")
         private val roguePicture = Regex("""^(?:pic_rogue_|avg_img_rogue_|asp_rl)(\d+)(?:p\d+)?(?:_|$)""")
     }
 }

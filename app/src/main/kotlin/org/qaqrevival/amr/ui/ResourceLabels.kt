@@ -8,8 +8,43 @@ import org.qaqrevival.amr.catalog.StoryPortraits
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.unity.ark.LogicalPath
 
+private fun resourceKind(path: String): Int? = when {
+    "/token_" in path || path.endsWith("/[uc]tokens.ab") -> R.string.resource_kind_summons
+    "/trap_" in path || "/trap/" in path -> R.string.resource_kind_devices
+    path.startsWith("pkgrps/btl_pfb_fx_enemy") -> R.string.resource_kind_enemy_effects
+    "/enemy_" in path || path.startsWith("battle/enm_pfb") -> R.string.resource_kind_enemies
+    path.startsWith("scenes/") -> when {
+        path.endsWith("/lightingdata.ab") || "/lightingsettings" in path -> R.string.resource_kind_lighting
+        path.startsWith("scenes/activities/") -> R.string.resource_kind_event_scenes
+        path.startsWith("scenes/obt/roguelike/") -> R.string.resource_kind_rogue_scenes
+        path.startsWith("scenes/obt/memory/") -> R.string.resource_kind_memory_scenes
+        path.startsWith("scenes/obt/sandbox/") -> R.string.resource_kind_sandbox_scenes
+        else -> R.string.resource_kind_main_scenes
+    }
+    path.startsWith("building/diy/") || path.startsWith("arts/shop/furngroup/") || path.startsWith("spritepack/fur_") -> R.string.resource_kind_furniture
+    path.startsWith("building/") || path.startsWith("arts/building/") -> R.string.resource_kind_base_rooms
+    path.startsWith("arts/shop/") -> R.string.resource_kind_shop
+    path.startsWith("arts/maps/") -> R.string.resource_kind_maps
+    path.startsWith("activity/") || path.startsWith("retro/") || path.startsWith("arkvent/") ||
+        path.startsWith("akvt/") || path.startsWith("crisisv2longterm/") -> R.string.resource_kind_events
+    path.startsWith("avg/effects/") || path.startsWith("avg/fx/") -> R.string.resource_kind_story_effects
+    path.startsWith("avg/") || path.startsWith("arts/avg/") || path.startsWith("cutin/") -> R.string.resource_kind_story_assets
+    path.startsWith("arts/loading") -> R.string.resource_kind_loading
+    path.startsWith("arts/guidebookpages/") -> R.string.resource_kind_guide
+    path.startsWith("arts/items/") -> R.string.resource_kind_items
+    path.startsWith("battle/prefabs/levelprefabs/") -> R.string.resource_kind_stage_props
+    "/effects/" in path || "/fx/" in path || "_fx_" in path -> R.string.resource_kind_effects
+    path.startsWith("charpack/") || path.startsWith("npcpack/") -> R.string.resource_kind_characters
+    path.startsWith("battle/") || path.startsWith("pkgrps/") -> R.string.resource_kind_battle
+    path.startsWith("spritepack/") -> R.string.resource_kind_sprites
+    path.startsWith("shaders/") || path.startsWith("graphics/") || path.endsWith("shaders.ab") -> R.string.resource_kind_shaders
+    path.startsWith("refs/") || path.startsWith("prefabs/") || path.startsWith("config/") || "common" in path -> R.string.resource_kind_common
+    else -> null
+}
+
 @StringRes
 fun subjectSection(subject: Subject): Int = when {
+    subject.type in Category.OTHER.types -> resourceKind(subject.key) ?: R.string.resource_kind_misc
     subject.key.startsWith("arts/ui/hometheme/") -> R.string.resource_theme
     subject.key.startsWith("arts/charportraits/") -> R.string.resource_portrait
     subject.key.startsWith("avg/effects/") -> R.string.resource_story_effect
@@ -59,6 +94,9 @@ fun resourceName(logical: String, delta: List<Long>? = null): String {
     val stem = original.lowercase()
     val path = logical.lowercase()
     val type = ContentTypes.classify(path)
+    catalog.gameName(path)?.let { title ->
+        return if (path.endsWith("/lightingdata.ab")) title + " · " + stringResource(R.string.resource_kind_lighting) else title
+    }
     if (type == ContentTypes.STORY) {
         val op = catalog.portraitOwner(stem)?.let { amr.operator(it) }
         val name = op?.let { operatorName(it) } ?: StoryPortraits.npcNames[StoryPortraits.identity(stem)] ?: return original

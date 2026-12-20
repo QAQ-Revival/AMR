@@ -49,6 +49,8 @@ object ContentTypes {
     fun classify(logical: String?): String {
         val path = logical?.lowercase().orEmpty()
         return when {
+            path.startsWith("skinpack/token_") || path.startsWith("chararts/token_") ||
+                path.startsWith("chararts/trap_") -> OTHER
             path.startsWith("chararts/") -> ORIGINAL
             path.startsWith("skinpack/") -> SKIN
             path.startsWith("arts/dynchars/effect") -> EFFECT
@@ -67,7 +69,7 @@ object ContentTypes {
             path.startsWith("battle/prefabs/enemies/") || path.startsWith("battle/enm_pfb") -> ENEMY
             path.startsWith("battle/prefabs/effects/") || path.startsWith("refs/fx") || path.startsWith("avg/effects/") -> EFFECT
             path.startsWith("battle/prefabs/") -> CHIBI
-            path.startsWith("ui/") || path.startsWith("arts/ui/") || path.startsWith("spritepack/") || path.startsWith("activity/") -> UI
+            path.startsWith("ui/") || path.startsWith("arts/ui/") || path.startsWith("spritepack/ui_") || path.startsWith("spritepack/char_") -> UI
             else -> OTHER
         }
     }

@@ -42,6 +42,7 @@ internal data class CatalogPlan(
     val sources: Map<String, List<String>>,
     val images: Map<String, List<String>>,
     val actors: Map<String, List<String>>,
+    val members: Map<String, List<String>> = emptyMap(),
 ) {
     companion object {
         private val imageDirs = listOf("avg/images/", "avg/imgs/", "avg/bg/", "avg/backgrounds/")
@@ -49,11 +50,13 @@ internal data class CatalogPlan(
 
         fun read(stamp: String, bytes: ByteArray): CatalogPlan {
             val manifest = ResourceManifest.parse(bytes) {
-                it.endsWith(".bin") || it.startsWith("avg/") || it.startsWith("anon/") || it.startsWith("gamedata/")
+                it.endsWith(".bin") || it.startsWith("avg/") || it.startsWith("anon/") || it.startsWith("gamedata/") ||
+                    it.startsWith("battle/") || it.startsWith("building/") || it.startsWith("pkgrps/") || it.startsWith("arts/maps/")
             }
             val sources = mutableMapOf<String, List<String>>()
             val images = mutableMapOf<String, List<String>>()
             val actors = mutableMapOf<String, List<String>>()
+            val members = mutableMapOf<String, List<String>>()
             for ((key, paths) in manifest.assetsByBundle) {
                 val stem = key.substringAfterLast('/').substringBeforeLast('.')
                 val assets = paths.map { it.lowercase() }
@@ -61,6 +64,9 @@ internal data class CatalogPlan(
                     key.startsWith("avg/characters/") -> actors[stem] = assets.stems()
                     imageDirs.any(key::startsWith) -> images[stem] = assets.stems()
                     else -> {
+                        val ids = assets.stems().filter { it.startsWith("enemy_") || it.startsWith("furni_") ||
+                            it.startsWith("token_") || it.startsWith("trap_") }
+                        if (ids.isNotEmpty()) members[key] = ids
                         val files = assets.filter { path ->
                             (path.startsWith("dyn/gamedata/excel/") && GameTables.name(path) != null) ||
                                 (path.endsWith(".txt") && scriptDirs.any(path::startsWith))
@@ -70,7 +76,7 @@ internal data class CatalogPlan(
                 }
             }
             require(sources.isNotEmpty() && sources.values.any { paths -> paths.any { GameTables.name(it) == "story_review_table" } })
-            return CatalogPlan(stamp, sources, images, actors)
+            return CatalogPlan(stamp, sources, images, actors, members)
         }
 
         private fun List<String>.stems() = map { it.substringAfterLast('/').substringBeforeLast('.') }.distinct()
@@ -140,7 +146,12 @@ internal data class DeviceIndex(
                 if (owner != null) put(bundle, owner)
             }
         }
+        val entities = tables["character_table"]?.names.orEmpty() + tables["building_data"]?.names.orEmpty() +
+            (tables["enemy_handbook_table"]?.names ?: fallback.enemies)
         val resources = ResourceCatalog(
+            entities = entities, stages = tables["stage_table"]?.names.orEmpty(),
+            events = tables["activity_table"]?.names.orEmpty(),
+            members = plan.members.mapValues { (_, ids) -> ids.mapNotNull(entities::get).distinct() }.filterValues { it.isNotEmpty() },
             titles = titles, gameVersion = version, portraitOwners = portraitOwners,
             portraits = portraits.mapValues { it.value.sorted() } + resolve(plan.actors, portraits),
             pictures = pictures.mapValues { it.value.sorted() }, albums = albums, textures = textureIds,
@@ -177,7 +188,7 @@ internal class IndexStats {
 internal fun AbInfo.catalogStamp() = "$READER:$name:$md5:$size:$stored:$storedMd5"
 
 /** Raised when the tables are read differently, so an index made by an older reader is made again. */
-private const val READER = 2
+private const val READER = 3
 
 internal fun GameIndex.catalogRevision(): String = Hashes.sha256(buildString {
     appendLine(READER)

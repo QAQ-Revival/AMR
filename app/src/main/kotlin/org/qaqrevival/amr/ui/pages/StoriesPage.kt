@@ -91,8 +91,12 @@ fun StoriesPage(switch: PageSwitch?) {
     val all = rememberStories()
     val count = remember(all) { all.flatMap { it.mods }.distinctBy { it.id }.size }
     // Under "all", every story the game has: also those nothing was made for yet.
-    val everything = remember(all, amr.resources) { allStories(all, amr.resources) }
-    var filter by rememberSaveable { mutableStateOf(if (all.isEmpty()) ListFilter.ALL else ListFilter.WITH_MODS) }
+    val navigator = LocalNavigator.current
+    val recent = remember(navigator) { navigator.recent() }
+    val everything = remember(all, amr.resources, recent) {
+        allStories(all, amr.resources).sortedWith(compareByDescending<StoryGroup> { it.mods.isNotEmpty() }.thenByDescending { recent[it.id] ?: 0 })
+    }
+    var filter by rememberSaveable { mutableStateOf(ListFilter.ALL) }
     var kind by rememberSaveable { mutableStateOf<StoryKind?>(null) }
     val listed = when (filter) {
         ListFilter.WITH_MODS -> all
