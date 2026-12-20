@@ -576,7 +576,7 @@
     <string name="parts_original_summary">As the game ships it</string>
     <string name="parts_original_missing">The game\'s own copy of this part could not be read</string>
     <string name="parts_linked_with">Shares assets with %1$s; they switch together</string>
-    <string name="parts_gone">No mod offers this part any more</string>
+    <string name="parts_none">No mods yet</string>
     <string name="parts_versions">%1$d options</string>
     <string name="parts_art">Artwork</string>
     <string name="parts_battle">Battle model</string>

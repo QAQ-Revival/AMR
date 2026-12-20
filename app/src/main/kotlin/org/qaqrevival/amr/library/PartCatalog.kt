@@ -15,6 +15,40 @@ import java.io.File
 class PartCatalog(private val library: ModLibrary, private val dir: File) {
     private val lock = Mutex()
     private val recent = LinkedHashMap<String, List<PartOption>>(64, 0.75f, true)
+    private val originals = LinkedHashMap<String, List<String>>(64, 0.75f, true)
+
+    /**
+     * The parts of the game's own bundle at [path], whether or not a mod offers a version of any.
+     * Kept by [stamp], which names the bundle's bytes; null when it cannot be read now.
+     */
+    suspend fun original(stamp: String, path: String, read: suspend () -> ByteArray?): List<String>? = withContext(Dispatchers.IO) {
+        single(path)?.let { return@withContext listOf(it) }
+        val key = Hashes.sha256("game|1|$stamp|$path")
+        lock.withLock {
+            originals[key]?.let { return@withLock it }
+            val saved = File(dir, "$key.keys.json")
+            val cached = runCatching { if (saved.isFile) AppJson.decodeFromString<List<String>>(saved.readText()) else null }.getOrNull()
+            val keys = cached ?: run {
+                val layout = runCatching { read()?.let(BundleParts::inspect) }.getOrNull() ?: return@withLock null
+                layout.objects.keys.toList().also {
+                    try { saved.writeTextAtomically(AppJson.encodeToString(it)) } catch (_: java.io.IOException) { /* memory cache only */ }
+                }
+            }
+            originals[key] = keys
+            if (originals.size > 256) originals.remove(originals.keys.first())
+            keys
+        }
+    }
+
+    /** Single-prefab packs need no disk read to list. The merge still checks actual roots. */
+    private fun single(path: String): String? {
+        val stem = path.substringAfterLast('/').removeSuffix(".ab")
+        return when {
+            path.startsWith("avg/characters/") -> "story:$stem"
+            path.startsWith("arts/dynchars/") -> "dynamic:$stem"
+            else -> null
+        }
+    }
 
     suspend fun options(mod: LibraryMod): List<PartOption> = withContext(Dispatchers.IO) {
         val file = mod.partFile() ?: return@withContext emptyList()

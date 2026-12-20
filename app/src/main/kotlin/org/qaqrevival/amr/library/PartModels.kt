@@ -12,6 +12,9 @@ data class PartOption(val key: String, val linked: Set<String> = setOf(key)) {
 
 data class PartChange(val fileSha1: String, val keys: Set<String>)
 
+/** One part of a game file, named as [PartOption] names it. */
+data class PartRef(val logical: String, val key: String)
+
 private val partTypes = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.CG, ContentTypes.STORY)
 
 fun LibraryMod.partFile(): ModFile? = info.files.singleOrNull()?.takeIf {

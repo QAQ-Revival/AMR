@@ -550,7 +550,7 @@
     <string name="parts_original_summary">游戏自带的版本</string>
     <string name="parts_original_missing">读不到游戏原版的这个部位</string>
     <string name="parts_linked_with">与%1$s共用资源，会一起切换</string>
-    <string name="parts_gone">这个部位已经没有可选的 MOD</string>
+    <string name="parts_none">暂无 MOD</string>
     <string name="parts_versions">%1$d 个版本</string>
     <string name="parts_art">静态立绘</string>
     <string name="parts_battle">战斗小人</string>

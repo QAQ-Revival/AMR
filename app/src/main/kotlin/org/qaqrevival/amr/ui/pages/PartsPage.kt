@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +46,7 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.PartChange
 import org.qaqrevival.amr.library.PartOption
+import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.PartSlot
 import org.qaqrevival.amr.library.PartVersion
 import org.qaqrevival.amr.library.partChanges
@@ -233,26 +235,44 @@ private fun rememberVersions(paths: Set<String>): LoadedParts? {
     }
 }
 
-/** The parts of [mods]; null while their bundles are read for the first time. */
+/**
+ * The parts of [mods]; null while their bundles are read for the first time.
+ *
+ * @param game also lists what the game has for this [ViewerTarget] and no mod changes yet, so
+ * the page shows what is still left to do. They join the list once the game has been read.
+ */
 @Composable
-internal fun rememberParts(mods: List<LibraryMod>, storyId: String? = null): PartsModel? {
+internal fun rememberParts(mods: List<LibraryMod>, storyId: String? = null, game: String? = null): PartsModel? {
     val amr = LocalAmr.current
     val ids = remember(mods) { mods.mapTo(hashSetOf()) { it.id } }
     val paths = remember(mods) { mods.mapNotNullTo(hashSetOf()) { it.partFile()?.logical?.lowercase() } }
     val loaded = rememberVersions(paths)
-    return remember(loaded, ids, storyId, amr.resources) {
+    val access by amr.access.collectAsState()
+    val status by amr.game.collectAsState()
+    val own by produceState(emptyList<PartRef>(), game, access, status.versionId) {
+        if (game != null) value = try {
+            amr.gameParts(game)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    return remember(loaded, own, ids, storyId, amr.resources) {
         loaded ?: return@remember null
-        val slots = partSlots(loaded.versions).filter { slot ->
+        val offered = partSlots(loaded.versions).filter { slot ->
             slot.offers.any { it.mod.id in ids } && (storyId == null || storyId == UNASSIGNED ||
                 keyStories(amr, slot.logical, slot.key).let { it.isEmpty() || storyId in it })
         }
+        val known = offered.mapTo(hashSetOf()) { PartRef(it.logical, it.key) }
+        val slots = offered + own.filter { it !in known }.map { PartSlot(it.logical, it.key, emptyList()) }
         val grouped = slots.groupBy { if (it.kind in outfitKinds) outfitKey(amr, partOutfit(it.key)) else category(it.key) }
         val outfits = outfitOrder(amr, grouped.keys.filter { it !in categories })
         val sections = (outfits + categories.filter { it in grouped }).map { key ->
             val list = grouped.getValue(key).sortedWith(compareBy({ outfitKinds.indexOf(it.kind) }, { sortPart(it.subject) }, { it.logical }))
             PartSection(key, category(list.first().key), list)
         }.sortedBy { categories.indexOf(it.category) }
-        PartsModel(loaded.versions, sections, slots.flatMapTo(hashSetOf()) { slot -> slot.offers.map { it.mod.id } }.apply { retainAll(ids) })
+        PartsModel(loaded.versions, sections, offered.flatMapTo(hashSetOf()) { slot -> slot.offers.map { it.mod.id } }.apply { retainAll(ids) })
     }
 }
 
@@ -361,14 +381,15 @@ internal fun LazyListScope.partSections(parts: PartsModel, type: String?) {
                 Spacer(Modifier.width(12.dp))
                 PartLine(
                     partLabel(slot.key),
-                    current?.let { versionName(it.mod, slot.offers) } ?: stringResource(R.string.parts_original),
+                    current?.let { versionName(it.mod, slot.offers) }
+                        ?: stringResource(if (slot.offers.isEmpty()) R.string.parts_none else R.string.parts_original),
                     accent = current != null, modifier = Modifier.weight(1f),
                 ) {
                     val status = current?.let { statusOf(it.mod, applied, update) }
                     if (selected.size > 1) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
                     else if (status?.needsAttention == true) StatusTag(status)
                 }
-                Text(
+                if (slot.offers.isNotEmpty()) Text(
                     stringResource(R.string.parts_versions, slot.offers.size + 1),
                     style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1,
                     modifier = Modifier.padding(start = 8.dp),
@@ -386,10 +407,10 @@ private fun PartHeader(parts: PartsModel, section: PartSection) {
     val actions = LocalStoryActions.current
     val busy by amr.progress.collectAsState()
     val label = if (section.key in categories) stringResource(ContentTypes.label(section.key)) else outfitName(section.key)
-    Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MiuixTheme.textStyles.subtitle, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.weight(1f))
         val changed = section.slots.filter { it.selected.isNotEmpty() }
-        InlineAction(
+        if (section.slots.any { it.offers.isNotEmpty() }) InlineAction(
             stringResource(R.string.parts_restore),
             { apply(amr, actions, changed, restoreChanges(parts.versions, changed)) },
             enabled = changed.isNotEmpty() && busy == null,
@@ -466,7 +487,10 @@ fun PartPage(logical: String, key: String) {
     val busy by amr.progress.collectAsState()
     val path = logical.lowercase()
     val loaded = rememberVersions(remember(path) { setOf(path) })
-    val slot = remember(loaded, path, key) { loaded?.let { partSlots(it.versions).firstOrNull { slot -> slot.logical == path && slot.key == key } } }
+    // A part no mod changes still has the game's own to look at.
+    val slot = remember(loaded, path, key) {
+        loaded?.let { partSlots(it.versions).firstOrNull { slot -> slot.logical == path && slot.key == key } ?: PartSlot(path, key, emptyList()) }
+    }
     // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
     val first = remember(slot != null) { slot?.selected?.mapTo(hashSetOf()) { it.mod.id }.orEmpty() }
     val cache = remember { ViewerCache() }
@@ -475,12 +499,8 @@ fun PartPage(logical: String, key: String) {
         CompositionLocalProvider(LocalViewerCache provides cache) {
             PageScaffold(title = partLabel(key), subtitle = partOwner(path, key), onBack = { navigator.pop() }) { padding, modifier ->
                 LazyColumn(modifier = modifier, contentPadding = padding) {
-                    if (loaded == null) {
+                    if (loaded == null || slot == null) {
                         item { Footnote(stringResource(R.string.viewer_loading)) }
-                        return@LazyColumn
-                    }
-                    if (slot == null) {
-                        item { EmptyState(stringResource(R.string.parts_gone), icon = MiuixIcons.Symbol.Backup) }
                         return@LazyColumn
                     }
                     val selected = slot.selected
@@ -522,6 +542,7 @@ fun PartPage(logical: String, key: String) {
                     cards(slot.offers.filter { it.mod.id in first })
                     original()
                     cards(slot.offers.filter { it.mod.id !in first })
+                    if (slot.offers.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
                 }
             }
         }

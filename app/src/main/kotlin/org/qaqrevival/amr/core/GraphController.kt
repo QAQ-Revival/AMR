@@ -35,6 +35,7 @@ import org.qaqrevival.amr.library.ModImporter
 import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.partFile
+import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.privileged.AccessManager
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -252,23 +253,51 @@ class GraphController(private val graph: AppGraph) : AmrController {
     /** The game's bundles of one operator, in the order the viewer lists them. */
     private suspend fun gameFiles(operatorId: String): List<ViewerFile> {
         val session = graph.games.session()
+        return gameInfos(session, operatorId).map { (logical, info) ->
+            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size) {
+                withContext(Dispatchers.IO) { session.originals.read(info) ?: throw IOException(logical) }
+            }
+        }
+    }
+
+    private suspend fun gameInfos(session: org.qaqrevival.amr.engine.GameSession, operatorId: String): List<Pair<String, org.qaqrevival.amr.game.AbInfo>> {
         // `charpack/` holds only the battle prefab; its models are in `chararts/` and `skinpack/`.
         val patterns = org.qaqrevival.amr.viewer.gameBundlePatterns(graph.catalog.operator(operatorId)?.resourceIds ?: setOf(operatorId))
         val portraits = graph.catalog.resources.portraitOwners
-        val infos = withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             session.index.all.mapNotNull { info ->
                 val logical = info.logical.lowercase()
                 val portrait = if (logical.startsWith("avg/characters/")) portraits[logical.substringAfterLast('/').removeSuffix(".ab")] else null
                 val rank = if (portrait == null) patterns.indexOfFirst { it.matches(logical) } else if (portrait == operatorId) 3 else -1
                 // Listed is not the same as present: a voice language never downloaded is missing.
                 if (rank < 0 || !session.originals.has(info)) null else Triple(rank, logical, info)
-            }.sortedWith(compareBy({ it.first }, { it.second }))
+            }.sortedWith(compareBy({ it.first }, { it.second })).map { it.second to it.third }
         }
-        return infos.map { (_, logical, info) ->
-            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size) {
-                withContext(Dispatchers.IO) { session.originals.read(info) ?: throw IOException(logical) }
+    }
+
+    private val gamePartLists = java.util.concurrent.ConcurrentHashMap<String, List<PartRef>>()
+
+    override suspend fun gameParts(target: String): List<PartRef> {
+        if (!target.startsWith(ViewerTarget.GAME)) return emptyList()
+        val operatorId = target.removePrefix(ViewerTarget.GAME)
+        // Never asks for access: the list shows what mods offer until the game can be read.
+        val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return emptyList()
+        val cacheKey = "${session.server.packageName}|${session.index.versionId}|$operatorId"
+        gamePartLists[cacheKey]?.let { return it }
+        return runCatching {
+            val splittable = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.STORY)
+            val applied = withContext(Dispatchers.IO) { graph.engine.appliedState(session.server) }
+            var complete = true
+            val parts = gameInfos(session, operatorId).filter { ContentTypes.classify(it.first) in splittable }.flatMap { (logical, info) ->
+                val original = applied.bundles[logical]?.originalMd5 ?: info.md5
+                val keys = graph.parts.original("${session.server.packageName}|$original", logical) { pristine(session, info) }
+                if (keys == null) complete = false
+                keys.orEmpty().map { PartRef(logical, it) }
             }
-        }
+            // A bundle that could not be read is asked for again next time.
+            if (complete) gamePartLists[cacheKey] = parts
+            parts
+        }.getOrDefault(emptyList())
     }
 
     override fun refresh() {

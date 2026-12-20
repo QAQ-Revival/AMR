@@ -87,9 +87,10 @@ fun OperatorPage(id: String) {
     // Whole mods or single parts are two lists of this one page: turning between them keeps the
     // page and its bar. By part, what cannot be taken apart (voices, mods of several files) is
     // still listed whole under the parts, so either list shows everything the operator has.
-    val supportsParts = own.any { it.partFile() != null }
+    // By part the game's own parts are listed too, mod or no mod, to show what is left to do.
+    val supportsParts = operator != null || own.any { it.partFile() != null }
     val inParts = settings.byPart && supportsParts
-    val parts = if (inParts) rememberParts(own) else null
+    val parts = if (inParts) rememberParts(own, game = ViewerTarget.game(operatorId)) else null
     val listed = remember(groups, parts, inParts) {
         if (!inParts) groups
         else parts?.let { model -> groups.mapNotNull { (t, list) -> list.filter { it.id !in model.covered }.takeIf { it.isNotEmpty() }?.let { t to it } } }.orEmpty()
@@ -150,7 +151,7 @@ fun OperatorPage(id: String) {
                 if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }
                 else partSections(parts, currentType)
             }
-            if (own.isEmpty()) {
+            if (own.isEmpty() && (!inParts || parts?.sections?.isEmpty() == true)) {
                 item("empty") {
                     EmptyState(
                         title = stringResource(R.string.operator_mods_empty),

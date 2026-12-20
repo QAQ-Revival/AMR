@@ -310,6 +310,31 @@ object Shots {
             swipe(345, 245, 42, 245)
             previewSwipe.expect("基建")
         },
+        // A row of choices that can scroll keeps the drag: running into its end turns no page.
+        Shot("preview-strip", content = { previewSwipe.Long(it) }) {
+            // One drag longer than the row has left to scroll; it stays with the row.
+            swipe(300, 132, 20, 132)
+            snap("preview-strip-end")
+            tap(190, 300)
+            settle(420)
+            previewSwipe.expect("选项 1")
+            tap(190, 400)
+            settle(420)
+            // Back to the start from the button at its end, which is part of the row.
+            swipe(362, 132, 380, 132)
+            swipe(60, 132, 340, 132)
+            tap(190, 300)
+            settle(420)
+            previewSwipe.expect("选项 1")
+            tap(190, 400)
+            settle(420)
+            // Started where the row has nowhere left to go, the same drag turns the page around it.
+            swipe(300, 132, 20, 132)
+            swipe(300, 132, 20, 132)
+            tap(190, 300)
+            settle(420)
+            previewSwipe.expect("乙")
+        },
         Shot("pager-height", content = { pagerSample.Content(it) }) {
             pagerSample.checkHeight("start")
             snapNow("pager-height-start")
@@ -381,6 +406,17 @@ object Shots {
         Shot("operator", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }),
         Shot("parts-operator", routes = listOf(Route.Operator("char_002_amiya"))) { settle(1500) },
         Shot("parts-list", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) { settle(2500) },
+        // An operator without a single mod still lists what the game has, as what is left to do.
+        Shot("parts-todo", routes = listOf(Route.Operator("char_1016_agoat2")), prepare = { c ->
+            c.mods.value = c.mods.value.filter { "char_1016_agoat2" !in it.info.characters }
+            c.settings.value = c.settings.value.copy(onlineImages = false)
+        }) {
+            settle(1500)
+            snap("parts-todo-top")
+            scroll(700)
+        },
+        // A part no mod changes opens all the same, on the game's own.
+        Shot("parts-original", routes = listOf(Route.Part("skinpack/char_1014_nearl2.ab", "battle:char_1014_nearl2_epoque#17"))) { settle(3000) },
         Shot("parts-toggle", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) {
             settle(1500)
             tap(360, 116)

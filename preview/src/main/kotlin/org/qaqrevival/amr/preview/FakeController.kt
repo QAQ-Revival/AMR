@@ -316,6 +316,34 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         out
     }
 
+    /** From the sample bundles where there are any, else what the catalog says the operator has. */
+    override suspend fun gameParts(target: String): List<org.qaqrevival.amr.library.PartRef> {
+        if (!target.startsWith(ViewerTarget.GAME) || !gameReadable) return emptyList()
+        val op = operator(target.removePrefix(ViewerTarget.GAME)) ?: return emptyList()
+        val samples = sampleFiles()
+        val out = ArrayList<org.qaqrevival.amr.library.PartRef>()
+        suspend fun add(logical: String, assumed: List<String>) {
+            val real = samples.firstOrNull { it.title.equals(logical, true) }?.let { org.qaqrevival.amr.unity.merge.BundleParts.inspect(it.read())?.objects?.keys }
+            out += (real ?: assumed).map { org.qaqrevival.amr.library.PartRef(logical, it) }
+        }
+        for (form in op.resourceIds) {
+            add("chararts/$form.ab", listOfNotNull("art:${form}_1", "art:${form}_2".takeIf { op.rarity >= 4 }, "battle:$form", "base:$form"))
+            val outfits = op.skins.filter { !it.isDefault && it.illust.removePrefix("illust_").startsWith(form + "_") }
+            if (outfits.isNotEmpty()) add("skinpack/$form.ab", outfits.flatMap { skin ->
+                val stem = skin.illust.removePrefix("illust_")
+                listOf("art:$stem", "battle:$stem", "base:$stem")
+            })
+            for (skin in op.skins.filter { it.dyn.isNotEmpty() && it.dyn.removePrefix("dyn_illust_").startsWith(form + "_") }) {
+                val stem = skin.dyn.removePrefix("dyn_illust_")
+                out += org.qaqrevival.amr.library.PartRef("arts/dynchars/$stem.ab", "dynamic:$stem")
+            }
+        }
+        return out
+    }
+
+    /** Whether the game's files can be read, as with access granted. */
+    var gameReadable = true
+
     override suspend fun modParts(mod: LibraryMod): List<PartOption> {
         val path = mod.info.files.first().logical ?: return emptyList()
         // A sample bundle at the mod's game path gives its real parts.

@@ -17,6 +17,7 @@ import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.PartChange
 import org.qaqrevival.amr.library.PartOption
+import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.privileged.RemoteEntry
@@ -120,6 +121,11 @@ interface AmrController {
      * game's own when null. Null when there is nothing to draw or the file cannot be read.
      */
     suspend fun partThumbnail(modId: String?, logical: String, key: String): File?
+    /**
+     * Every part the game has for [target] (a [org.qaqrevival.amr.viewer.ViewerTarget.game]
+     * operator), with or without a mod for it. Empty while the game cannot be read.
+     */
+    suspend fun gameParts(target: String): List<PartRef>
     fun delete(ids: Collection<String>)
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)
