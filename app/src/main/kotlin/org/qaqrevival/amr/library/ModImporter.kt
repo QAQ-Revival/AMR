@@ -733,6 +733,8 @@ class ModImporter(
         private const val REDRAW_LIMIT = 96L * 1024 * 1024
 
         internal fun needsPreviewRedraw(info: ModInfo): Boolean {
+            // Audio-only bundles intentionally have no generated image.
+            if (info.tags.isNotEmpty() && info.tags.all { it in setOf(ContentTypes.VOICE, ContentTypes.MUSIC, ContentTypes.SOUND) }) return false
             val required = when {
                 info.previews.isEmpty() || info.tags.any { it in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.STORY) } -> PREVIEW_VERSION
                 // Version 3 already fixed animated/model thumbnails; don't redraw them again

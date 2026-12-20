@@ -26,6 +26,14 @@ class PreviewRefreshTest {
     }
 
     @Test
+    fun missingAudioImagesDoNotKeepTriggeringRedraw() {
+        for (type in listOf(ContentTypes.VOICE, ContentTypes.MUSIC, ContentTypes.SOUND)) {
+            assertFalse(ModImporter.needsPreviewRedraw(old.copy(tags = listOf(type), previews = emptyList())))
+        }
+        assertTrue(ModImporter.needsPreviewRedraw(old.copy(previews = emptyList())))
+    }
+
+    @Test
     fun retainsEarlierModelMigrationWithoutRepeatingCompletedWork() {
         for (type in listOf(ContentTypes.DYNAMIC, ContentTypes.CHIBI, ContentTypes.ENEMY)) {
             assertTrue(ModImporter.needsPreviewRedraw(old.copy(tags = listOf(type), previewVersion = 2)))
