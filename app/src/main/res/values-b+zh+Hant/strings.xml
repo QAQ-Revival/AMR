@@ -619,7 +619,7 @@
     <string name="subjects_empty">這個分類還沒有 MOD</string>
     <string name="subject_filter_all">全部</string>
     <string name="subject_filter_enabled">已啟用</string>
-    <string name="subject_filter_stacked">重複啟用</string>
+    <string name="subject_filter_stacked">有衝突</string>
     <string name="subject_enabled">%1$d 個已啟用</string>
     <string name="subject_stacked">%1$d 個同時啟用</string>
     <string name="subject_stacked_hint">這個檔案同時啟用了 %1$d 個 MOD，會按順序疊加；只想要其中一個時，把其他的關掉。</string>

@@ -645,7 +645,7 @@
     <string name="subjects_empty">No mods of this kind yet</string>
     <string name="subject_filter_all">All</string>
     <string name="subject_filter_enabled">On</string>
-    <string name="subject_filter_stacked">Stacked</string>
+    <string name="subject_filter_stacked">Conflicts</string>
     <string name="subject_enabled">%1$d on</string>
     <string name="subject_stacked">%1$d on at once</string>
     <string name="subject_stacked_hint">%1$d mods are on for this file. They are laid over each other in order; if you want only one, switch the others off.</string>
