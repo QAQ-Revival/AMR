@@ -46,6 +46,9 @@ fun PreviewLabelsSample(controller: FakeController) {
             val later = fileTabLabel(ViewerFile("later", "audio/sound_beta_2/voice_cn/char_1016_agoat2_epoque#57.e645b1.ab", "voice", 0) { ByteArray(0) })
             check(later == "后来的故事 $chinese") { later }
             check(fileTabLabel(ViewerFile("plain", "audio/sound_beta_2/voice/char_1016_agoat2.ab", "voice", 0) { ByteArray(0) }) == japanese)
+            // Chapter pictures keep both numbers, and a background says that it is one.
+            val scenes = listOf("avg/images/avg_0_2.ab", "avg/images/avg_2_2.ab", "avg/bg/bg_0_babel.ab").map { org.qaqrevival.amr.ui.resourceName(it) }
+            check(scenes == listOf(stringResource(R.string.resource_cg, "0-2"), stringResource(R.string.resource_cg, "2-2"), stringResource(R.string.resource_scene, "0_babel"))) { "$scenes" }
             var selected by remember { mutableIntStateOf(0) }
             val pages = defaults.mapIndexed { i, label -> PreviewPage(ids[i], label, setOf(ids[i])) {} }
             val modded = mapOf(ids[1] to listOf(controller.mods.value.first()), ids[2] to listOf(controller.mods.value.last()))

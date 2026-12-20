@@ -22,7 +22,16 @@ fun subjectSection(subject: Subject): Int = when {
 @Composable
 fun subjectName(subject: Subject): String = resourceName(subject.logical ?: subject.key.removePrefix("?"))
 
-private val cgNumber = Regex("""^(?:pic_rogue_\d+_|avg_\d+_|\d+_(?:i|mini))(\d+(?:_\d+)*)$""")
+private val cgNumber = Regex("""^(?:pic_rogue_\d+_|\d+_(?:i|mini))(\d+(?:_\d+)*)$""")
+/** Main-story pictures are numbered by chapter, then within it: `avg_0_2` and `avg_2_2` are two pictures. */
+private val chapterCg = Regex("""^avg_(\d+(?:_\d+)+)$""")
+
+/** What is left of a story background's name, by its picture or by where its bundle is; null for anything else. */
+fun backgroundName(stem: String, path: String = ""): String? = when {
+    stem.startsWith("bg_") -> stem.removePrefix("bg_")
+    path.startsWith("avg/bg/") || path.startsWith("avg/backgrounds/") -> stem
+    else -> null
+}
 private val rogueAlbum = Regex("""asp_rl\d+_(\d+)_\d+""")
 private val activity = Regex("""(?:^|[/_])(act\d+(?:side|mini|d\d+)|rogue_\d+)(?=[/_.]|$)""")
 
@@ -47,10 +56,11 @@ fun resourceName(logical: String, delta: List<Long>? = null): String {
         return listOfNotNull(name, suffix, variant?.toString()).joinToString(" · ")
     }
     if (type == ContentTypes.CG) {
+        backgroundName(stem, path)?.let { return stringResource(R.string.resource_scene, it) }
         val ids = catalog.pictureStories(stem, delta)
         if (ids.isEmpty()) return original
         val title = ids.singleOrNull()?.let { catalog.titles[it] }
-        val number = cgNumber.matchEntire(stem)?.groupValues?.get(1)
+        val number = (cgNumber.matchEntire(stem) ?: chapterCg.matchEntire(stem))?.groupValues?.get(1)
         val album = rogueAlbum.matchEntire(stem)?.groupValues?.get(1)?.toIntOrNull()
         return when {
             number != null -> stringResource(R.string.resource_cg, number.replace("_", "-"))
