@@ -15,6 +15,7 @@ from pathlib import Path
 BASE = "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/excel/"
 OUT = Path(__file__).resolve().parent.parent / "app/src/main/assets/catalog/operators.json"
 OPERATOR = re.compile(r"^char_\d+_[a-z0-9]+$", re.I)
+PROFESSIONS = {"PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL"}
 
 
 def load(source, name):
@@ -57,9 +58,11 @@ def main():
 
     operators = []
     for char_id, item in characters.items():
-        if not OPERATOR.match(char_id) or item.get("isNotObtainable"):
+        if not OPERATOR.match(char_id):
             continue
-        if item.get("profession") in ("TOKEN", "TRAP"):
+        # Reserve operators and the squad lent in the story cannot be obtained, but they have
+        # artwork and models like any other. Summons and devices are left out by their class.
+        if item.get("profession") not in PROFESSIONS:
             continue
         entry = {
             "id": char_id,

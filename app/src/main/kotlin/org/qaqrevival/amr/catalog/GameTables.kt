@@ -82,7 +82,9 @@ internal object GameTables {
         return when (name) {
             "character_table" -> {
                 val operators = root.entries(0).mapNotNull { (id, c) ->
-                    if (!operatorId.matches(id) || c.flag(22)) return@mapNotNull null
+                    if (!operatorId.matches(id)) return@mapNotNull null
+                    // Reserve operators and the squad lent in the story cannot be obtained, but they
+                    // have artwork and models like any other. Summons and devices have no class.
                     val profession = professions[c.int(26)] ?: return@mapNotNull null
                     Operator(id, c.string(0).ifBlank { id }, c.string(16), c.int(25) + 1, profession, c.string(27))
                 }.sortedWith(compareBy({ -it.rarity }, { it.id })).toList()

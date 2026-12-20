@@ -174,9 +174,13 @@ internal class IndexStats {
 
 /** The game lists data bins separately from replaceable ABs. Ignore changes to modded
  * AB checksums. Some Android bins have short digests, so include both names and size. */
-internal fun AbInfo.catalogStamp() = "$name:$md5:$size:$stored:$storedMd5"
+internal fun AbInfo.catalogStamp() = "$READER:$name:$md5:$size:$stored:$storedMd5"
+
+/** Raised when the tables are read differently, so an index made by an older reader is made again. */
+private const val READER = 2
 
 internal fun GameIndex.catalogRevision(): String = Hashes.sha256(buildString {
+    appendLine(READER)
     appendLine(versionId)
     appendLine(manifestName)
     for ((_, info) in dataFiles.toSortedMap()) appendLine(info.catalogStamp())
