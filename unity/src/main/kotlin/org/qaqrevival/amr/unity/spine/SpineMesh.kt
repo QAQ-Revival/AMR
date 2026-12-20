@@ -7,6 +7,8 @@ package org.qaqrevival.amr.unity.spine
  */
 class SpineBatch {
     var page = 0
+    var dark = 0
+    var light = 0
     var blend = BlendMode.NORMAL
     /** Index into [SpineMesh.clips] of the polygon this batch is clipped to, or -1. */
     var clip = -1
@@ -18,7 +20,24 @@ class SpineBatch {
     var vertexCount = 0
     var indexCount = 0
 
-    internal fun reset(page: Int, blend: BlendMode, clip: Int) {
+    /** For a two-colour slot, filter the unpremultiplied source from dark
+     * to light. Android uses byte offsets, Skia uses normalized offsets. */
+    fun tintMatrix(unit: Float): FloatArray {
+        val matrix = FloatArray(20)
+        for (i in 0..2) {
+            val shift = (2 - i) * 8
+            val low = (dark ushr shift) and 255
+            val high = (light ushr shift) and 255
+            matrix[i * 6] = (high - low) / 255f
+            matrix[i * 5 + 4] = low * (unit / 255f)
+        }
+        matrix[18] = 1f
+        return matrix
+    }
+
+    internal fun reset(page: Int, blend: BlendMode, clip: Int, light: Int, dark: Int) {
+        this.dark = dark
+        this.light = light
         this.page = page
         this.blend = blend
         this.clip = clip
@@ -148,12 +167,14 @@ class SpineMesh {
                 (channel(sc[0] * sl[0] * ac[0]) shl 16) or
                 (channel(sc[1] * sl[1] * ac[1]) shl 8) or
                 channel(sc[2] * sl[2] * ac[2])
+            val dark = slot.darkColor?.let { (channel(it[0]) shl 16) or (channel(it[1]) shl 8) or channel(it[2]) } ?: 0
+            val light = if (dark == 0) 0 else color and 0xffffff
             val blend = slot.data.blendMode
             var batch = if (batchCount > 0) batches[batchCount - 1] else null
-            if (batch == null || batch.page != page || batch.blend != blend || batch.clip != clip || batch.vertexCount + vertexCount > 32767) {
+            if (batch == null || batch.page != page || batch.blend != blend || batch.clip != clip || batch.dark != dark || batch.light != light || batch.vertexCount + vertexCount > 32767) {
                 if (batchCount == batches.size) batches += SpineBatch()
                 batch = batches[batchCount++]
-                batch.reset(page, blend, clip)
+                batch.reset(page, blend, clip, light, dark)
             }
             batch.reserve(vertexCount, triangles.size)
             val base = batch.vertexCount
@@ -170,7 +191,7 @@ class SpineMesh {
                 positions[o + 1] = y
                 uvs[o] = uvSource[i * 2] * pw
                 uvs[o + 1] = uvSource[i * 2 + 1] * ph
-                colors[base + i] = color
+                colors[base + i] = if (dark == 0) color else color or 0xffffff
                 if (x < minX) minX = x
                 if (x > maxX) maxX = x
                 if (y < minY) minY = y

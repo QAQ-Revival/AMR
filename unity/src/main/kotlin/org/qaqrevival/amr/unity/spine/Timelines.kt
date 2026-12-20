@@ -212,7 +212,15 @@ class ColorTimeline(frameCount: Int, val slotIndex: Int, val twoColor: Boolean) 
         val slot = skeleton.slots[slotIndex]
         if (!slot.bone.active) return
         val frames = frames
-        if (time < frames[0]) return
+        if (time < frames[0]) {
+            // A second colour timeline on the same slot overrides an earlier
+            // one even before its first key. Keep the source pose during fades.
+            if (alpha == 1f) {
+                slot.data.color.copyInto(slot.color)
+                if (twoColor) slot.data.darkColor?.copyInto(slot.darkColor!!)
+            }
+            return
+        }
         val count = entries - 1
         if (time >= frames[frames.size - entries]) {
             val i = frames.size - entries

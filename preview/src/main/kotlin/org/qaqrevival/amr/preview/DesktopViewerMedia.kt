@@ -92,6 +92,7 @@ class DesktopViewerMedia(private val textures: File?) : ViewerMedia {
         }
         val paint = Paint().apply {
             this.shader = shader
+            if (batch.dark != 0) colorFilter = org.jetbrains.skia.ColorFilter.makeMatrix(org.jetbrains.skia.ColorMatrix(batch.tintMatrix(1f)))
             isAntiAlias = false
             blendMode = when (batch.blend) {
                 BlendMode.NORMAL -> org.jetbrains.skia.BlendMode.SRC_OVER

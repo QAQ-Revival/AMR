@@ -177,6 +177,11 @@ class Bone(val data: BoneData, val skeleton: Skeleton, val parent: Bone?) : Upda
         val pc = parent.c
         val pd = parent.d
         val pid = 1 / (pa * pd - pb * pc)
+        if (!pid.isFinite()) {
+            ax = x; ay = y; arotation = rotation
+            ascaleX = scaleX; ascaleY = scaleY; ashearX = shearX; ashearY = shearY
+            return
+        }
         val dx = worldX - parent.worldX
         val dy = worldY - parent.worldY
         ax = dx * pd * pid - dy * pb * pid
@@ -296,6 +301,7 @@ class IkConstraint(val data: IkConstraintData, skeleton: Skeleton) : Updatable {
                 val x = targetX - p.worldX
                 val y = targetY - p.worldY
                 val d = pa * pd - pb * pc
+                if (d == 0f || !d.isFinite()) return
                 tx = (x * pd - y * pb) / d - bone.ax
                 ty = (y * pa - x * pc) / d - bone.ay
             }
@@ -361,6 +367,7 @@ class IkConstraint(val data: IkConstraintData, skeleton: Skeleton) : Updatable {
         val pp = parent.parent ?: return
         a = pp.a; b = pp.b; c = pp.c; d = pp.d
         val id = 1 / (a * d - b * c)
+        if (!id.isFinite()) { child.update(); return }
         var x = cwx - pp.worldX
         var y = cwy - pp.worldY
         val dx = (x * d - y * b) * id - px
@@ -455,6 +462,7 @@ class IkConstraint(val data: IkConstraintData, skeleton: Skeleton) : Updatable {
                 }
             }
         } while (false)
+        if (!a1.isFinite() || !a2.isFinite()) { child.update(); return }
         val os = atan2(cy, cx) * s2
         var rotation = parent.arotation
         a1 = (a1 - os) * RAD_DEG + os1 - rotation
@@ -529,12 +537,12 @@ class TransformConstraint(val data: TransformConstraintData, skeleton: Skeleton)
             if (scaleMix > 0) {
                 var s = sqrt(bone.a * bone.a + bone.c * bone.c)
                 var ts = sqrt(ta * ta + tc * tc)
-                if (s > 0.00001f) s = (s + (ts - s + data.offsetScaleX) * scaleMix) / s
+                if (s != 0f) s = (s + (ts - s + data.offsetScaleX) * scaleMix) / s
                 bone.a *= s
                 bone.c *= s
                 s = sqrt(bone.b * bone.b + bone.d * bone.d)
                 ts = sqrt(tb * tb + td * td)
-                if (s > 0.00001f) s = (s + (ts - s + data.offsetScaleY) * scaleMix) / s
+                if (s != 0f) s = (s + (ts - s + data.offsetScaleY) * scaleMix) / s
                 bone.b *= s
                 bone.d *= s
                 modified = true

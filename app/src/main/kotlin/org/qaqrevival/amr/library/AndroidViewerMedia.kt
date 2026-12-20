@@ -48,9 +48,15 @@ class AndroidViewerMedia(private val context: Context) : ViewerMedia {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val shaders = WeakHashMap<ImageBitmap, BitmapShader>()
 
+    private val tints = object : android.util.LruCache<Long, android.graphics.ColorMatrixColorFilter>(64) {}
+
     override fun drawMesh(canvas: Canvas, image: ImageBitmap, batch: SpineBatch) {
         if (batch.indexCount == 0) return
         paint.shader = shaders.getOrPut(image) { BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        paint.colorFilter = if (batch.dark == 0) null else {
+            val key = (batch.light.toLong() shl 24) or batch.dark.toLong()
+            tints.get(key) ?: android.graphics.ColorMatrixColorFilter(batch.tintMatrix(255f)).also { tints.put(key, it) }
+        }
         paint.blendMode = when (batch.blend) {
             BlendMode.NORMAL -> android.graphics.BlendMode.SRC_OVER
             BlendMode.ADDITIVE -> android.graphics.BlendMode.PLUS

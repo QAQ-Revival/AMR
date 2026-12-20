@@ -35,7 +35,7 @@ class AtlasRegion(
 class SpineAtlas(val pages: List<AtlasPage>, val regions: List<AtlasRegion>) {
     private val byName: Map<String, AtlasRegion> = buildMap { regions.forEach { putIfAbsent(it.name, it) } }
 
-    fun find(name: String): AtlasRegion? = byName[name]
+    fun find(name: String): AtlasRegion? = byName[name] ?: byName[name.trim()]
 
     companion object {
         fun parse(text: String): SpineAtlas {
