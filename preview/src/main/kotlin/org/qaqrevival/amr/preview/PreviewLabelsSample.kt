@@ -49,6 +49,14 @@ fun PreviewLabelsSample(controller: FakeController) {
             // Chapter pictures keep both numbers, and a background says that it is one.
             val scenes = listOf("avg/images/avg_0_2.ab", "avg/images/avg_2_2.ab", "avg/bg/bg_0_babel.ab").map { org.qaqrevival.amr.ui.resourceName(it) }
             check(scenes == listOf(stringResource(R.string.resource_cg, "0-2"), stringResource(R.string.resource_cg, "2-2"), stringResource(R.string.resource_scene, "0_babel"))) { "$scenes" }
+            // A name card is called what the game calls it, whatever mark its file name carries.
+            val card = org.qaqrevival.amr.ui.resourceName("arts/ui/namecardskin/[uc]nc_5d5_1.ab")
+            check(card == controller.resources.cards.getValue("nc_5d5_1")) { card }
+            // The tables spell ids in mixed case, the files in lower case; a file without a name loses the mark at least.
+            val mixed = org.qaqrevival.amr.ui.resourceName("arts/ui/namecardskin/[uc]nc_as2025_bloomsoftime.ab")
+            check(mixed == controller.resources.cards.getValue("nc_as2025_BloomsofTime")) { mixed }
+            check(org.qaqrevival.amr.ui.resourceName("arts/ui/hometheme/[uc]tm_dungeon_1.ab") == controller.resources.themes.getValue("tm_dungeon_1"))
+            check(org.qaqrevival.amr.ui.resourceName("arts/ui/namecardskin/[uc]nc_unknown_9.ab") == "nc_unknown_9")
             var selected by remember { mutableIntStateOf(0) }
             val pages = defaults.mapIndexed { i, label -> PreviewPage(ids[i], label, setOf(ids[i])) {} }
             val modded = mapOf(ids[1] to listOf(controller.mods.value.first()), ids[2] to listOf(controller.mods.value.last()))

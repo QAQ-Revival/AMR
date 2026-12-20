@@ -76,7 +76,7 @@ import org.qaqrevival.amr.ui.StatusTag
 import org.qaqrevival.amr.ui.StoryActions
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.UNASSIGNED
-import org.qaqrevival.amr.ui.backgroundName
+import org.qaqrevival.amr.ui.storyBackground
 import org.qaqrevival.amr.ui.cardSegment
 import org.qaqrevival.amr.ui.conflictHighlight
 import org.qaqrevival.amr.ui.dateTime
@@ -151,7 +151,7 @@ internal fun keyStories(amr: AmrController, logical: String, key: String): List<
 /** Story backgrounds are pictures too, listed apart from the scenes that are drawn for a story. */
 private const val SCENES = "scenes"
 
-private fun PartSlot.isBackground(): Boolean = kind == BundleParts.CG && backgroundName(subject, logical) != null
+private fun PartSlot.isBackground(): Boolean = kind == BundleParts.CG && storyBackground(subject, logical) != null
 
 @Composable
 private fun sectionLabel(section: PartSection): String = when (section.key) {

@@ -18,6 +18,24 @@ class ResourceCatalog(
     val cards: Map<String, String> = emptyMap(),
     val music: Map<String, String> = emptyMap(),
 ) {
+    private val named: Map<String, Map<String, String>> by lazy {
+        mapOf("card" to cards, "theme" to themes, "background" to backgrounds, "enemy" to enemies, "music" to music)
+            .mapValues { (_, names) -> names.entries.associate { it.key.lowercase() to it.value } }
+    }
+
+    private fun name(kind: String, stem: String): String? = named.getValue(kind)[stem.lowercase().removePrefix("[uc]")]?.takeIf { it.isNotBlank() }
+
+    /**
+     * What the game calls a name card, a home theme or background, an enemy or a piece of music,
+     * by its file's stem. The tables spell the same id in mixed case and the files in lower case,
+     * with a `[uc]` mark in front of some: neither keeps a file from its name.
+     */
+    fun cardName(stem: String): String? = name("card", stem)
+    fun themeName(stem: String): String? = name("theme", stem)
+    fun backgroundName(stem: String): String? = name("background", stem)
+    fun enemyName(stem: String): String? = name("enemy", stem)
+    fun musicName(stem: String): String? = name("music", stem)
+
     fun portraitOwner(path: String): String? =
         portraitOwners[path.substringAfterLast('/').substringBefore('.').lowercase()] ?: StoryPortraits.operatorId(path)
 

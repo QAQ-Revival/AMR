@@ -198,7 +198,7 @@ private fun StoryCover(group: StoryGroup, lead: LibraryMod, modifier: Modifier) 
                 }
                 val own = keys.filter { group.id in keyStories(amr, logical, it) }
                 // A scene drawn for the story, before a background it has in common with others.
-                val key = own.firstOrNull { backgroundName(it.substringAfter(':'), logical) == null } ?: own.firstOrNull() ?: continue
+                val key = own.firstOrNull { storyBackground(it.substringAfter(':'), logical) == null } ?: own.firstOrNull() ?: continue
                 return@withContext Triple(mod.id, logical, key)
             }
             null
