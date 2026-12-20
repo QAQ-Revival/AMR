@@ -1,5 +1,8 @@
 package org.qaqrevival.amr.ui.viewer
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import org.qaqrevival.amr.ui.pressState
+import org.qaqrevival.amr.ui.touchTarget
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableDefaults
@@ -312,12 +315,12 @@ internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier
             }
         }
         if (expanded || state.canScrollForward || state.canScrollBackward) {
+            val source = remember { MutableInteractionSource() }
             Box(
-                Modifier.padding(end = 12.dp).size(48.dp).clip(CircleShape)
-                    .clickable(role = Role.Button) { expanded = !expanded },
+                Modifier.padding(end = 12.dp).size(48.dp).touchTarget(source) { expanded = !expanded },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(32.dp).clip(CircleShape).background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)).pressState(source), contentAlignment = Alignment.Center) {
                     Icon(
                         symbol(MiuixIcons.Symbol.ChevronForward),
                         contentDescription = stringResource(if (expanded) R.string.story_collapse else R.string.viewer_show_all),

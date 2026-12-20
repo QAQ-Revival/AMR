@@ -1,5 +1,8 @@
 package org.qaqrevival.amr.ui
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.verticalScroll
@@ -669,6 +672,18 @@ fun EmptyState(
 
 // ---- actions -------------------------------------------------------------------------------------
 
+/**
+ * A button drawn smaller than the 48 dp it is touched by takes the tap on all of it and shows
+ * being pressed only on what is drawn: the touch area gets [touchTarget], the visible shape
+ * [pressState] after its clip, both with one source. A pressed state on the whole touch area
+ * stands out around the button like a shadow that has left it.
+ */
+fun Modifier.touchTarget(source: MutableInteractionSource, enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+
+@Composable
+fun Modifier.pressState(source: MutableInteractionSource): Modifier = indication(source, LocalIndication.current)
+
 enum class ActionTone { Neutral, Primary, Danger }
 
 /**
@@ -696,12 +711,13 @@ fun InlineAction(
         ActionTone.Neutral -> scheme.onSurface.copy(alpha = 0.06f)
         else -> accent.copy(alpha = if (enabled) 0.12f else 0.06f)
     }
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier.heightIn(min = 48.dp).touchTarget(source, enabled, onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.heightIn(min = 32.dp).clip(CircleShape).background(container).padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.heightIn(min = 32.dp).clip(CircleShape).background(container).pressState(source).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {

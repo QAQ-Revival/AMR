@@ -1,5 +1,8 @@
 package org.qaqrevival.amr.ui.pages
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import org.qaqrevival.amr.ui.pressState
+import org.qaqrevival.amr.ui.touchTarget
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -219,9 +222,10 @@ internal fun EditSheet(show: Boolean, info: ModInfo, onDismiss: () -> Unit) {
 
 @Composable
 private fun PreviewButton(modifier: Modifier, enabled: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier.padding(3.dp).size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)),
+        modifier.padding(3.dp).size(48.dp).touchTarget(source, enabled, onClick)
+            .padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).pressState(source),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
