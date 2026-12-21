@@ -722,4 +722,17 @@
     <string name="quality_explain">將從原版和已啟用的 MOD 重建整個 %1$s，對符合條件的貼圖平滑邊緣並銳化，能安全放大的小圖最多放大 2 倍。會增加儲存空間和記憶體用量，可在這裡撤銷。</string>
     <string name="quality_restore">將從原版和已啟用的 MOD 重建 %1$s，移除貼圖增強，保留 MOD。</string>
     <string name="quality_unavailable">此資源包沒有可安全增強的低解析度貼圖。</string>
+    <string name="compare_textures">比對貼圖</string>
+    <string name="compare_choose">選擇與「%1$s」比對的版本</string>
+    <string name="compare_busy">等待目前工作完成</string>
+    <string name="compare_reading">正在比對原始像素和透明度…</string>
+    <string name="compare_unknown">暫時無法可靠比對，請檢查資源、尺寸或可用記憶體。</string>
+    <string name="compare_hint">唯讀估算，不會更改 MOD。可在下方改選參照版本。座標從大圖左上角起算。</string>
+    <string name="compare_same">解碼後像素完全一致</string>
+    <string name="compare_noise">近似版本，差異可能來自壓縮雜訊</string>
+    <string name="compare_resize">輕微縮放後近似</string>
+    <string name="compare_local">局部差異在 (%1$d, %2$d) 附近，視窗 %3$d 像素，可能有局部修圖。</string>
+    <string name="compare_different">貼圖差異較大</string>
+    <string name="compare_layout">佈局、尺寸或骨架圖集資料不同</string>
+    <string name="compare_pixels">%1$d 個像素不同 · 最大通道差 %2$d/255</string>
 </resources>

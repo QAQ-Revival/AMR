@@ -153,7 +153,9 @@ private val ANIMATED_ROLES = setOf(SpineRole.DYNAMIC, SpineRole.ENTRANCE, SpineR
 fun BundleContents.part(keys: Set<String>): PartContent {
     val pictures = images.filter { image ->
         val id = image.name.lowercase().removePrefix("illust_")
-        image.primary && ("art:$id" in keys || "cg:$id" in keys)
+        // A loose patch may contain just the half-body companion of this art slot.
+        val companion = id.endsWith('b') && id.dropLast(1).lastOrNull()?.let { it.isDigit() || it == '+' } == true
+        image.primary && ("art:$id" in keys || "cg:$id" in keys || companion && "art:${id.dropLast(1)}" in keys)
     }
     val dynamic = keys.any { it.startsWith("dynamic:") }
     val skeletons = spines.filter { spine ->

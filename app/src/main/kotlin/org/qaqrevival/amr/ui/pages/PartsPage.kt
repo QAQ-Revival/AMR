@@ -199,7 +199,7 @@ private fun partOwner(logical: String, key: String): String {
 
 /** A mod is told from another of the same name by its author, else by when it was imported. */
 @Composable
-private fun versionName(mod: LibraryMod, others: List<PartVersion>): String {
+internal fun versionName(mod: LibraryMod, others: List<PartVersion>): String {
     val name = mod.info.name
     if (others.count { it.mod.info.name == name } < 2) return name
     return "$name · " + mod.info.author.ifEmpty { dateTime(mod.info.importedAt) }
@@ -613,6 +613,7 @@ fun PartPage(logical: String, key: String) {
     // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
     val first = remember(slot != null) { slot?.selected?.mapTo(hashSetOf()) { it.mod.id }.orEmpty() }
     val cache = remember { ViewerCache() }
+    var comparing by remember(path, key) { mutableStateOf<String?>(null) }
 
     FullscreenHost {
         CompositionLocalProvider(LocalViewerCache provides cache) {
@@ -663,7 +664,11 @@ fun PartPage(logical: String, key: String) {
                                 onUse = { apply(amr, actions, listOf(slot), partChanges(versions, version, true)) },
                                 onOpen = { navigator.push(Route.Mod(version.mod.id)) },
                                 tags = { if (status?.needsAttention == true && !conflict) StatusTag(status) },
-                            ) { PartPreview(ViewerTarget.mod(version.mod.id), setOf(key)) }
+                            ) {
+                                PartPreview(ViewerTarget.mod(version.mod.id), setOf(key))
+                                InlineAction(stringResource(R.string.compare_textures), { comparing = version.mod.id },
+                                    Modifier.padding(horizontal = 12.dp), enabled = busy == null)
+                            }
                         }
                     }
                     // What is in use leads; the game's own comes before the candidates not in use.
@@ -673,6 +678,7 @@ fun PartPage(logical: String, key: String) {
                     if (slot.offers.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
                 }
             }
+            if (slot != null) PartComparisonSheet(slot, comparing, busy != null) { comparing = null }
         }
     }
 }

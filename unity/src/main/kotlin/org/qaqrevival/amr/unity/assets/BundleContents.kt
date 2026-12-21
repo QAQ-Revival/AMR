@@ -95,8 +95,8 @@ class TextEntry(val name: String, val ref: ObjectRef, val size: Int)
  * when they are shown.
  */
 class BundleContents private constructor(
-    private val files: List<SerializedFile>,
-    private val resources: Map<String, ByteArray>,
+    internal val files: List<SerializedFile>,
+    internal val resources: Map<String, ByteArray>,
     val assetBundleName: String?,
     val spines: List<SpineEntry>,
     val images: List<ImageEntry>,

@@ -748,4 +748,17 @@
     <string name="quality_explain">Rebuild %1$s using the original and enabled mods. Smooth edges and sharpen compatible pages, enlarging small textures up to 2× when safe. This uses extra storage and memory. You can undo it here.</string>
     <string name="quality_restore">Rebuild %1$s without enhancement. Enabled mods stay in place.</string>
     <string name="quality_unavailable">No compatible low-resolution textures could be enhanced in this bundle.</string>
+    <string name="compare_textures">Compare textures</string>
+    <string name="compare_choose">Choose a reference for %1$s</string>
+    <string name="compare_busy">Waiting for the current task to finish</string>
+    <string name="compare_reading">Comparing source pixels and alpha…</string>
+    <string name="compare_unknown">Could not compare reliably. Check availability, dimensions and memory.</string>
+    <string name="compare_hint">Read-only estimate for this part. Pick another reference below. Coordinates start at the top left of the larger texture.</string>
+    <string name="compare_same">Identical decoded pixels</string>
+    <string name="compare_noise">Very similar · likely compression noise</string>
+    <string name="compare_resize">Very similar after slight resizing</string>
+    <string name="compare_local">Local change near (%1$d, %2$d), %3$d px window. Check for a retouch.</string>
+    <string name="compare_different">Substantial differences</string>
+    <string name="compare_layout">Different layout, dimensions or Spine data</string>
+    <string name="compare_pixels">%1$d differing pixels · peak channel difference %2$d/255</string>
 </resources>
