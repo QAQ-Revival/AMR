@@ -12,6 +12,7 @@ import org.qaqrevival.amr.unity.assets.ImageEntry
 import org.qaqrevival.amr.unity.assets.SpineEntry
 import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.assets.TexturePair
+import org.qaqrevival.amr.unity.assets.TextureQuality
 import org.qaqrevival.amr.unity.assets.Textures
 import org.qaqrevival.amr.unity.audio.AudioDecoder
 import org.qaqrevival.amr.unity.bundle.BundleFile
@@ -61,7 +62,7 @@ class BundleViewer private constructor(val file: ViewerFile, val contents: Bundl
         items.sortedBy { it.name.lowercase() }
     }
 
-    suspend fun loadImage(entry: ImageEntry, maxSide: Int = 2048): ImageBitmap? = withContext(Dispatchers.Default) {
+    suspend fun loadImage(entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? = withContext(Dispatchers.Default) {
         ViewerDecode.image(contents, entry, maxSide, media)
     }
 
@@ -113,15 +114,20 @@ object ViewerDecode {
         // A sprite cut from a sheet is decoded at full size, so the cut stays sharp.
         val side = if (crop != null) maxOf(color.width, color.height) else maxSide
         val pixels = media.decode(color, side) ?: return null
-        var argb = pixels.argb
+        val argb = pixels.argb
         val mask = pair.alpha?.takeUnless { pair.fallbackAlpha && argb.any { pixel -> pixel ushr 24 != 255 } }
         mask?.let { contents.texture(it) }?.let { media.decode(it, side) }?.let { alpha ->
-            argb = Textures.applyAlpha(argb, alpha.argb, pixels.width, pixels.height, alpha.width, alpha.height)
+            Textures.applyAlphaInPlace(argb, alpha.argb, pixels.width, pixels.height, alpha.width, alpha.height)
         }
         // Materials do not say reliably whether colours are premultiplied: battle models are,
         // base models and animated artwork mostly are not. The pixels themselves tell.
         val premultiplied = pair.premultiplied && looksPremultiplied(argb)
-        if (crop == null) return Pixels(pixels.width, pixels.height, argb, premultiplied)
+        fun finish(w: Int, h: Int, data: IntArray): Pixels {
+            val factor = TextureQuality.scale(w, h, maxSide)
+            if (maxSide < 1024 || factor == 0 || maxOf(color.width, color.height) > side) return Pixels(w, h, data, premultiplied)
+            return Pixels(w * factor, h * factor, TextureQuality.enhance(data, w, h, factor, premultiplied), premultiplied)
+        }
+        if (crop == null) return finish(pixels.width, pixels.height, argb)
         val scale = pixels.width.toFloat() / color.width
         val x = (crop[0] * scale).toInt().coerceIn(0, pixels.width - 1)
         val y = (crop[1] * scale).toInt().coerceIn(0, pixels.height - 1)
@@ -129,39 +135,10 @@ object ViewerDecode {
         val h = (crop[3] * scale).toInt().coerceIn(1, pixels.height - y)
         val out = IntArray(w * h)
         for (row in 0 until h) System.arraycopy(argb, (y + row) * pixels.width + x, out, row * w, w)
-        return Pixels(w, h, out, premultiplied)
+        return finish(w, h, out)
     }
 
-    /**
-     * Whether the colours look multiplied by alpha already: in half-transparent pixels no colour
-     * channel then exceeds alpha, beyond compression noise. Straight-alpha art breaks that rule
-     * all along its edges.
-     */
-    fun looksPremultiplied(argb: IntArray): Boolean {
-        var partial = 0
-        var over = 0
-        var transparent = 0
-        var coloured = 0
-        val step = maxOf(1, argb.size / 200_000)
-        var i = 0
-        while (i < argb.size) {
-            val p = argb[i]
-            val a = p ushr 24
-            if (a == 0 || a in 17..239) {
-                val m = maxOf((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)
-                if (a == 0) {
-                    transparent++
-                    if (m > 8) coloured++
-                } else {
-                    partial++
-                    if (m > a + 16) over++
-                }
-            }
-            i += step
-        }
-        // Exporters may either bleed colour into the padding or clear it completely.
-        return coloured <= transparent / 100 && (partial < 50 || over * 25 < partial)
-    }
+    fun looksPremultiplied(argb: IntArray) = TextureQuality.looksPremultiplied(argb)
 }
 
 /** The pictures, skeletons and portraits one part of a bundle is made of. */

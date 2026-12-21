@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+bcdec_rs = "0.2.0"
 jni-sys = "=0.3.0"
 
 [profile.release]

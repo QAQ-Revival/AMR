@@ -713,4 +713,11 @@
     <string name="resource_kind_misc">其他資源</string>
     <string name="resource_kind_icons">圖示與標誌</string>
     <string name="viewer_particle_texture">原版粒子特效貼圖，暫不模擬粒子動畫。</string>
+    <string name="warning_pc_textures">%1$s 是 Windows 資源包。僅移植相符的貼圖，保留 Android 材質、骨架和圖集。</string>
+    <string name="quality_on">增強遊戲內貼圖</string>
+    <string name="quality_off">撤銷遊戲內增強</string>
+    <string name="quality_count">%1$s · 已增強 %2$d 張貼圖</string>
+    <string name="quality_explain">將從原版和已啟用的 MOD 重建整個 %1$s，對符合條件的貼圖平滑邊緣並銳化，能安全放大的小圖最多放大 2 倍。會增加儲存空間和記憶體用量，可在這裡撤銷。</string>
+    <string name="quality_restore">將從原版和已啟用的 MOD 重建 %1$s，移除貼圖增強，保留 MOD。</string>
+    <string name="quality_unavailable">此資源包沒有可安全增強的低解析度貼圖。</string>
 </resources>

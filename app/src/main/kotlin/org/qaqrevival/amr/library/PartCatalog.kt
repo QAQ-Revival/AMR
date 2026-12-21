@@ -52,7 +52,7 @@ class PartCatalog(private val library: ModLibrary, private val dir: File) {
 
     suspend fun options(mod: LibraryMod): List<PartOption> = withContext(Dispatchers.IO) {
         val file = mod.partFile() ?: return@withContext emptyList()
-        if (file.delta?.isEmpty() == true || file.platform !in setOf(0, 13)) return@withContext emptyList()
+        if (file.delta?.isEmpty() == true || file.platform !in setOf(0, 5, 13, 19)) return@withContext emptyList()
         val source = library.fileOf(mod.id, file)
         val path = file.logical!!.lowercase()
         val stem = path.substringAfterLast('/').removeSuffix(".ab")

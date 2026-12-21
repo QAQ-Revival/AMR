@@ -497,7 +497,7 @@ private fun SpineControls(playback: SpinePlayback, overlay: Boolean) {
 // ---- pictures ------------------------------------------------------------------------------------
 
 @Composable
-private fun rememberImage(viewer: BundleViewer, entry: ImageEntry, maxSide: Int = 2048): ImageBitmap? {
+private fun rememberImage(viewer: BundleViewer, entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? {
     val image by produceState<ImageBitmap?>(null, entry) { value = viewer.loadImage(entry, maxSide) }
     return image
 }

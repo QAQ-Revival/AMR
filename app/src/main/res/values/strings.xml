@@ -739,4 +739,11 @@
     <string name="resource_kind_misc">Other resources</string>
     <string name="resource_kind_icons">Icons and emblems</string>
     <string name="viewer_particle_texture">Original effect textures. Particle animation is unavailable.</string>
+    <string name="warning_pc_textures">%1$s is a Windows bundle. Only compatible textures are transferred. Android keeps its own materials, skeletons and atlases.</string>
+    <string name="quality_on">Enhance in-game textures</string>
+    <string name="quality_off">Remove in-game enhancement</string>
+    <string name="quality_count">%1$s · %2$d enhanced pages</string>
+    <string name="quality_explain">Rebuild %1$s using the original and enabled mods. Smooth edges and sharpen compatible pages, enlarging small textures up to 2× when safe. This uses extra storage and memory. You can undo it here.</string>
+    <string name="quality_restore">Rebuild %1$s without enhancement. Enabled mods stay in place.</string>
+    <string name="quality_unavailable">No compatible low-resolution textures could be enhanced in this bundle.</string>
 </resources>

@@ -14,4 +14,5 @@ internal object NativeKernels {
 
     external fun decodeBlock(src: ByteArray, offset: Int, length: Int, output: ByteArray, ak: Boolean): Boolean
     external fun applyMask(output: IntArray, mask: IntArray, width: Int, maskWidth: Int): Boolean
+    external fun decodeBc(src: ByteArray, output: IntArray, width: Int, height: Int, format: Int): Boolean
 }

@@ -17,6 +17,9 @@ object TextureFormat {
     const val DXT5 = 12
     const val RGBA4444 = 13
     const val BGRA32 = 14
+    const val BC7 = 25
+    const val BC4 = 26
+    const val BC5 = 27
     const val ETC_RGB4 = 34
     const val ETC2_RGB = 45
     const val ETC2_RGBA1 = 46
@@ -45,7 +48,9 @@ object TextureFormat {
         DXT5 -> "DXT5"
         RGBA4444 -> "RGBA4444"
         BGRA32 -> "BGRA32"
-        25 -> "BC7"
+        BC7 -> "BC7"
+        BC4 -> "BC4"
+        BC5 -> "BC5"
         ETC_RGB4 -> "ETC_RGB4"
         ETC2_RGB -> "ETC2_RGB"
         ETC2_RGBA1 -> "ETC2_RGBA1"
@@ -87,7 +92,7 @@ object Textures {
         if (data.isEmpty()) {
             val ref = StreamRefs.find(parsed.tree.root, value).firstOrNull() ?: return null
             val source = resources[ref.nodeName] ?: return null
-            if (ref.size <= 0 || ref.offset + ref.size > source.size) return null
+            if (ref.size <= 0 || ref.offset < 0 || ref.offset > source.size - ref.size) return null
             data = source.copyOfRange(ref.offset.toInt(), (ref.offset + ref.size).toInt())
         }
         TextureFormat.astcBlock(format)?.let { block -> data = stripAstcHeader(data, width, height, block) }
@@ -130,12 +135,17 @@ object Textures {
         val h = texture.height
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return null
         val d = texture.data
+        if (texture.format >= TextureFormat.ETC_RGB4 && texture.format != TextureFormat.R8) return null
         val out = IntArray(w * h)
         fun at(i: Int) = d[i].toInt() and 0xFF
         fun put(x: Int, y: Int, argb: Int) {
             out[(h - 1 - y) * w + x] = argb // Unity stores rows bottom-up
         }
         when (texture.format) {
+            TextureFormat.BC4, TextureFormat.BC5, TextureFormat.BC7 -> {
+                val native = org.qaqrevival.amr.unity.NativeKernels
+                if (!native.available || !native.decodeBc(d, out, w, h, texture.format)) return null
+            }
             TextureFormat.RGBA32 -> {
                 if (d.size < w * h * 4) return null
                 for (i in 0 until w * h) {
@@ -257,20 +267,38 @@ object Textures {
         }
     }
 
-    /** Puts the red channel of [alpha] into the alpha channel of [color] (same size, ARGB). */
+    /** Returns a new ARGB buffer, keeping the source untouched. */
     fun applyAlpha(color: IntArray, alpha: IntArray, width: Int, height: Int, alphaWidth: Int, alphaHeight: Int): IntArray {
-        if (color.size >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available &&
-            color.size.toLong() == width.toLong() * height && alpha.size.toLong() == alphaWidth.toLong() * alphaHeight) {
-            val copy = color.copyOf()
-            if (org.qaqrevival.amr.unity.NativeKernels.applyMask(copy, alpha, width, alphaWidth)) return copy
+        return color.copyOf().also { applyAlphaInPlace(it, alpha, width, height, alphaWidth, alphaHeight) }
+    }
+
+    /** Bilinear at texel centres for half-resolution masks, matching normalized GPU UVs. */
+    fun applyAlphaInPlace(color: IntArray, alpha: IntArray, width: Int, height: Int, alphaWidth: Int, alphaHeight: Int) {
+        if (width == alphaWidth && height == alphaHeight) {
+            if (color.size >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available &&
+                color.size.toLong() == width.toLong() * height && alpha.size.toLong() == alphaWidth.toLong() * alphaHeight) {
+                if (org.qaqrevival.amr.unity.NativeKernels.applyMask(color, alpha, width, alphaWidth)) return
+            }
+            for (i in color.indices) color[i] = ((alpha[i] and 0xff0000) shl 8) or (color[i] and 0xffffff)
+            return
         }
-        val out = IntArray(color.size)
+        fun coordinates(n: Int, src: Int) = IntArray(n) {
+            (((2L * it + 1) * src * 128 / n).toInt() - 128).coerceIn(0, (src - 1) * 256)
+        }
+        val xs = coordinates(width, alphaWidth)
+        val ys = coordinates(height, alphaHeight)
         for (y in 0 until height) for (x in 0 until width) {
-            val ax = if (alphaWidth == width) x else x * alphaWidth / width
-            val ay = if (alphaHeight == height) y else y * alphaHeight / height
-            val a = (alpha[ay * alphaWidth + ax] shr 16) and 0xFF
-            out[y * width + x] = (a shl 24) or (color[y * width + x] and 0xFFFFFF)
+            val x0 = xs[x] ushr 8
+            val x1 = minOf(x0 + 1, alphaWidth - 1)
+            val y0 = ys[y] ushr 8
+            val y1 = minOf(y0 + 1, alphaHeight - 1)
+            val fx = xs[x] and 255
+            val fy = ys[y] and 255
+            fun row(j: Int) = (alpha[j * alphaWidth + x0] ushr 16 and 255) * (256 - fx) +
+                (alpha[j * alphaWidth + x1] ushr 16 and 255) * fx
+            val a = (row(y0) * (256 - fy) + row(y1) * fy + 32768) ushr 16
+            val i = y * width + x
+            color[i] = (a shl 24) or (color[i] and 0xffffff)
         }
-        return out
     }
 }

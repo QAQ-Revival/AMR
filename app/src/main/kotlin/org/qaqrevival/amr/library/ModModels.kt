@@ -27,6 +27,7 @@ data class ModFile(
     val contents: List<String> = emptyList(),
     /** Where the file was inside the imported archive. */
     val origin: String = "",
+    val comparisonVersion: Int = 0,
 )
 
 /** A note about an imported file, rendered in the current language by the UI. */
@@ -34,6 +35,7 @@ data class ModFile(
 data class ModWarning(val code: String, val file: String = "", val detail: String = "") {
     companion object {
         const val PLATFORM = "platform"
+        const val PC_TEXTURES = "pc_textures"
         const val UNRESOLVED = "unresolved"
         const val SAME_AS_GAME = "same_as_game"
         const val NO_CHANGE = "no_change"

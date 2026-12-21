@@ -74,7 +74,9 @@ class StreamRef(
         set(value) {
             holder[offsetKey] = value
         }
-    val size: Long get() = holder.long(sizeKey)
+    var size: Long
+        get() = holder.long(sizeKey)
+        set(value) { holder[sizeKey] = value }
 
     /** Node name inside the bundle, e.g. `CAB-…​.resS`. */
     val nodeName: String get() = path.substringAfterLast('/')

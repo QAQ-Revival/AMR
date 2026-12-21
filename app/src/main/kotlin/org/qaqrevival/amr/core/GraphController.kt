@@ -395,6 +395,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun launchGame() = graph.operations.launchGame()
     override fun repair() = graph.operations.repair()
     override fun restoreAll() = graph.operations.restoreAll()
+    override fun setTextureQuality(logical: String, enabled: Boolean) = graph.operations.setTextureQuality(logical, enabled)
 
     override fun pickImport(folder: Boolean) {
         host?.pickImport(folder)

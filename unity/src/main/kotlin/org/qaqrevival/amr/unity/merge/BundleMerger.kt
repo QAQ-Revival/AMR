@@ -4,6 +4,11 @@ import org.qaqrevival.amr.unity.assets.AssetBundleInfo
 import org.qaqrevival.amr.unity.assets.ClassId
 import org.qaqrevival.amr.unity.assets.ParsedObject
 import org.qaqrevival.amr.unity.assets.StreamRefs
+import org.qaqrevival.amr.unity.assets.TextureData
+import org.qaqrevival.amr.unity.assets.TextureFormat
+import org.qaqrevival.amr.unity.assets.TextureQuality
+import org.qaqrevival.amr.unity.assets.Textures
+import org.qaqrevival.amr.unity.serialized.int
 import org.qaqrevival.amr.unity.assets.resourceMap
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.bundle.BundleNode
@@ -60,6 +65,7 @@ class MergeResult(
     val conflicts: List<Conflict>,
     /** Layers that still own at least one output object after all overrides. */
     val activeLayers: Set<String> = emptySet(),
+    val enhancedPages: Int = 0,
 ) {
     val changed: Boolean get() = bytes != null
 }
@@ -70,14 +76,14 @@ class DeltaResult(val delta: Set<Long>, val replaced: Int, val added: Int, val i
 /**
  * Builds a game bundle from the **current** original and the objects mods change.
  *
- * Objects are moved as serialized bytes, so textures keep whatever compressed format the mod used.
+ * Native objects keep their encoding. Windows textures are decoded into the target layout.
  * Objects the game added after the mod was made stay in place, which is what repairs a mod after
  * an update adds e.g. a new skin to the same bundle.
  */
 object BundleMerger {
     private val STREAM_ALIGNMENT = 16
 
-    fun delta(base: BundleFile, mod: BundleFile): DeltaResult {
+    fun delta(base: BundleFile, mod: BundleFile, codec: TextureCodec = TextureCodec()): DeltaResult {
         val pairs = pairFiles(base, mod)
         if (pairs.isEmpty()) return DeltaResult(emptySet(), 0, 0, 0, false)
         val baseResources = base.resourceMap()
@@ -89,7 +95,16 @@ object BundleMerger {
         for ((baseNode, modNode) in pairs) {
             val baseSf = SerializedFile.read(baseNode.data)
             val modSf = SerializedFile.read(modNode.data)
-            val d = diff(modSf, modResources, baseSf, baseResources)
+            if (crossPlatform(baseSf, modSf)) {
+                if (pairs.size != 1 || mod.serializedNodes.size != 1 || base.serializedNodes.size != 1)
+                    throw UnityFormatException("Multiple serialized PC files")
+                val changes = TextureTransfer(baseSf, baseResources, modSf, modResources, codec).transfer(null, null, null)
+                result += changes
+                replaced += changes.size
+                identical += modSf.objects.count { it.classId == ClassId.TEXTURE_2D } - changes.size
+                continue
+            }
+            val d = diff(modSf, modResources, baseSf, baseResources, codec)
             result += d.changed
             replaced += d.replaced
             added += d.added
@@ -98,16 +113,24 @@ object BundleMerger {
         return DeltaResult(result, replaced, added, identical, true)
     }
 
+    private fun crossPlatform(base: SerializedFile, mod: SerializedFile): Boolean {
+        if (base.targetPlatform != 13 || mod.targetPlatform == 13) return false
+        if (mod.targetPlatform !in setOf(5, 19)) throw UnityFormatException("Unsupported platform ${mod.targetPlatform}")
+        return true
+    }
+
     /**
      * @param consume empties the layers' bundles once their data has been taken over, so a large
      *   mod is not held beside the output while that is written. The layers are useless afterwards.
      */
-    fun merge(base: BundleFile, layers: List<MergeLayer>, compression: Int = CompressionType.LZ4, consume: Boolean = false): MergeResult {
+    fun merge(base: BundleFile, layers: List<MergeLayer>, compression: Int = CompressionType.LZ4, consume: Boolean = false,
+              codec: TextureCodec = TextureCodec(), enhance: Boolean = false): MergeResult {
         val baseResources = base.resourceMap()
         val reports = ArrayList<LayerReport>()
         val owners = HashMap<Pair<String, Long>, MutableList<String>>()
         val targets = LinkedHashMap<String, Target>()
         val layerWarnings = HashMap<String, MutableList<String>>()
+        val budget = TextureBudget()
 
         for (layer in layers) {
             val warnings = layerWarnings.getOrPut(layer.id) { ArrayList() }
@@ -138,12 +161,32 @@ object BundleMerger {
                 if (consume) modNode.data = ByteArray(0)
                 if (modSf.unityVersion != target.original.unityVersion) warnings += "unity-version:${modSf.unityVersion}->${target.original.unityVersion}"
                 if (modSf.targetPlatform != target.original.targetPlatform) warnings += "platform:${modSf.targetPlatform}->${target.original.targetPlatform}"
+                if (crossPlatform(target.original, modSf)) {
+                    if (pairs.size != 1 || bundle.serializedNodes.size != 1 || base.serializedNodes.size != 1)
+                        throw UnityFormatException("Multiple serialized PC files")
+                    val transfer = TextureTransfer(target.original, baseResources, modSf, modResources, codec)
+                    // A new partial selection may not have measured its complete delta yet.
+                    val all = layer.delta ?: if (layer.parts != null) transfer.transfer(null, null, null) else null
+                    val changed = transfer.transfer(all, layer.parts) { page, surface ->
+                        budget.reserve(surface.data.size * (if (page.mask == null) 4 else 5))
+                        target.install(page, surface)
+                        for (id in page.ids) {
+                            owners.getOrPut(baseNode.path to id) { ArrayList() } += layer.id
+                            used += id
+                        }
+                        converted += page.ids.size
+                        replaced += page.ids.size
+                    }
+                    complete += all ?: changed
+                    identical += modSf.objects.count { it.classId == ClassId.TEXTURE_2D } - changed.size
+                    continue
+                }
                 val measured = layer.delta?.let { wanted ->
                     val byPid = modSf.objects.associateBy { it.pathId }
                     val selected = wanted.filter { byPid[it] != null && byPid[it]!!.classId != ClassId.ASSET_BUNDLE }.toSet()
                     val baseIds = target.original.objects.associateBy { it.pathId }
                     Diff(selected, selected.count { baseIds.containsKey(it) }, selected.count { !baseIds.containsKey(it) }, modSf.objects.size - selected.size)
-                } ?: diff(modSf, modResources, target.original, baseResources)
+                } ?: diff(modSf, modResources, target.original, baseResources, codec)
                 complete += measured.changed
                 val links = textureDependencies(target.original, modSf, measured.changed)
                 val masks = links.values.filterTo(mutableSetOf()) { it != 0L }
@@ -182,6 +225,13 @@ object BundleMerger {
             Conflict(key.second, name, obj?.classId ?: 0, ids.distinct())
         }
 
+        var enhanced = 0
+        if (enhance) {
+            val node = base.serializedNodes.singleOrNull() ?: throw UnityFormatException("Expected a single artwork file")
+            val target = targets.getOrPut(node.path) { Target(node, SerializedFile.read(node.data), baseResources) }
+            enhanced = target.enhance(codec, budget)
+        }
+        for (target in targets.values) target.convertDesktopBlocks(codec, budget)
         val changedTargets = targets.values.filter { it.changed }
         if (changedTargets.isEmpty()) return MergeResult(null, reports, conflicts)
 
@@ -200,7 +250,7 @@ object BundleMerger {
         val output = BundleFile(base.formatVersion, base.playerVersion, base.engineVersion, base.flags, outNodes, compression)
         val bytes = output.write(compression)
         verify(bytes, base, targets.values.toList())
-        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet())
+        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet(), enhanced)
     }
 
     /** Re-reads the output and checks every untouched object survived byte for byte. */
@@ -285,7 +335,7 @@ object BundleMerger {
 
     private class Diff(val changed: Set<Long>, val replaced: Int, val added: Int, val identical: Int)
 
-    private fun diff(mod: SerializedFile, modResources: Map<String, ByteArray>, base: SerializedFile, baseResources: Map<String, ByteArray>): Diff {
+    private fun diff(mod: SerializedFile, modResources: Map<String, ByteArray>, base: SerializedFile, baseResources: Map<String, ByteArray>, codec: TextureCodec): Diff {
         val baseIds = base.objects.associateBy { it.pathId }
         val changed = LinkedHashSet<Long>()
         var replaced = 0
@@ -319,7 +369,39 @@ object BundleMerger {
                 }
             }
         }
+        if (base.targetPlatform == 13 && changed.isNotEmpty()) {
+            for (obj in mod.objects) {
+                if (obj.classId != ClassId.TEXTURE_2D || obj.pathId !in changed ||
+                    baseIds[obj.pathId]?.classId != ClassId.TEXTURE_2D) continue
+                if (sameArtwork(mod, obj, modResources, base, baseResources, codec)) {
+                    changed -= obj.pathId
+                    identical++
+                    replaced--
+                }
+            }
+        }
         return Diff(changed, replaced, added, identical)
+    }
+
+    private fun sameArtwork(mod: SerializedFile, obj: ObjectInfo, modResources: Map<String, ByteArray>,
+                            base: SerializedFile, baseResources: Map<String, ByteArray>, codec: TextureCodec): Boolean {
+        val incoming = ParsedObject(mod, obj)
+        val original = ParsedObject(base, base.objectByPathId(obj.pathId) ?: return false)
+        if (incoming.tree == null || original.tree == null || incoming.name.isBlank() || incoming.name != original.name) return false
+        val left = incoming.value
+        val right = original.value
+        if (left.int("m_Width") == right.int("m_Width") && left.int("m_Height") == right.int("m_Height") &&
+            left.int("m_TextureFormat") == right.int("m_TextureFormat")) return false
+        val name = AssetBundleInfo.read(mod)?.name ?: return false
+        val a = Textures.extract(mod, obj.pathId, modResources) ?: return false
+        if (codec.stock?.covers(name, a) == true) return codec.stock.contains(name, a)
+        if (left["m_ColorSpace"] != right["m_ColorSpace"] || left["m_TextureSettings"] != right["m_TextureSettings"]) return false
+        val b = Textures.extract(base, obj.pathId, baseResources) ?: return false
+        // Only consider lower-resolution or re-encoded copies. Keep a higher resolution replacement.
+        if (a.width > b.width || a.height > b.height) return false
+        val src = codec.pixels(a) ?: return false
+        val dst = codec.pixels(b) ?: return false
+        return TextureQuality.equivalent(src, a.width, a.height, dst, b.width, b.height)
     }
 
     private fun sameContent(
@@ -356,6 +438,15 @@ object BundleMerger {
 
     private class Override(val tree: TypeTree, val value: MutableMap<String, Any?>, val streams: Streams?)
 
+    /** Repacking needs room for both the streams and the compressed output. */
+    private class TextureBudget {
+        var remaining = minOf(96L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 6)
+        fun reserve(bytes: Int) {
+            if (bytes > remaining) throw UnityFormatException("Texture conversion exceeds memory budget")
+            remaining -= bytes
+        }
+    }
+
     /** One SerializedFile of the output, collecting changes from all layers. */
     private class Target(val node: BundleNode, val original: SerializedFile, val baseResources: Map<String, ByteArray>) {
         val parts by lazy { BundleParts.read(original) }
@@ -366,6 +457,87 @@ object BundleMerger {
         val restreamed = HashSet<Long>()
         val overrides = HashMap<Long, Override>()
         var changed = false
+
+        private fun current(id: Long): TextureData? {
+            val override = overrides[id] ?: return Textures.extract(sf, id, baseResources)
+            val value = override.value
+            val slice = override.streams?.payloads?.singleOrNull()
+            val data = when {
+                slice == null -> value["image data"] as? ByteArray ?: return null
+                slice.size == slice.data.size -> slice.data
+                else -> slice.data.copyOfRange(slice.offset, slice.offset + slice.size)
+            }
+            return TextureData(id, value.string("m_Name"), value.int("m_Width"), value.int("m_Height"), value.int("m_TextureFormat"), data)
+        }
+
+        fun install(page: Page, surface: Surface) {
+            installTexture(page.id, surface, false, page.mask != null)
+            page.mask?.let { installTexture(it, surface, true, true) }
+        }
+
+        private fun installTexture(id: Long, surface: Surface, mask: Boolean, split: Boolean) {
+            val obj = sf.objectByPathId(id) ?: throw UnityFormatException("Missing texture $id")
+            val tree = sf.typeOf(obj)?.typeTree ?: throw UnityFormatException("Missing texture tree $id")
+            val v = overrides[id]?.value ?: ParsedObject(sf, obj).value
+            val refs = StreamRefs.find(tree.root, v)
+            if ("image data" !in v || "m_TextureFormat" !in v || v.int("m_ImageCount") > 1 ||
+                v.int("m_TextureDimension") !in setOf(0, 2) || refs.size > 1) throw UnityFormatException("Unsupported Texture2D layout $id")
+            val bytes = surface.encode(mask, split)
+            v["m_Width"] = surface.w.toLong()
+            v["m_Height"] = surface.h.toLong()
+            v["m_TextureFormat"] = (if (mask) TextureFormat.R8 else TextureFormat.RGBA32).toLong()
+            v["m_CompleteImageSize"] = bytes.size.toLong()
+            v["m_MipCount"] = 1L
+            v["m_MipMap"] = false
+            v["m_MipsStripped"] = 0L
+            v["m_StreamingMipmaps"] = false
+            v["m_PlatformBlob"] = ByteArray(0)
+            val ref = refs.singleOrNull()
+            val streams = if (ref != null && ref.size > 0) {
+                ref.size = bytes.size.toLong()
+                v["image data"] = ByteArray(0)
+                Streams(listOf(Slice(bytes, 0, bytes.size)))
+            } else {
+                v["image data"] = bytes
+                null
+            }
+            overrides[id] = Override(tree, v, streams)
+            touched += id
+            changed = true
+        }
+
+        fun enhance(codec: TextureCodec, budget: TextureBudget): Int {
+            if (sf.targetPlatform != 13) throw UnityFormatException("Expected Android artwork")
+            val layout = Pages(sf, baseResources)
+            var count = 0
+            for (page in layout.entries.values.sortedByDescending { it.ids.any(touched::contains) }) {
+                if (!page.primary || page.mask in layout.shared) continue
+                val tex = current(page.id) ?: continue
+                val factor = TextureQuality.scale(tex.width, tex.height, 2048, page.fixed)
+                if (factor == 0 || tex.format in listOf(1, 9, 26, 27, 63) || tex.format in 66..71) continue
+                val bytes = tex.width * tex.height * factor * factor * (if (page.mask == null) 4 else 5)
+                if (bytes > budget.remaining) continue
+                val surface = page.pixels(::current, codec) ?: continue
+                budget.reserve(bytes)
+                install(page, surface.enhance(factor))
+                count++
+            }
+            return count
+        }
+
+        /** Some Android AB editors put BC blocks directly inside an Android header. */
+        fun convertDesktopBlocks(codec: TextureCodec, budget: TextureBudget) {
+            if (sf.targetPlatform != 13) return
+            for (obj in sf.objects) {
+                if (obj.classId != ClassId.TEXTURE_2D || obj.pathId !in touched) continue
+                val v = overrides[obj.pathId]?.value ?: ParsedObject(sf, obj).value
+                if (!v.int("m_TextureFormat").isDesktopBlock()) continue
+                val tex = current(obj.pathId) ?: throw UnityFormatException("Missing BC texture ${obj.pathId}")
+                val data = codec.pixels(tex) ?: throw UnityFormatException("Unsupported BC texture ${tex.name}")
+                budget.reserve(data.size * 4)
+                installTexture(tex.pathId, Surface(tex.width, tex.height, data, false), false, false)
+            }
+        }
 
         fun put(info: ObjectInfo) {
             val index = sf.objects.indexOfFirst { it.pathId == info.pathId }

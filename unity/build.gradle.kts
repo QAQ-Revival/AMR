@@ -23,6 +23,7 @@ dependencies {
 
 tasks.test {
     providers.gradleProperty("amr.nativeTest").orNull?.let { systemProperty("amr.nativeTest", it) }
+    providers.gradleProperty("amr.android").orNull?.let { systemProperty("amr.android", it) }
     // Point at an Arknights bundle directory to run the real-data checks, e.g.
     // ./gradlew :unity:test -Pamr.bundles="D:/Games/Arknights/Arknights_Data/StreamingAssets/AB/Windows"
     providers.gradleProperty("amr.bundles").orNull?.let { systemProperty("amr.bundles", it) }
@@ -32,4 +33,11 @@ tasks.test {
     // ./gradlew :unity:test --tests "*LargeMergeTest" -Pamr.large="D:/tmp/big" -Pamr.heap=512m
     providers.gradleProperty("amr.large").orNull?.let { systemProperty("amr.large", it) }
     maxHeapSize = providers.gradleProperty("amr.heap").orNull ?: "2g"
+}
+
+tasks.register<JavaExec>("stockIndex") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("org.qaqrevival.amr.unity.StockIndex")
+    args(providers.gradleProperty("amr.pc").get(), rootProject.file("app/src/main/assets/stock_pc.bin"))
+    maxHeapSize = "1g"
 }

@@ -160,9 +160,103 @@ pub unsafe extern "system" fn Java_org_qaqrevival_amr_unity_NativeKernels_applyM
     (!dst.is_null()) as jboolean
 }
 
+// Unity stores mip 0 bottom up, in complete 4x4 blocks even at odd dimensions.
+fn decode_bc(data: &[u8], out: &mut [i32], width: usize, height: usize, format: i32) -> bool {
+    let channels = match format {
+        25 => 4,
+        26 => 1,
+        27 => 2,
+        _ => return false,
+    };
+    let stride = if channels == 1 { 8 } else { 16 };
+    let columns = width.div_ceil(4);
+    if data.len() < columns * height.div_ceil(4) * stride || out.len() != width * height {
+        return false;
+    }
+    let mut block = [0u8; 64];
+    for by in 0..height.div_ceil(4) {
+        for bx in 0..columns {
+            let at = (by * columns + bx) * stride;
+            let src = &data[at..at + stride];
+            match format {
+                25 => bcdec_rs::bc7(src, &mut block, 16),
+                26 => bcdec_rs::bc4(src, &mut block, 4, false),
+                _ => bcdec_rs::bc5(src, &mut block, 8, false),
+            }
+            for iy in 0..4.min(height - by * 4) {
+                for ix in 0..4.min(width - bx * 4) {
+                    let i = (iy * 4 + ix) * channels;
+                    let rgba = match channels {
+                        4 => [block[i + 2], block[i + 1], block[i], block[i + 3]],
+                        2 => [0, block[i + 1], block[i], 255],
+                        _ => [0, 0, block[i], 255],
+                    };
+                    out[(height - 1 - by * 4 - iy) * width + bx * 4 + ix] =
+                        i32::from_le_bytes(rgba);
+                }
+            }
+        }
+    }
+    true
+}
+
+/// # Safety
+/// Called with a compressed byte array and a distinct JVM-owned ARGB array.
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_qaqrevival_amr_unity_NativeKernels_decodeBc(
+    env: *mut JNIEnv,
+    _: jobject,
+    src: jbyteArray,
+    dest: jintArray,
+    width: jint,
+    height: jint,
+    format: jint,
+) -> jboolean {
+    let j = &**env;
+    if src.is_null()
+        || dest.is_null()
+        || !(1..=8192).contains(&width)
+        || !(1..=8192).contains(&height)
+        || j.GetArrayLength.unwrap()(env, dest) != width * height
+    {
+        return 0;
+    }
+    let n = j.GetArrayLength.unwrap()(env, src) as usize;
+    let input = j.GetByteArrayElements.unwrap()(env, src, null_mut());
+    if input.is_null() {
+        return 0;
+    }
+    let output = j.GetIntArrayElements.unwrap()(env, dest, null_mut());
+    let ok = !output.is_null()
+        && decode_bc(
+            slice::from_raw_parts(input.cast(), n),
+            slice::from_raw_parts_mut(output, (width * height) as usize),
+            width as usize,
+            height as usize,
+            format,
+        );
+    if !output.is_null() {
+        j.ReleaseIntArrayElements.unwrap()(env, dest, output, if ok { 0 } else { JNI_ABORT });
+    }
+    j.ReleaseByteArrayElements.unwrap()(env, src, input, JNI_ABORT);
+    ok as jboolean
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bc_clips_partial_blocks_and_flips_rows() {
+        let mut data = [0u8; 16];
+        data[0] = 20;
+        data[8] = 90;
+        let mut out = [0i32; 5];
+        assert!(decode_bc(&data, &mut out, 1, 5, 26));
+        assert_eq!(out.map(|p| (p >> 16) & 255), [90, 20, 20, 20, 20]);
+        assert!(!decode_bc(&data, &mut out, 1, 5, 25));
+        assert!(decode_bc(&[0; 16], &mut [0; 16], 4, 4, 25));
+    }
     #[test]
     fn both_block_layouts_and_overlap() {
         for (bytes, ak) in [([0x24, 65, 66, 2, 0], false), ([0x42, 65, 66, 0, 2], true)] {

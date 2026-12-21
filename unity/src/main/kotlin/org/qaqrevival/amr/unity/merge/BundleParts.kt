@@ -98,7 +98,7 @@ class BundleParts private constructor(
         fun inspect(bytes: ByteArray): BundleParts? {
             val node = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }.serializedNodes.singleOrNull() ?: return null
             val file = SerializedFile.readSelected(node.data) { type, _, _, _ -> type == ClassId.ASSET_BUNDLE }
-            return if (file.targetPlatform == 13) read(file) else null
+            return if (file.targetPlatform in setOf(5, 13, 19)) read(file) else null
         }
 
         internal fun read(file: SerializedFile): BundleParts? = AssetBundleInfo.read(file)?.let(::from)

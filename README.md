@@ -5,6 +5,8 @@
 ## 功能
 
 - 通过 Root 或 Shizuku 读写游戏资源
+- 可导入 Android AB 和 Windows 贴图 MOD。跨平台仅移植能定位到相同游戏资源的贴图，保留 Android 的材质、脚本、骨骼与图集。Windows 的 DXT1、DXT5、BC4、BC5 和 BC7 会转换成 Android 可读的贴图。分部位应用会再次核对两端的资源归属。修改骨骼或重排图集的 PC 包、无法唯一匹配的贴图、超出内存预算的转换会报错，原包留在库里。
+- 游戏内资源预览或已启用的 MOD 详情中可按资源包点「增强游戏内贴图」。按当前原版和已启用的 MOD 重建，适用于立绘、CG、小人和动态贴图。小图在尺寸允许时放大 2 倍，像素坐标固定的精灵图保留尺寸，透明边缘按覆盖度插值。转换有内存上限，可能只增强部分贴图。撤销增强会保留 MOD，「还原全部」会同时撤销增强并关闭 MOD。预览按需处理，无需启动时批量重绘。
 - 导入 zip、7z、rar、文件夹或 `.ab`，导入时可改名；每个 `.ab` 是一个独立的 MOD，按干员和内容类型（原皮、皮肤、动态立绘、语音等）归类
 - 在「剧情」里按主线章节、活动、集成战略和干员密录查看 CG 与立绘。共用的 MOD 只有一个开关，切换前可查看关联剧情。没有可靠名称的资源保留原文件名。
 - 导入记录：每次导入单独成组，导错了可以整批删除
@@ -63,10 +65,14 @@ AMR 从所选客户端的资源清单、游戏 APK 和下载目录读取剧情�
 
 剧情关联来自 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 国服的剧情回顾、集成战略和剧情脚本。用 `python tools/update_resources.py <zh_CN/gamedata 目录>` 生成内置索引，同时更新音乐、敌人、主页背景、主题和名片名称。旧版 CG 图集的纹理 ID 对照保存在 `tools/story_atlases.json`，取自 Android 资源包的 `BundleInspector.summarize` 结果。仅当全部改动对象都能对应到图片时，才按具体图片缩小剧情范围。
 
+### 更新 Windows 原版贴图索引
+
+使用未修改的 Windows 游戏资源执行 `./gradlew :unity:stockIndex "-Pamr.pc=<StreamingAssets/AB/Windows 目录>"`。生成的 `stock_pc.bin` 只保存资源标识和压缩载荷的摘要。相同标识和编码下，任何载荷差异都会保留。无法直接比较的跨编码资源会检查局部像素和透明度，无法保证识别所有版本或细微差异。导入去重仍按目标路径和完整文件摘要判断。已有 MOD 可通过「刷新」重新检查。
+
 ## 声明
 
 AMR 是社区工具，与鹰角网络无关，不提供任何游戏资源。修改游戏文件有风险，后果请自行承担。
 
-还原游戏音频用到的 Vorbis 头表转换自 [python-fsb5](https://github.com/HearthSim/python-fsb5)（MIT）；Spine 骨骼读取与播放为按格式自行实现。
+还原游戏音频用到的 Vorbis 头表转换自 [python-fsb5](https://github.com/HearthSim/python-fsb5)（MIT）。BC 贴图解码使用 [bcdec_rs](https://github.com/ScanMountGoat/image_dds)（MIT）。Spine 骨骼读取与播放为按格式自行实现。
 
 [MIT](LICENSE)

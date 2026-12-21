@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.AmrButton
+import org.qaqrevival.amr.ui.ConfirmDialog
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
@@ -161,6 +163,11 @@ fun ViewerPage(target: String) {
                 ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false, visual = shown.map { it.visual }, labels = shown.map { it.label }) { page ->
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                         item(shown[page].key) { shown[page].content() }
+                        if (story == null && target != ViewerTarget.PICKED) {
+                            for (logical in shown[page].sources) {
+                                item("quality:$logical") { TextureQualityAction(logical) }
+                            }
+                        }
                     }
                 }
             }
@@ -213,6 +220,7 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
                     val applied by amr.applied.collectAsState()
                     // What the game has of the picture now: read again once a mod over it is switched.
                     key(applied.bundles[part.logical.lowercase()]) { PartPreview(ViewerTarget.bundle(part.logical), setOf(part.key)) }
+                    TextureQualityAction(part.logical)
                 }
             }
         }
@@ -220,3 +228,28 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
 }
 
 private val natural = Regex("""\d+""")
+
+@Composable
+internal fun TextureQualityAction(logical: String) {
+    if (ContentTypes.classify(logical) !in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC,
+            ContentTypes.CG, ContentTypes.STORY, ContentTypes.CHIBI, ContentTypes.ENEMY)) return
+    val amr = LocalAmr.current
+    val applied by amr.applied.collectAsState()
+    val pages = applied.bundles[logical.lowercase()]?.enhancedPages ?: 0
+    val enable = pages == 0
+    var confirm by remember(logical, pages) { mutableStateOf(false) }
+    val title = stringResource(if (enable) R.string.quality_on else R.string.quality_off)
+    Section {
+        ArrowPreference(
+            title = title,
+            summary = if (enable) logical else stringResource(R.string.quality_count, logical, pages),
+            onClick = { confirm = true },
+        )
+    }
+    ConfirmDialog(
+        show = confirm, title = title,
+        message = stringResource(if (enable) R.string.quality_explain else R.string.quality_restore, logical),
+        onDismiss = { confirm = false },
+        onConfirm = { amr.setTextureQuality(logical, enable) },
+    )
+}

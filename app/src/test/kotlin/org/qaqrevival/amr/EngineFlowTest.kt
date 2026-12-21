@@ -35,6 +35,7 @@ import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.bundle.BundleNode
 import org.qaqrevival.amr.unity.merge.BundleMerger
 import org.qaqrevival.amr.unity.merge.BundleParts
+import org.qaqrevival.amr.unity.merge.TextureCodec
 import org.qaqrevival.amr.unity.serialized.SerializedFile
 import java.io.File
 import java.io.InputStream
@@ -96,6 +97,40 @@ class EngineFlowTest {
     @After
     fun tearDown() {
         tmp.deleteRecursively()
+    }
+
+    @Test
+    fun qualityOnlySurvivesSyncAndRestoresExactly() = runBlocking {
+        val source = System.getProperty("amr.android")?.let(::File)
+        assumeTrue(source != null)
+        val original = source!!.readBytes()
+        val logical = "skinpack/char_002_amiya.ab"
+        val paths = GamePaths(GameServer.OFFICIAL, File(tmp, "storage").absolutePath)
+        writeGame(paths, logical, original, "v1")
+        val local = LocalFs()
+        val library = ModLibrary(File(tmp, "library"), File(tmp, "state/mods.json"))
+        library.load()
+        // Exercise real serialized layouts without a GLES context. Only feed numerical
+        // test values for small pages, leaving unsupported large textures untouched.
+        val engine = ApplyEngine(library, BackupStore(File(tmp, "backups")), AppliedStore(File(tmp, "state")),
+            OperationLog(File(tmp, "log")), codecProvider = { TextureCodec { tex ->
+                if (tex.width > 512) null else IntArray(tex.width * tex.height) { 0xff445566.toInt() }
+            } }) { id, _ -> "text$id" }
+        fun session() = GameSession(GameServer.OFFICIAL, null, local, GameIndex.parse(File(paths.hotUpdateList).readText()), paths)
+        val sync = engine.sync(session(), emptyList(), quality = mapOf(logical to true))
+        assertEquals(sync.errors.toString(), listOf(logical), sync.written)
+        val record = engine.appliedState(GameServer.OFFICIAL).bundles.getValue(logical)
+        assertTrue(record.enhancedPages > 0)
+        assertTrue(record.layers.isEmpty())
+        val output = BundleFile.read(File(paths.bundle(logical)).readBytes())
+        val sf = SerializedFile.read(output.serializedNodes.single().data)
+        val textures = sf.objects.filter { it.classId == ClassId.TEXTURE_2D }.map { Textures.extract(sf, it.pathId, output.resourceMap())!! }
+        assertTrue(textures.any { it.width == 1024 && it.format == 4 })
+        assertTrue(textures.any { it.width == 1024 && it.format == 63 })
+        assertEquals(1, engine.sync(session(), emptyList()).unchanged)
+        assertEquals(listOf(logical), engine.sync(session(), emptyList(), quality = mapOf(logical to false)).restored)
+        assertArrayEquals(original, File(paths.bundle(logical)).readBytes())
+        assertTrue(engine.appliedState(GameServer.OFFICIAL).bundles.isEmpty())
     }
 
     @Test

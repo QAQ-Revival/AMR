@@ -26,6 +26,8 @@ data class AppliedBundle(
     /** Optional for old records; IDs involved in conflicts and IDs still contributing output. */
     val conflictMods: List<String>? = null,
     val activeMods: List<String>? = null,
+    /** A per-bundle choice, independent of the enabled MOD layers. */
+    val enhancedPages: Int = 0,
 )
 
 fun AppliedBundle.conflictingModIds(): List<String> = conflictMods

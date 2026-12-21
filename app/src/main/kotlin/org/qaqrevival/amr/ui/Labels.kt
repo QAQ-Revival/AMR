@@ -67,6 +67,7 @@ fun listSeparator(): String = stringResource(R.string.list_join)
 @ReadOnlyComposable
 fun warningText(warning: ModWarning): String = when (warning.code) {
     ModWarning.PLATFORM -> stringResource(R.string.warning_platform, warning.file, warning.detail)
+    ModWarning.PC_TEXTURES -> stringResource(R.string.warning_pc_textures, warning.file)
     ModWarning.UNRESOLVED -> stringResource(R.string.warning_unresolved, warning.file)
     ModWarning.SAME_AS_GAME -> stringResource(R.string.warning_same_as_game, warning.file)
     ModWarning.NO_CHANGE -> stringResource(R.string.warning_no_change, warning.file)

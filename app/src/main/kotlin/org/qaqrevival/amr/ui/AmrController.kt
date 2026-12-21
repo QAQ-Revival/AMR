@@ -97,6 +97,7 @@ interface AmrController {
     fun launchGame()
     fun repair()
     fun restoreAll()
+    fun setTextureQuality(logical: String, enabled: Boolean)
 
     // ---- library -------------------------------------------------------------------------------
     /** Opens the system picker: files and archives, or one folder when [folder]. */

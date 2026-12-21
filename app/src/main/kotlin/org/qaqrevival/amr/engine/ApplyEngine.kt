@@ -24,6 +24,7 @@ import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.merge.BundleMerger
 import org.qaqrevival.amr.unity.merge.MergeLayer
+import org.qaqrevival.amr.unity.merge.TextureCodec
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
@@ -69,8 +70,10 @@ class ApplyEngine(
     private val backups: BackupStore,
     private val applied: AppliedStore,
     private val log: OperationLog,
+    codecProvider: () -> TextureCodec = { TextureCodec() },
     private val texts: Texts,
 ) {
+    internal val codec by lazy(codecProvider)
     private data class Layer(val mod: LibraryMod, val file: ModFile)
 
     /** @param saved whether a copy is in the backups already; one that is not is stored before the file is replaced. */
@@ -82,13 +85,18 @@ class ApplyEngine(
         force: Set<String> = emptySet(),
         progress: Progress = Progress { _, _, _ -> },
         targets: Set<String>? = null,
+        quality: Map<String, Boolean> = emptyMap(),
+        clearQuality: Boolean = false,
     ): SyncReport = withContext(Dispatchers.IO) {
         val server = session.server
         val fs = session.fs
         val state = applied.load(server)
         // A client/resource update needs a full reconciliation. Ordinary switches only touch
         // their own files, including all enabled layers that share any of those files.
-        val selected = targets?.map { it.lowercase() }?.toSet()?.takeIf {
+        // A one-bundle quality action must not reapply unrelated MODs, even if a
+        // client update is pending. Leave the global version stamp for a full sync.
+        val scopedQuality = quality.isNotEmpty()
+        val selected = if (scopedQuality) quality.keys else targets?.map { it.lowercase() }?.toSet()?.takeIf {
             state.versionId == session.index.versionId &&
                 (session.installed == null || state.apkVersionCode == session.installed.versionCode)
         }
@@ -122,12 +130,14 @@ class ApplyEngine(
 
         // A stranger no record and no mod accounts for is left from a run that was cut short.
         val leftovers = strangers.keys.filter { it !in records && it !in desired && it !in returned }
-        val keys = (records.keys + desired.keys + leftovers).distinct().filter { selected == null || it in selected }
+        val keys = (records.keys + desired.keys + leftovers + quality.keys).distinct().filter { selected == null || it in selected }
         try {
             for ((i, key) in keys.withIndex()) {
                 coroutineContext.ensureActive()
                 val layers = desired[key].orEmpty()
                 val record = records[key]
+                val wasEnhanced = (record?.enhancedPages ?: 0) > 0
+                val enhance = !clearQuality && (quality[key] ?: wasEnhanced)
                 val display = record?.logical ?: layers.firstOrNull()?.file?.logical ?: key
                 progress.update(display, i, keys.size)
                 val info = session.index.resolve(key)
@@ -141,7 +151,7 @@ class ApplyEngine(
                     if (layers.isEmpty() && record != null) append("\n").append(record.layers.joinToString())
                 }
                 if (info == null) {
-                    if (layers.isNotEmpty()) {
+                    if (layers.isNotEmpty() || enhance) {
                         rejected += key
                         skipped += texts.get(R.string.sync_missing_in_game, display)
                         log.warn("${skipped.last()}\n${context()}", "Apply")
@@ -156,7 +166,7 @@ class ApplyEngine(
                     // Not the game's own file, and not an original this app put back there.
                     val foreign = strangers[key]?.path == path && key !in returned
 
-                    if (layers.isEmpty()) {
+                    if (layers.isEmpty() && !enhance) {
                         if (record != null && intact) {
                             restore(session, info, record, listChanges, returned)
                             restored += display
@@ -175,7 +185,8 @@ class ApplyEngine(
                         continue
                     }
                     val signature = layers.map { it.mod.layerKey(it.file) }
-                    if (record != null && intact && record.layers == signature && key !in force && (record.layers.size < 2 || record.activeMods != null)) {
+                    if (record != null && intact && record.layers == signature && key !in force && wasEnhanced == enhance &&
+                        layers.none { needsComparison(it.file, session.index.versionId) } && (record.layers.size < 2 || record.activeMods != null)) {
                         if (record.conflicts.isNotEmpty()) {
                             conflictFiles += display
                             conflicts += record.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
@@ -195,7 +206,7 @@ class ApplyEngine(
                         log.warn("${skipped.last()}\n${context()}", "Apply")
                         continue
                     }
-                    if (layers.none { it.mod.partial } && layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
+                    if (!enhance && layers.none { it.mod.partial } && layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
                         // The mod is the game's own file, byte for byte: nothing to lay over it, now or after an update.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
                         records.remove(key)
@@ -204,7 +215,8 @@ class ApplyEngine(
                         unchanged++
                         continue
                     }
-                    val built = build(session, original.bytes, layers)
+                    val built = build(session, original.bytes, layers, enhance)
+                    if (enhance && built.enhanced == 0 && key in quality) throw IOException(texts.get(R.string.quality_unavailable))
                     conflicts += built.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
                     if (built.conflicts.isNotEmpty()) conflictFiles += display
                     if (built.bytes == null) {
@@ -241,6 +253,7 @@ class ApplyEngine(
                         warnings = built.warnings,
                         conflictMods = built.conflictMods,
                         activeMods = built.activeMods,
+                        enhancedPages = built.enhanced,
                     )
                     listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
                     written += display
@@ -267,8 +280,8 @@ class ApplyEngine(
                 server,
                 state.copy(
                     server = server.packageName,
-                    versionId = session.index.versionId,
-                    apkVersionCode = session.installed?.versionCode ?: state.apkVersionCode,
+                    versionId = if (scopedQuality) state.versionId else session.index.versionId,
+                    apkVersionCode = if (scopedQuality) state.apkVersionCode else session.installed?.versionCode ?: state.apkVersionCode,
                     bundles = records,
                     checkedAt = System.currentTimeMillis(),
                     returned = returned,
@@ -323,7 +336,7 @@ class ApplyEngine(
 
     /** Puts every original back and forgets all records. */
     suspend fun restoreAll(session: GameSession, progress: Progress = Progress { _, _, _ -> }): SyncReport =
-        sync(session, emptyList(), emptySet(), progress)
+        sync(session, emptyList(), emptySet(), progress, clearQuality = true)
 
     fun appliedState(server: GameServer): AppliedState = applied.load(server)
 
@@ -468,7 +481,7 @@ class ApplyEngine(
         runCatching { session.fs.stat(path) }.getOrNull()?.let { returned[key] = it.modified }
     }
 
-    private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>, val conflictMods: List<String> = emptyList(), val activeMods: List<String> = emptyList())
+    private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>, val conflictMods: List<String> = emptyList(), val activeMods: List<String> = emptyList(), val enhanced: Int = 0)
 
     private fun readForApply(bytes: ByteArray, modName: String? = null): BundleFile {
         return try {
@@ -481,7 +494,10 @@ class ApplyEngine(
         }
     }
 
-    private fun build(session: GameSession, original: ByteArray, layers: List<Layer>): Built {
+    private fun needsComparison(file: ModFile, version: String): Boolean =
+        file.comparisonVersion == 0 && (file.platform in setOf(5, 19) || file.platform == 13 && file.deltaVersion == version)
+
+    private fun build(session: GameSession, original: ByteArray, layers: List<Layer>, enhance: Boolean): Built {
         val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
         // Never silently fall back to replacing a Unity bundle with raw bytes (or vice versa).
         val unity = BundleFile.isUnityFs(original)
@@ -489,6 +505,7 @@ class ApplyEngine(
             throw IOException(texts.get(R.string.parts_incompatible))
         }
         if (!unity) {
+            if (enhance) throw IOException(texts.get(R.string.quality_unavailable))
             val top = files.last()
             val bytes = top.second.readBytes()
             val ids = files.map { it.first.mod.id }.distinct()
@@ -505,10 +522,10 @@ class ApplyEngine(
                     throw IOException(texts.get(R.string.parts_refresh))
                 }
                 readForApply(bytes, layer.mod.info.name)
-            }, layer.file.delta?.toSet(), layer.mod.state.parts)
+            }, layer.file.delta?.takeUnless { needsComparison(layer.file, session.index.versionId) }?.toSet(), layer.mod.state.parts)
         }
         val result = try {
-            BundleMerger.merge(base, mergeLayers, consume = true)
+            BundleMerger.merge(base, mergeLayers, consume = true, codec = codec, enhance = enhance)
         } catch (e: org.qaqrevival.amr.unity.io.UnityFormatException) {
             if (layers.none { it.mod.partial }) throw e
             throw IOException(texts.get(R.string.parts_incompatible) + " " + e.message, e)
@@ -522,7 +539,7 @@ class ApplyEngine(
         val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } }
         val deltas = result.layers.associate { it.id to it.completeDelta }
         return Built(result.bytes, conflicts, warnings, deltas,
-            result.conflicts.flatMap { it.layers }.distinct(), layers.map { it.mod.id }.filter { it in result.activeLayers }.distinct())
+            result.conflicts.flatMap { it.layers }.distinct(), layers.map { it.mod.id }.filter { it in result.activeLayers }.distinct(), result.enhancedPages)
     }
 
     private fun isUnityFs(file: java.io.File): Boolean {
@@ -533,11 +550,12 @@ class ApplyEngine(
     /** Remembers which objects each mod changes, measured against a pristine original. */
     private suspend fun learnDeltas(layers: List<Layer>, deltas: Map<String, Set<Long>>, versionId: String) {
         for (layer in layers) {
-            if (layer.file.delta != null) continue
+            if (layer.file.delta != null && !needsComparison(layer.file, versionId)) continue
             val delta = deltas[layer.mod.id] ?: continue
             library.update(layer.mod.id) { info ->
                 info.copy(files = info.files.map { file ->
-                    if (file.sha1 == layer.file.sha1 && file.delta == null) file.copy(delta = delta.sorted(), deltaVersion = versionId) else file
+                    if (file.sha1 == layer.file.sha1 && (file.delta == null || needsComparison(file, versionId)))
+                        file.copy(delta = delta.sorted(), deltaVersion = versionId, comparisonVersion = 1) else file
                 })
             }
         }

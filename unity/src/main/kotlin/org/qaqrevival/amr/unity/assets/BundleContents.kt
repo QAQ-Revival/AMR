@@ -218,6 +218,10 @@ class BundleContents private constructor(
 
         fun read(bundle: BundleFile): BundleContents {
             val files = bundle.serializedNodes.mapNotNull { runCatching { SerializedFile.read(it.data) }.getOrNull() }
+            return read(files, bundle.resourceMap())
+        }
+
+        internal fun read(files: List<SerializedFile>, resources: Map<String, ByteArray>, keepCompanions: Boolean = false): BundleContents {
             val textures = LinkedHashMap<ObjectRef, Tex>()
             val materials = HashMap<ObjectRef, Mat>()
             val gameObjects = HashMap<ObjectRef, String>()
@@ -496,7 +500,7 @@ class BundleContents private constructor(
             }
             // `…b` is a smaller copy of an illustration that is also there in full.
             val names = images.map { it.name.lowercase() }.toSet()
-            images.removeAll { it.crop == null && it.name.endsWith("b", true) && it.name.dropLast(1).lowercase() in names }
+            if (!keepCompanions) images.removeAll { it.crop == null && it.name.endsWith("b", true) && it.name.dropLast(1).lowercase() in names }
 
             // ---- story faces ----------------------------------------------------------------
             val faces = ArrayList<FaceSet>()
@@ -539,7 +543,7 @@ class BundleContents private constructor(
             images.sortWith(compareByDescending<ImageEntry> { it.primary }.thenByDescending { it.width.toLong() * it.height })
 
             val texts = textAssets.filter { it.key !in usedTexts }.map { (ref, t) -> TextEntry(t.first, ref, t.second) }
-            val contents = BundleContents(files, bundle.resourceMap(), abName, spines, images, sounds.sortedBy { it.name }, faces, texts)
+            val contents = BundleContents(files, resources, abName, spines, images, sounds.sortedBy { it.name }, faces, texts)
             return if (spines.any { it.pages.isEmpty() }) contents.withNamedPages(textures.values.map { Triple(it.ref, it.name, it.width to it.height) }, alphaOf) else contents
         }
 

@@ -258,6 +258,23 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
+    fun setTextureQuality(logical: String, enabled: Boolean) {
+        scope.launch {
+            val title = t(if (enabled) R.string.quality_on else R.string.quality_off)
+            val key = logical.lowercase()
+            runCatching {
+                exclusive(title) { progress ->
+                    val session = graph.games.session()
+                    prepare(session)
+                    val report = graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress,
+                        quality = mapOf(key to enabled))
+                    _update.value = graph.engine.check(session, graph.library.enabledInOrder(), targets = report.targets, previous = _update.value)
+                    report
+                }
+            }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
+        }
+    }
+
     fun restoreAll() {
         scope.launch {
             val title = t(R.string.op_restore_all)

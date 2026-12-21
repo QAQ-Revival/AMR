@@ -107,6 +107,8 @@ object PreviewRenderer {
      * [maxSide] on its longer side.
      */
     fun decodeRaw(texture: TextureData, maxSide: Int): Pixels? {
+        if (texture.width !in 1..8192 || texture.height !in 1..8192 ||
+            texture.width.toLong() * texture.height > org.qaqrevival.amr.unity.assets.TextureQuality.MAX_PIXELS) return null
         Textures.decodeSoftware(texture)?.let { return shrink(Pixels(texture.width, texture.height, it), maxSide) }
         val internal = glFormat(texture.format) ?: return null
         val size = Textures.compressedSize(texture.format, texture.width, texture.height) ?: return null
@@ -174,7 +176,7 @@ in vec2 aPos;
 out vec2 vUv;
 void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }"""
         private const val FRAGMENT = """#version 300 es
-precision mediump float;
+precision highp float;
 uniform sampler2D uTex;
 in vec2 vUv;
 out vec4 color;

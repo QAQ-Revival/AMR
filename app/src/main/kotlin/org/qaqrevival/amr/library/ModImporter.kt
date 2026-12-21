@@ -439,7 +439,8 @@ class ModImporter(
     ): ModFile {
         val md5 = Hashes.md5(bytes)
         if (summary != null && summary.targetPlatform != 0 && summary.targetPlatform != BundleSummary.PLATFORM_ANDROID) {
-            warnings += ModWarning(ModWarning.PLATFORM, name, BundleSummary.platformName(summary.targetPlatform))
+            val pc = summary.targetPlatform in setOf(BundleSummary.PLATFORM_WINDOWS, BundleSummary.PLATFORM_WINDOWS64)
+            warnings += ModWarning(if (pc) ModWarning.PC_TEXTURES else ModWarning.PLATFORM, name, BundleSummary.platformName(summary.targetPlatform))
         }
         if (logical == null) warnings += ModWarning(ModWarning.UNRESOLVED, name)
         var delta: List<Long>? = null
@@ -447,7 +448,10 @@ class ModImporter(
         var replaced = 0
         var added = 0
         var identical = 0
-        if (previous != null && previous.delta != null && previous.sha1 == sha1 && previous.logical == logical) {
+        var comparisonVersion = 1
+        if (previous != null && previous.delta != null && previous.sha1 == sha1 && previous.logical == logical &&
+            (previous.comparisonVersion > 0 || game == null || (previous.platform == 13 && previous.deltaVersion != game.index.versionId))) {
+            comparisonVersion = previous.comparisonVersion
             // A delta is based on the original at import. Keep it across game upgrades.
             delta = previous.delta
             deltaVersion = previous.deltaVersion
@@ -465,11 +469,10 @@ class ModImporter(
                 val current = game.fs.md5(game.paths.bundle(info.stored))
                 if (current == md5) {
                     warnings += ModWarning(ModWarning.SAME_AS_GAME, name)
-                    return@runCatching
                 }
                 // Measure against the unmodified original; skip when none can be trusted.
                 val original = engine.pristineOriginal(game, info) ?: return@runCatching
-                val result = BundleMerger.delta(BundleFile.read(original), bundle)
+                val result = BundleMerger.delta(BundleFile.read(original), bundle, engine.codec)
                 if (result.matchedFile) {
                     delta = result.delta.sorted()
                     deltaVersion = game.index.versionId
@@ -500,6 +503,7 @@ class ModImporter(
             identical = identical,
             contents = listOf(type),
             origin = origin,
+            comparisonVersion = comparisonVersion,
         )
     }
 
