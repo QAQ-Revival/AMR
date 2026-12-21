@@ -132,6 +132,18 @@ class SerializedFile(
 
     fun objectByPathId(pathId: Long): ObjectInfo? = objects.firstOrNull { it.pathId == pathId }
 
+    /** Merge replaces payloads wholesale. Keep separate records for the editable
+     * table while sharing immutable bytes with the original used for comparison. */
+    internal fun editableCopy() = SerializedFile(
+        version, bigEndian, unityVersion, targetPlatform, enableTypeTree,
+        types.mapTo(ArrayList()) { it.copy() }, bigIdEnabled,
+        objects.mapTo(ArrayList()) {
+            ObjectInfo(it.pathId, it.typeIndex, it.classId, it.data, it.isDestroyed, it.legacyScriptIndex, it.stripped)
+        },
+        scriptTypes.toMutableList(), externals.toMutableList(), refTypes.toMutableList(),
+        userInformation, headerReserved, headerUnknown, originalDataAlignment,
+    )
+
     fun write(): ByteArray {
         val meta = ByteWriter(64 * 1024, bigEndian)
         if (version >= 7) meta.cstring(unityVersion)
@@ -141,17 +153,11 @@ class SerializedFile(
         for (type in types) type.write(meta, version, enableTypeTree, isRefType = false)
         if (version in 7..13) meta.i32(bigIdEnabled)
 
-        // Lay out the object data first so the offsets are known.
-        val dataWriter = ByteWriter(objects.sumOf { it.data.size + 8 } + 16, bigEndian)
-        val starts = LongArray(objects.size)
-        objects.forEachIndexed { i, obj ->
-            dataWriter.align(8)
-            starts[i] = dataWriter.size.toLong()
-            dataWriter.bytes(obj.data)
-        }
-
+        // Record offsets without first copying the entire texture payload.
+        var dataSize = 0L
         meta.i32(objects.size)
-        objects.forEachIndexed { i, obj ->
+        for (obj in objects) {
+            dataSize = (dataSize + 7) and -8L
             if (version >= 14) {
                 meta.align(4)
                 meta.i64(obj.pathId)
@@ -160,7 +166,8 @@ class SerializedFile(
             } else {
                 meta.i32(obj.pathId.toInt())
             }
-            if (version >= 22) meta.i64(starts[i]) else meta.u32(starts[i])
+            if (version >= 22) meta.i64(dataSize) else meta.u32(dataSize)
+            dataSize += obj.data.size
             meta.u32(obj.data.size.toLong())
             meta.i32(obj.typeIndex)
             if (version < 16) meta.u16(obj.classId)
@@ -200,10 +207,9 @@ class SerializedFile(
         var dataOffset = (headerSize + metadata.size).toLong()
         val alignment = if (originalDataAlignment >= 16) originalDataAlignment else 16
         dataOffset = (dataOffset + alignment - 1) / alignment * alignment
-        val data = dataWriter.toByteArray()
-        val fileSize = dataOffset + data.size
-
-        val out = ByteWriter((fileSize + 16).toInt(), bigEndian = true)
+        val fileSize = dataOffset + dataSize
+        if (fileSize > Int.MAX_VALUE - 16) throw UnityFormatException("Serialized file too large")
+        val out = ByteWriter(fileSize.toInt(), bigEndian = true)
         if (version >= 22) {
             out.i32(0); out.i32(0); out.i32(version); out.i32(0)
             out.u8(if (bigEndian) 1 else 0)
@@ -222,8 +228,11 @@ class SerializedFile(
         }
         out.bytes(metadata)
         out.zeros((dataOffset - out.size).toInt())
-        out.bytes(data)
-        return out.toByteArray()
+        for (obj in objects) {
+            out.align(8, dataOffset.toInt())
+            out.bytes(obj.data)
+        }
+        return out.finish()
     }
 
     companion object {

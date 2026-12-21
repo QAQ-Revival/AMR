@@ -38,7 +38,7 @@ object TypeTreeValues {
     fun write(tree: TypeTree, value: Map<String, Any?>, bigEndian: Boolean, sizeHint: Int = 1024): ByteArray {
         val writer = ByteWriter(sizeHint, bigEndian)
         writeNode(tree.root, value, writer)
-        return writer.toByteArray()
+        return writer.finish()
     }
 
     private fun isArrayContainer(node: TypeTreeNode): Boolean =

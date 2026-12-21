@@ -186,7 +186,7 @@ fun GlobalOverlays(bottomBar: Dp?) {
         title = shownFailure?.title,
         summary = shownFailure?.message,
         onDismissRequest = { failure = null },
-        dismiss = if (failedConflicts.isNotEmpty()) stringResource(R.string.modded_conflict) else stringResource(R.string.action_details).takeIf { details.size > PREVIEW_LINES },
+        dismiss = if (failedConflicts.isNotEmpty()) stringResource(R.string.modded_conflict) else stringResource(R.string.action_details).takeIf { details.isNotEmpty() },
         onDismissAction = {
             if (failedConflicts.isNotEmpty()) { resolving = failedConflicts; failure = null } else allDetails = true
         },

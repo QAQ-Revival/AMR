@@ -841,7 +841,8 @@ fun PreviewLines(lines: List<String>, modifier: Modifier = Modifier, max: Int = 
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         shown.forEach { line ->
-            Text(line, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(line, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary,
+                maxLines = if (shown.size == 1) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
         if (lines.size > shown.size) {
             Text(stringResource(R.string.list_more, lines.size - shown.size), style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary)

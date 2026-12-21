@@ -3,6 +3,7 @@ package org.qaqrevival.amr.unity.bundle
 import org.qaqrevival.amr.unity.compress.Codecs
 import org.qaqrevival.amr.unity.compress.CompressionType
 import org.qaqrevival.amr.unity.compress.Lz4
+import org.qaqrevival.amr.unity.compress.Lzma
 import org.qaqrevival.amr.unity.io.ByteReader
 import org.qaqrevival.amr.unity.io.ByteWriter
 import org.qaqrevival.amr.unity.io.UnityFormatException
@@ -236,7 +237,7 @@ class BundleFile(
             val total = uncompressedSizes.sumOf { it.toLong() and 0xFFFFFFFFL }
             if (total > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle data too large ($total)")
             val nodes = entries.map { entry ->
-                if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > total) {
+                if (entry.offset < 0 || entry.size < 0 || entry.offset > total - entry.size) {
                     throw UnityFormatException("Node ${entry.path} outside data")
                 }
                 BundleNode(entry.path, entry.flags, if (skip?.invoke(entry.path, entry.flags) == true) ByteArray(0) else ByteArray(entry.size.toInt()))
@@ -246,25 +247,38 @@ class BundleFile(
             for (i in 0 until blockCount) {
                 val packed = compressedSizes[i]
                 val size = uncompressedSizes[i]
-                if (packed < 0 || size < 0 || reader.position + packed > bytes.size) throw UnityFormatException("Truncated block $i")
+                if (packed < 0 || size < 0 || packed > reader.remaining) throw UnityFormatException("Truncated block $i")
                 val end = out + size
                 val wanted = entries.indices.filter { nodes[it].data.isNotEmpty() && entries[it].offset < end && entries[it].offset + entries[it].size > out }
                 if (wanted.isNotEmpty()) {
                     val type = blockFlags[i] and 0x3F
-                    val block: ByteArray
-                    val start: Int
-                    if (type == CompressionType.NONE) {
-                        if (reader.position + size > bytes.size) throw UnityFormatException("Truncated block $i")
-                        block = bytes
-                        start = reader.position
-                    } else {
-                        block = Codecs.decompress(type, bytes, reader.position, packed, size)
-                        start = 0
+                    fun copyRange(block: ByteArray, start: Int, position: Long, count: Int) {
+                        for (k in wanted) {
+                            val from = maxOf(entries[k].offset, position)
+                            val to = minOf(entries[k].offset + entries[k].size, position + count)
+                            if (from < to) System.arraycopy(block, start + (from - position).toInt(), nodes[k].data,
+                                (from - entries[k].offset).toInt(), (to - from).toInt())
+                        }
                     }
-                    for (k in wanted) {
-                        val from = maxOf(entries[k].offset, out)
-                        val to = minOf(entries[k].offset + entries[k].size, end)
-                        System.arraycopy(block, start + (from - out).toInt(), nodes[k].data, (from - entries[k].offset).toInt(), (to - from).toInt())
+                    when (type) {
+                        CompressionType.NONE -> {
+                            if (packed != size) throw UnityFormatException("Stored block size mismatch")
+                            copyRange(bytes, reader.position, out, size)
+                        }
+                        CompressionType.LZMA -> {
+                            // Legacy bundles may put every node in a single large block.
+                            val scratch = ByteArray(minOf(size, DEFAULT_BLOCK_SIZE))
+                            Lzma.readBlock(bytes, reader.position, packed, size) { stream ->
+                                var at = 0
+                                while (at < size) {
+                                    val count = minOf(scratch.size, size - at)
+                                    stream.readFully(scratch, 0, count)
+                                    copyRange(scratch, 0, out + at, count)
+                                    at += count
+                                }
+                            }
+                        }
+                        else -> copyRange(Codecs.decompress(type, bytes, reader.position, packed, size), 0, out, size)
                     }
                 }
                 reader.skip(packed)

@@ -7,9 +7,74 @@ import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.bundle.BundleNode
 import org.qaqrevival.amr.unity.compress.CompressionType
 import org.qaqrevival.amr.unity.io.ByteReader
+import org.qaqrevival.amr.unity.io.ByteWriter
+import org.qaqrevival.amr.unity.compress.Lzma
 import java.nio.ByteBuffer
 
 class BundleLayoutTest {
+    private fun lzmaBlock(data: ByteArray, eos: Boolean): ByteArray {
+        val options = org.tukaani.xz.LZMA2Options(1)
+        val packed = java.io.ByteArrayOutputStream()
+        val stream = org.tukaani.xz.LZMAOutputStream(packed, options, eos)
+        val properties = stream.props.toByte()
+        stream.use { it.write(data) }
+        return ByteBuffer.allocate(5 + packed.size()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put(properties).putInt(options.dictSize).put(packed.toByteArray()).array()
+    }
+
+    @Test
+    fun acceptsBothUnityLzmaEndingsAndChecksDeclaredSize() {
+        val stock = sample()
+        val first = stock.nodes.first().data
+        val last = stock.nodes.last().data
+        val data = first + last
+        for (eos in listOf(false, true)) {
+            val packed = lzmaBlock(data, eos)
+            val info = ByteWriter()
+            info.zeros(16)
+            info.i32(1)
+            info.i32(data.size)
+            info.i32(packed.size)
+            info.u16(CompressionType.LZMA)
+            info.i32(2)
+            for ((i, node) in stock.nodes.withIndex()) {
+                info.i64(if (i == 0) 0L else first.size.toLong())
+                info.i64(node.data.size.toLong())
+                info.i32(node.flags)
+                info.cstring(node.path)
+            }
+            val table = lzmaBlock(info.toByteArray(), eos)
+            val file = ByteWriter()
+            file.cstring("UnityFS")
+            file.i32(6)
+            file.cstring("5.x.x")
+            file.cstring("2019.4.0f1")
+            val at = file.size
+            file.i64(0)
+            file.i32(table.size)
+            file.i32(info.size)
+            file.i32(0x41)
+            file.bytes(table)
+            file.bytes(packed)
+            file.patchI64(at, file.size.toLong())
+            val bytes = file.toByteArray()
+            val read = BundleFile.read(bytes)
+            assertArrayEquals(first, read.nodes.first().data)
+            assertArrayEquals(last, read.nodes.last().data)
+            val partial = BundleFile.read(bytes) { _, flags -> flags == 4 }
+            assertEquals(0, partial.nodes.first().data.size)
+            assertArrayEquals(last, partial.nodes.last().data)
+            for (length in listOf(data.size - 1, data.size + 1)) {
+                org.junit.Assert.assertThrows(Exception::class.java) {
+                    Lzma.decompress(packed, 0, packed.size, length)
+                }
+            }
+            org.junit.Assert.assertThrows(Exception::class.java) {
+                Lzma.decompress(packed, 0, packed.size / 2, data.size)
+            }
+        }
+    }
+
     private fun sample(): BundleFile {
         val small = ByteArray(5_000) { (it * 7).toByte() }
         // Longer than one block, so nodes and blocks do not line up.

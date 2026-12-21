@@ -295,6 +295,9 @@
     <string name="error_not_installed">沒有安裝%1$s的明日方舟</string>
     <string name="error_no_resource_list">找不到遊戲資源清單，請先進入遊戲下載資源</string>
     <string name="sync_nothing">沒有需要改動的檔案</string>
+    <string name="sync_bundle_memory">處理此資源包時記憶體不足，請關閉預覽後重試。</string>
+    <string name="sync_game_bundle_read">無法讀取遊戲原版資源包</string>
+    <string name="sync_mod_bundle_read">無法讀取 MOD「%1$s」的資源包</string>
     <string name="import_nothing">沒有找到 MOD</string>
     <string name="scan_nothing">沒有找到新的壓縮檔或資源包</string>
     <string name="sync_item_detail">%1$s：%2$s</string>

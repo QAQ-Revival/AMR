@@ -296,6 +296,9 @@
     <string name="error_not_installed">Arknights (%1$s) is not installed</string>
     <string name="error_no_resource_list">The game resource list was not found; open the game and download its resources first</string>
     <string name="sync_nothing">No files needed changes</string>
+    <string name="sync_bundle_memory">Not enough memory to process this bundle. Close the preview and retry.</string>
+    <string name="sync_game_bundle_read">Could not read the original game bundle</string>
+    <string name="sync_mod_bundle_read">Could not read the bundle from %1$s</string>
     <string name="import_nothing">No mods found</string>
     <string name="scan_nothing">No new archives or bundles found</string>
     <string name="sync_item_detail">%1$s: %2$s</string>

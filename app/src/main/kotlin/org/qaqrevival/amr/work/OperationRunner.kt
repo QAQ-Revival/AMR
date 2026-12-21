@@ -200,7 +200,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         val parts = buildList {
             if (report.written.isNotEmpty()) add(q(R.plurals.sync_written, report.written.size))
             if (report.restored.isNotEmpty()) add(q(R.plurals.sync_restored, report.restored.size))
-            if (report.written.isEmpty() && report.restored.isEmpty()) add(t(R.string.sync_nothing))
+            if (report.ok && report.written.isEmpty() && report.restored.isEmpty() && report.skipped.isEmpty()) add(t(R.string.sync_nothing))
             if (report.conflicts.isNotEmpty()) add(q(R.plurals.sync_conflicts, report.conflicts.size))
             if (report.skipped.isNotEmpty()) add(q(R.plurals.sync_skipped, report.skipped.size))
             if (report.errors.isNotEmpty()) add(q(R.plurals.sync_errors, report.errors.size))

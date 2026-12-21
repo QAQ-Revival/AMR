@@ -1,7 +1,9 @@
 package org.qaqrevival.amr.unity.compress
 
 import org.qaqrevival.amr.unity.io.UnityFormatException
+import org.tukaani.xz.CorruptedInputException
 import org.tukaani.xz.LZMAInputStream
+import java.io.DataInputStream
 import java.io.ByteArrayInputStream
 
 /** Compression codes used in UnityFS headers and block flags. */
@@ -32,23 +34,43 @@ object Codecs {
 
 object Lzma {
     fun decompress(source: ByteArray, offset: Int, length: Int, uncompressedSize: Int): ByteArray {
-        if (length < 5) throw UnityFormatException("LZMA block too short")
+        val out = ByteArray(uncompressedSize)
+        readBlock(source, offset, length, uncompressedSize) { it.readFully(out) }
+        return out
+    }
+
+    /** Unity can omit the end marker. Some packers include one even though the
+     * block table already gives the exact length. On retry the reader starts
+     * at byte zero again, so callers must overwrite the same destination. */
+    internal fun readBlock(source: ByteArray, offset: Int, length: Int, size: Int, read: (DataInputStream) -> Unit) {
+        if (length < 5 || offset < 0 || offset > source.size - length || size < 0) {
+            throw UnityFormatException("Invalid LZMA block bounds")
+        }
         val props = source[offset]
         val dictionary = (source[offset + 1].toInt() and 0xFF) or
             ((source[offset + 2].toInt() and 0xFF) shl 8) or
             ((source[offset + 3].toInt() and 0xFF) shl 16) or
             ((source[offset + 4].toInt() and 0xFF) shl 24)
-        val input = ByteArrayInputStream(source, offset + 5, length - 5)
-        val out = ByteArray(uncompressedSize)
-        LZMAInputStream(input, uncompressedSize.toLong(), props, dictionary).use { stream ->
-            var read = 0
-            while (read < uncompressedSize) {
-                val n = stream.read(out, read, uncompressedSize - read)
-                if (n < 0) throw UnityFormatException("LZMA stream ended early")
-                read += n
+        // A match cannot reach further back than this block's entire output.
+        val window = minOf(dictionary.toLong() and 0xffffffffL, size.toLong()).toInt()
+        fun decode(expected: Long) {
+            val input = ByteArrayInputStream(source, offset + 5, length - 5)
+            DataInputStream(LZMAInputStream(input, expected, props, window)).use { stream ->
+                read(stream)
+                if (stream.read() != -1) throw UnityFormatException("LZMA block exceeds declared size")
             }
         }
-        return out
+        try {
+            decode(size.toLong())
+        } catch (e: CorruptedInputException) {
+            // Keep strict validation: the alternative must end with a valid
+            // end marker immediately after the advertised number of bytes.
+            try {
+                decode(-1L)
+            } catch (failure: java.io.IOException) {
+                throw UnityFormatException("Invalid LZMA data", failure)
+            }
+        }
     }
 }
 

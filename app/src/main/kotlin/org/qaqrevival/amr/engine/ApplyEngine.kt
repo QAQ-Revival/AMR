@@ -237,7 +237,8 @@ class ApplyEngine(
                     if (e is CancellationException) throw e
                     rejected += key
                     log.error(texts.get(R.string.sync_failed_log, display), e)
-                    errors += texts.get(R.string.sync_item_detail, display, e.message ?: e.javaClass.simpleName)
+                    val reason = if (e is OutOfMemoryError) texts.get(R.string.sync_bundle_memory) else e.message ?: e.javaClass.simpleName
+                    errors += texts.get(R.string.sync_item_detail, display, reason)
                 }
             }
         } finally {
@@ -451,6 +452,17 @@ class ApplyEngine(
 
     private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>, val conflictMods: List<String> = emptyList(), val activeMods: List<String> = emptyList())
 
+    private fun readForApply(bytes: ByteArray, modName: String? = null): BundleFile {
+        return try {
+            BundleFile.read(bytes)
+        } catch (e: Exception) {
+            if (e !is IOException && e !is org.qaqrevival.amr.unity.io.UnityFormatException) throw e
+            val label = if (modName == null) texts.get(R.string.sync_game_bundle_read)
+                else texts.get(R.string.sync_mod_bundle_read, modName)
+            throw IOException(texts.get(R.string.sync_item_detail, label, e.message ?: e.javaClass.simpleName), e)
+        }
+    }
+
     private fun build(session: GameSession, original: ByteArray, layers: List<Layer>): Built {
         val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
         // Never silently fall back to replacing a Unity bundle with raw bytes (or vice versa).
@@ -465,7 +477,7 @@ class ApplyEngine(
             val conflicts = if (ids.size > 1) listOf(texts.get(R.string.sync_whole_file, top.first.mod.info.name)) else emptyList()
             return Built(if (bytes.contentEquals(original)) null else bytes, conflicts, emptyList(), emptyMap(), if (ids.size > 1) ids else emptyList(), listOf(top.first.mod.id))
         }
-        val base = BundleFile.read(original)
+        val base = readForApply(original)
         // Each mod file is parsed and let go of at once, and the merge empties the parsed bundles as
         // it takes their data: a voice mod of a hundred megabytes otherwise does not fit the heap.
         val mergeLayers = files.map { (layer, file) ->
@@ -474,7 +486,7 @@ class ApplyEngine(
                 if (layer.mod.partial && layer.file.sha1.isNotBlank() && Hashes.sha1(bytes) != layer.file.sha1) {
                     throw IOException(texts.get(R.string.parts_refresh))
                 }
-                BundleFile.read(bytes)
+                readForApply(bytes, layer.mod.info.name)
             }, layer.file.delta?.toSet(), layer.mod.state.parts)
         }
         val result = try {

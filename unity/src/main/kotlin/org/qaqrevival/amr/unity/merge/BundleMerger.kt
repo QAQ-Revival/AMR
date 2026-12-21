@@ -133,6 +133,9 @@ object BundleMerger {
                 if (baseNode.path != modNode.path) warnings += "renamed-file:${modNode.path}->${baseNode.path}"
                 val target = targets.getOrPut(baseNode.path) { Target(baseNode, SerializedFile.read(baseNode.data), baseResources) }
                 val modSf = SerializedFile.read(modNode.data)
+                // The serialized objects now own their payloads. The resource
+                // nodes still supply streams and are released after the layer.
+                if (consume) modNode.data = ByteArray(0)
                 if (modSf.unityVersion != target.original.unityVersion) warnings += "unity-version:${modSf.unityVersion}->${target.original.unityVersion}"
                 if (modSf.targetPlatform != target.original.targetPlatform) warnings += "platform:${modSf.targetPlatform}->${target.original.targetPlatform}"
                 val measured = layer.delta?.let { wanted ->
@@ -206,14 +209,20 @@ object BundleMerger {
         val reread = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }
         for (target in targets) {
             val node = reread.node(target.node.path) ?: throw UnityFormatException("Merged bundle lost ${target.node.path}")
-            val sf = SerializedFile.read(node.data)
-            val ids = sf.objects.associateBy { it.pathId }
-            for (obj in target.original.objects) {
-                val now = ids[obj.pathId] ?: throw UnityFormatException("Merged bundle lost object ${obj.pathId}")
-                if (obj.pathId in target.touched || obj.pathId in target.restreamed) continue
-                if (!now.data.contentEquals(obj.data)) throw UnityFormatException("Object ${obj.pathId} changed unexpectedly")
+            val remaining = target.original.objects.associateByTo(HashMap()) { it.pathId }
+            var count = 0
+            SerializedFile.readSelected(node.data) { _, id, start, size ->
+                count++
+                val obj = remaining.remove(id)
+                if (obj != null && id !in target.touched && id !in target.restreamed) {
+                    if (size != obj.data.size || java.nio.ByteBuffer.wrap(node.data, start, size) != java.nio.ByteBuffer.wrap(obj.data)) {
+                        throw UnityFormatException("Object $id changed unexpectedly")
+                    }
+                }
+                false // Compare ranges in place, without copying every texture again.
             }
-            if (sf.objects.size != target.sf.objects.size) throw UnityFormatException("Object count mismatch after merge")
+            if (remaining.isNotEmpty()) throw UnityFormatException("Merged bundle lost object ${remaining.keys.first()}")
+            if (count != target.sf.objects.size) throw UnityFormatException("Object count mismatch after merge")
         }
         if (reread.nodes.size < base.nodes.size) throw UnityFormatException("Merged bundle lost files")
     }
@@ -325,7 +334,9 @@ object BundleMerger {
         val tree = parsed.tree ?: return MessageDigest.getInstance("SHA-1").digest(obj.data)
         val value = TypeTreeValues.read(tree, obj.data, file.bigEndian)
         val md = MessageDigest.getInstance("SHA-1")
-        for (ref in StreamRefs.find(tree.root, value)) {
+        val refs = StreamRefs.find(tree.root, value)
+        if (refs.all { it.offset == 0L && it.path.isEmpty() && it.size == 0L }) return md.digest(obj.data)
+        for (ref in refs) {
             val data = resources[ref.nodeName]
             if (ref.size > 0 && data != null && ref.offset + ref.size <= data.size) {
                 md.update(data, ref.offset.toInt(), ref.size.toInt())
@@ -349,7 +360,7 @@ object BundleMerger {
     private class Target(val node: BundleNode, val original: SerializedFile, val baseResources: Map<String, ByteArray>) {
         val parts by lazy { BundleParts.read(original) }
         val originalIds by lazy { original.objects.mapTo(hashSetOf()) { it.pathId } }
-        val sf: SerializedFile = SerializedFile.read(node.data)
+        val sf: SerializedFile = original.editableCopy()
         val cabName: String = node.path
         val touched = HashSet<Long>()
         val restreamed = HashSet<Long>()
@@ -593,7 +604,14 @@ object BundleMerger {
                 }
             }
             val streams = if (payloads.any { it != null }) Streams(payloads) else null
-            target.overrides[obj.pathId] = Override(tree, value, streams)
+            // Embedded textures without a stream need no deferred offset patch.
+            // Keep only the serialized form instead of retaining their decoded tree.
+            if (streams == null) {
+                if (converted || externalsDiffer) info.data = TypeTreeValues.write(tree, value, target.sf.bigEndian, obj.data.size)
+                target.overrides.remove(obj.pathId)
+            } else {
+                target.overrides[obj.pathId] = Override(tree, value, streams)
+            }
             target.put(info)
             return converted
         }

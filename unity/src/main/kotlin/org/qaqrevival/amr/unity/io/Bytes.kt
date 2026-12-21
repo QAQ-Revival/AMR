@@ -213,4 +213,12 @@ class ByteWriter(initialCapacity: Int = 4096, var bigEndian: Boolean = true) {
     }
 
     fun toByteArray(): ByteArray = data.copyOf(size)
+
+    /** Transfer a finished, exactly sized buffer without another whole-file copy. */
+    internal fun finish(): ByteArray {
+        val result = if (size == data.size) data else toByteArray()
+        data = ByteArray(16)
+        size = 0
+        return result
+    }
 }
