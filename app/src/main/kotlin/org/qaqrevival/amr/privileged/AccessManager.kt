@@ -8,7 +8,10 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.ipc.RootService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import org.qaqrevival.amr.core.SettingsRepository
+import org.qaqrevival.amr.core.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,16 +29,16 @@ class AccessUnavailableException(message: String) : Exception(message)
 /**
  * Connects to the privileged file service, either through libsu (root) or Shizuku.
  */
-class AccessManager(private val context: Context) {
+class AccessManager(private val context: Context, private val settings: SettingsRepository, private val log: OperationLog) {
     private val _state = MutableStateFlow<AccessState>(AccessState.Idle)
     val state: StateFlow<AccessState> = _state.asStateFlow()
 
     private val mutex = Mutex()
     @Volatile private var service: IPrivilegedService? = null
     @Volatile private var mode: AccessMode? = null
-    private var rootConnection: ServiceConnection? = null
-    private var shizukuConnection: ServiceConnection? = null
-    private var permissionWaiter: CompletableDeferred<Boolean>? = null
+    @Volatile private var rootConnection: ServiceConnection? = null
+    @Volatile private var shizukuConnection: ServiceConnection? = null
+    @Volatile private var permissionWaiter: CompletableDeferred<Boolean>? = null
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == PERMISSION_CODE) permissionWaiter?.complete(result == PackageManager.PERMISSION_GRANTED)
@@ -58,41 +61,60 @@ class AccessManager(private val context: Context) {
         get() = service?.takeIf { it.asBinder().isBinderAlive }
 
     fun shizukuStatus(): ShizukuStatus {
-        val installed = runCatching { context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0); true }.getOrDefault(false)
         val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val installed = running || runCatching { context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0); true }.getOrDefault(false)
         val granted = running && runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
         val version = if (running) runCatching { Shizuku.getVersion() }.getOrDefault(0) else 0
-        return ShizukuStatus(installed || running, running, granted, version)
+        return ShizukuStatus(installed, running, granted, version)
     }
 
-    /** Connects with [preferred]; returns the service or throws [AccessUnavailableException]. */
-    suspend fun connect(preferred: AccessMode, askPermission: Boolean = true): IPrivilegedService = mutex.withLock {
-        current?.let { existing ->
-            if (mode == preferred) return@withLock existing
-        }
-        disconnectLocked()
-        _state.value = AccessState.Connecting(preferred)
-        val result = runCatching {
-            when (preferred) {
-                AccessMode.ROOT -> connectRoot()
-                AccessMode.SHIZUKU -> connectShizuku(askPermission)
+    suspend fun connect(preferred: AccessMode? = null, askPermission: Boolean = true): IPrivilegedService =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (configured, last) = settings.accessChoice()
+                val fixed = preferred ?: configured
+                current?.let { if (fixed == null || mode == fixed) return@withLock it }
+                val candidates = accessOrder(fixed, last, {
+                    runCatching { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+                }, ::rootLikelyAvailable)
+                var failure: AccessUnavailableException? = null
+                for (candidate in candidates) {
+                    disconnectLocked()
+                    _state.value = AccessState.Connecting(candidate)
+                    val start = android.os.SystemClock.elapsedRealtime()
+                    try {
+                        val bound = when (candidate) {
+                            AccessMode.ROOT -> connectRoot()
+                            AccessMode.SHIZUKU -> connectShizuku(askPermission, last == candidate)
+                        }
+                        val uid = bound.uid()
+                        service = bound
+                        mode = candidate
+                        _state.value = AccessState.Ready(candidate, uid)
+                        if (last != candidate) try {
+                            settings.rememberAccess(candidate)
+                        } catch (e: java.io.IOException) {
+                            log.error("Saving access preference", e, "Access")
+                        }
+                        log.info("${candidate.label} · UID $uid\n${android.os.SystemClock.elapsedRealtime() - start} ms", "Access")
+                        return@withLock bound
+                    } catch (e: CancellationException) {
+                        disconnectLocked()
+                        throw e
+                    } catch (e: Exception) {
+                        val needsPermission = _state.value is AccessState.NeedsPermission
+                        val reason = e.message ?: context.getString(R.string.access_cannot_connect)
+                        log.warn("${candidate.label} · $reason\n${android.os.SystemClock.elapsedRealtime() - start} ms", "Access")
+                        disconnectLocked()
+                        _state.value = if (needsPermission) AccessState.NeedsPermission(candidate) else AccessState.Unavailable(candidate, reason)
+                        failure = AccessUnavailableException(reason)
+                        // Do not follow a denied permission request with a different prompt.
+                        if (needsPermission) break
+                    }
+                }
+                throw failure ?: AccessUnavailableException(context.getString(R.string.access_cannot_connect))
             }
         }
-        result.fold(
-            onSuccess = { bound ->
-                service = bound
-                mode = preferred
-                _state.value = AccessState.Ready(preferred, runCatching { bound.uid() }.getOrDefault(-1))
-                bound
-            },
-            onFailure = { error ->
-                if (_state.value !is AccessState.NeedsPermission) {
-                    _state.value = AccessState.Unavailable(preferred, error.message ?: context.getString(R.string.access_cannot_connect))
-                }
-                throw (error as? AccessUnavailableException ?: AccessUnavailableException(error.message ?: context.getString(R.string.access_cannot_connect)))
-            },
-        )
-    }
 
     suspend fun disconnect() = mutex.withLock { disconnectLocked() }
 
@@ -124,7 +146,7 @@ class AccessManager(private val context: Context) {
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                if (mode == AccessMode.ROOT) {
+                if (rootConnection === this && mode == AccessMode.ROOT) {
                     service = null
                     _state.value = AccessState.Unavailable(AccessMode.ROOT, context.getString(R.string.access_root_disconnected))
                 }
@@ -138,7 +160,19 @@ class AccessManager(private val context: Context) {
             ?: throw AccessUnavailableException(context.getString(R.string.access_root_timeout))
     }
 
-    private suspend fun connectShizuku(askPermission: Boolean): IPrivilegedService {
+    private suspend fun connectShizuku(askPermission: Boolean, previouslyConnected: Boolean): IPrivilegedService {
+        // On cold launch the ContentProvider can deliver Shizuku's binder just
+        // after the first refresh. Listen for it instead of sleeping on every launch.
+        if (previouslyConnected && !Shizuku.pingBinder()) {
+            val ready = CompletableDeferred<Unit>()
+            val listener = Shizuku.OnBinderReceivedListener { ready.complete(Unit) }
+            Shizuku.addBinderReceivedListenerSticky(listener)
+            try {
+                withTimeoutOrNull(800L) { ready.await() }
+            } finally {
+                Shizuku.removeBinderReceivedListener(listener)
+            }
+        }
         val status = shizukuStatus()
         if (!status.running) {
             throw AccessUnavailableException(context.getString(if (status.installed) R.string.access_shizuku_not_running else R.string.access_shizuku_not_installed))
@@ -151,9 +185,12 @@ class AccessManager(private val context: Context) {
             }
             val waiter = CompletableDeferred<Boolean>()
             permissionWaiter = waiter
-            withContext(Dispatchers.Main) { Shizuku.requestPermission(PERMISSION_CODE) }
-            val granted = withTimeoutOrNull(PERMISSION_TIMEOUT) { waiter.await() } ?: false
-            permissionWaiter = null
+            val granted = try {
+                withContext(Dispatchers.Main) { Shizuku.requestPermission(PERMISSION_CODE) }
+                withTimeoutOrNull(PERMISSION_TIMEOUT) { waiter.await() } ?: false
+            } finally {
+                permissionWaiter = null
+            }
             if (!granted) {
                 _state.value = AccessState.NeedsPermission(AccessMode.SHIZUKU)
                 throw AccessUnavailableException(context.getString(R.string.access_shizuku_denied))
@@ -170,7 +207,7 @@ class AccessManager(private val context: Context) {
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                if (mode == AccessMode.SHIZUKU) {
+                if (shizukuConnection === this && mode == AccessMode.SHIZUKU) {
                     service = null
                     _state.value = AccessState.Unavailable(AccessMode.SHIZUKU, context.getString(R.string.access_shizuku_disconnected))
                 }

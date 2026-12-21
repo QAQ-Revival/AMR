@@ -17,6 +17,7 @@ import org.qaqrevival.amr.core.AppLanguage
 import org.qaqrevival.amr.core.AppRelease
 import org.qaqrevival.amr.core.AppSettings
 import org.qaqrevival.amr.core.LogEntry
+import org.qaqrevival.amr.core.LogFilter
 import org.qaqrevival.amr.core.ThemeMode
 import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.engine.UpdateReport
@@ -146,7 +147,18 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     }
     override val found = MutableStateFlow<List<RemoteEntry>?>(null)
     override val release = MutableStateFlow<AppRelease?>(null)
-    override val logs = MutableStateFlow(if (scenario == Scenario.FRESH) emptyList<LogEntry>() else SampleData.logs)
+    private var logs = if (scenario == Scenario.FRESH) emptyList<LogEntry>() else SampleData.logs
+    override val logRevision = MutableStateFlow(0L)
+    override suspend fun logPage(filter: LogFilter, limit: Int) = logs.asReversed().filter(filter::matches).take(limit)
+    override fun setLogDays(days: Int) = settings.update { it.copy(logDays = days) }
+    override fun copyText(text: String) {
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+    }
+    override fun exportLogs(filter: LogFilter) {
+        val picker = javax.swing.JFileChooser().apply { selectedFile = File("AMR.log.txt") }
+        if (picker.showSaveDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION)
+            picker.selectedFile.writeText(logs.asReversed().filter(filter::matches).joinToString("\n\n") { it.detail() })
+    }
     override val notificationsGranted = MutableStateFlow(scenario != Scenario.FRESH)
     override val language = MutableStateFlow(AppLanguage.SYSTEM)
     override val languageSupported = true
@@ -489,7 +501,8 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     }
 
     override fun clearLogs() {
-        logs.value = emptyList()
+        logs = emptyList()
+        logRevision.value++
     }
 
     override fun openUrl(url: String) {

@@ -10,6 +10,7 @@ import coil3.memory.MemoryCache
 import coil3.request.crossfade
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.core.AppGraph
 import org.qaqrevival.amr.core.GraphController
@@ -22,6 +23,9 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
         graph = AppGraph(this)
         controller = GraphController(graph)
         Notifications.createChannels(this)
+        graph.scope.launch(Dispatchers.IO) {
+            graph.settings.retentionDays.distinctUntilChanged().collect { graph.log.setRetention(it) }
+        }
         graph.scope.launch {
             graph.catalog.load()
             graph.deviceCatalog.prepare()

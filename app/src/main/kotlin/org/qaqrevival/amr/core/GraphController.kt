@@ -70,6 +70,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
         fun pickImport(folder: Boolean)
         fun pickViewerFiles()
         fun pickPreviewImages()
+        fun pickLogDestination()
         fun requestNotifications()
     }
 
@@ -101,7 +102,10 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override val password: StateFlow<PasswordRequest?> get() = graph.operations.password
     override val found: StateFlow<List<RemoteEntry>?> get() = graph.operations.found
     override val release: StateFlow<AppRelease?> get() = graph.appUpdates.latest
-    override val logs: StateFlow<List<LogEntry>> get() = graph.log.entries
+    override val logRevision: StateFlow<Long> get() = graph.log.changes
+    override suspend fun logPage(filter: LogFilter, limit: Int) = withContext(Dispatchers.IO) {
+        graph.log.read(filter, limit)
+    }
 
     override val applied: StateFlow<AppliedState> = combine(
         graph.operations.progress.map { it == null }.distinctUntilChanged(),
@@ -460,7 +464,12 @@ class GraphController(private val graph: AppGraph) : AmrController {
     }
 
     override suspend fun edit(id: String, name: String, description: String, previews: List<String>) {
-        graph.importer.edit(id, name, description, previews)
+        try {
+            graph.importer.edit(id, name, description, previews)
+        } catch (e: Exception) {
+            graph.log.error("$name\n${graph.library.dir(id)}", e, "MOD")
+            throw e
+        }
     }
 
     override fun refreshMod(id: String) = graph.operations.refreshMod(id)
@@ -482,7 +491,10 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun setAccessMode(mode: AccessMode?) {
         scope.launch {
             graph.settings.setAccessMode(mode)
-            graph.access.disconnect()
+            // Enabling auto keeps the service the user just verified.
+            if (graph.access.current == null || (mode != null && (graph.access.state.value as? AccessState.Ready)?.mode != mode)) {
+                graph.access.disconnect()
+            }
             graph.games.refresh()
             graph.operations.checkForUpdates()
         }
@@ -518,6 +530,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun setScanFolders(folders: Set<String>) { scope.launch { graph.settings.setScanFolders(folders) } }
 
     override fun setLanguage(language: AppLanguage) {
+        scope.launch { graph.log.info("language → $language", app.getString(R.string.logs_settings)) }
         AppLanguages.apply(app, language)
         _language.value = language
     }
@@ -545,7 +558,52 @@ class GraphController(private val graph: AppGraph) : AmrController {
         .onFailure { graph.log.warn(app.getString(R.string.log_app_update_failed, it.message.orEmpty())) }
 
     override fun clearLogs() {
-        graph.log.clear()
+        scope.launch(Dispatchers.IO) {
+            runCatching { graph.log.clear() }.onFailure { notifyLogError(it) }
+        }
+    }
+
+    override fun setLogDays(days: Int) {
+        scope.launch { runCatching { graph.settings.setLogDays(days) }.onFailure { notifyLogError(it) } }
+    }
+
+    override fun copyText(text: String) {
+        val clip = android.content.ClipData.newPlainText("AMR", text)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+        if (Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(app, R.string.logs_copied, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private var pendingExport: LogFilter? = null
+    override fun exportLogs(filter: LogFilter) {
+        val activity = host ?: return
+        pendingExport = filter
+        runCatching { activity.pickLogDestination() }.onFailure {
+            pendingExport = null
+            notifyLogError(it)
+        }
+    }
+
+    fun onLogDestination(uri: Uri?) {
+        val filter = pendingExport ?: return
+        pendingExport = null
+        if (uri == null) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val stream = app.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("No output stream")
+                stream.bufferedWriter().use { graph.log.export(filter, it) }
+            }.onSuccess {
+                withContext(Dispatchers.Main) { android.widget.Toast.makeText(app, R.string.logs_saved, android.widget.Toast.LENGTH_SHORT).show() }
+            }.onFailure { notifyLogError(it) }
+        }
+    }
+
+    private fun notifyLogError(error: Throwable) {
+        scope.launch(Dispatchers.Main) {
+            android.widget.Toast.makeText(app, app.getString(R.string.logs_failed, error.message.orEmpty()), android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun openUrl(url: String) {

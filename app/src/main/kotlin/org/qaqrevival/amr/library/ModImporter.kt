@@ -127,7 +127,7 @@ class ModImporter(
         val id = resumeSession ?: newId()
         val session = if (resumeSession == null) {
             val dir = File(context.cacheDir, "import/$id")
-            Session(dir, ArchiveBatch(dir, ::isUnityFs)).also { sessions[id] = it }
+            Session(dir, ArchiveBatch(dir, log, ::isUnityFs)).also { sessions[id] = it }
         } else sessions.getValue(id)
         try {
             val sources = if (answers == null) stage(items, session, id, remote, progress) else emptyList()
@@ -137,6 +137,7 @@ class ModImporter(
                     progress.update(t(step, name), done, total)
                 },
                 failed = { name, error ->
+                    log.warn(t(R.string.item_detail, name, describe(error)), "Import")
                     session.failures += t(R.string.item_detail, name, describe(error))
                 },
             ) { unit, done, total ->
@@ -176,6 +177,12 @@ class ModImporter(
         for ((i, item) in items.withIndex()) {
             coroutineContext.ensureActive()
             val source = item.source
+            val sourcePath = when (source) {
+                is ImportSource.Document -> source.uri.path
+                is ImportSource.Folder -> source.uri.path
+                is ImportSource.Remote -> source.path
+            }
+            log.info("${source.name}\n$sourcePath\n${item.title}", "Import")
             progress.update(t(R.string.import_step_scan, source.name), 0, 0)
             val target = File(session.dir, "in/$i/${sanitize(source.name)}")
             val planned = ArrayList<Copy>()
@@ -213,6 +220,7 @@ class ModImporter(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                log.error(source.name, e, "Import")
                 session.failures += t(R.string.item_detail, source.name, e.message ?: e.javaClass.simpleName)
             }
         }
@@ -226,6 +234,7 @@ class ModImporter(
             } catch (e: Exception) {
                 copy.target.delete()
                 if (e is CancellationException) throw e
+                log.error(copy.target.name, e, "Import")
                 session.failures += t(R.string.item_detail, copy.target.name, e.message ?: e.javaClass.simpleName)
             }
             progress.update(step, i + 1, copies.size)
@@ -316,9 +325,11 @@ class ModImporter(
                 val fingerprint = Hashes.sha256("${logical ?: found.relative}|$sha1")
                 val existing = library.byFingerprint(fingerprint)
                 if (existing != null) {
+                    log.warn(t(R.string.import_duplicate, found.relative, existing.info.name) + "\n${unit.sourceName}\n${library.dir(existing.id)}", "Import")
                     duplicates += t(R.string.import_duplicate, found.file.name, existing.info.name)
                 } else if (game != null && logical != null && isGamesOwn(game, logical, bytes)) {
                     // A pack carries the game's own files along. Importing one changes nothing, so it waits for the user's say.
+                    log.info("Identical to game · ${unit.sourceName}\n$logical\n${found.relative}", "Import")
                     held += Held(unit, found, logical)
                 } else {
                     val note = textsOf[found.relative].orEmpty().minByOrNull { it.first.length }?.second
@@ -544,9 +555,11 @@ class ModImporter(
                 warnings = warnings.toList(),
                 fingerprint = fingerprint,
                 batch = unit.batch,
+                archiveKeys = unit.archiveKeys,
                 previewVersion = PREVIEW_VERSION,
             )
             library.save(info)
+            log.info("${t(R.string.op_import)} · ${info.name}\n${unit.sourceName} / ${found.relative}\n${library.fileOf(id, file)}\n${logical.orEmpty()}\nID $id", "Import")
             return info
         } catch (e: Throwable) {
             dir.deleteRecursively()

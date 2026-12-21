@@ -9,6 +9,7 @@ import org.qaqrevival.amr.core.AppLanguage
 import org.qaqrevival.amr.core.AppRelease
 import org.qaqrevival.amr.core.AppSettings
 import org.qaqrevival.amr.core.LogEntry
+import org.qaqrevival.amr.core.LogFilter
 import org.qaqrevival.amr.core.ThemeMode
 import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.engine.UpdateReport
@@ -75,7 +76,11 @@ interface AmrController {
     val visible: Boolean
     val found: StateFlow<List<RemoteEntry>?>
     val release: StateFlow<AppRelease?>
-    val logs: StateFlow<List<LogEntry>>
+    val logRevision: StateFlow<Long>
+    suspend fun logPage(filter: LogFilter, limit: Int): List<LogEntry>
+    fun setLogDays(days: Int)
+    fun copyText(text: String)
+    fun exportLogs(filter: LogFilter)
     val notificationsGranted: StateFlow<Boolean>
     val language: StateFlow<AppLanguage>
     val languageSupported: Boolean

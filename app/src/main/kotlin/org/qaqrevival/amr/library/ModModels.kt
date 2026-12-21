@@ -42,6 +42,9 @@ data class ModWarning(val code: String, val file: String = "", val detail: Strin
 }
 
 @Serializable
+data class ArchiveKey(val archive: String, val password: String)
+
+@Serializable
 data class ModInfo(
     val id: String,
     val name: String,
@@ -61,6 +64,7 @@ data class ModInfo(
     val batch: String = "",
     /** Renderer revision of generated [previews]; affected old thumbnails are redrawn after fixes. */
     val previewVersion: Int = 0,
+    val archiveKeys: List<ArchiveKey> = emptyList(),
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
 

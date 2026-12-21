@@ -22,6 +22,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.privileged.ShizukuStatus
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -46,11 +49,13 @@ fun AccessPage() {
     val navigator = LocalNavigator.current
     val access by amr.access.collectAsState()
     val settings by amr.settings.collectAsState()
-    var shizuku by remember { mutableStateOf(amr.shizukuStatus()) }
+    var shizuku by remember { mutableStateOf(ShizukuStatus(false, false, false, 0)) }
+    var rootLikely by remember { mutableStateOf(false) }
+    LaunchedEffect(amr) { rootLikely = withContext(Dispatchers.IO) { amr.rootLikely } }
     // Shizuku is started and granted in another app; keep its state fresh while this page shows.
     LaunchedEffect(Unit) {
         while (true) {
-            shizuku = amr.shizukuStatus()
+            shizuku = withContext(Dispatchers.IO) { amr.shizukuStatus() }
             delay(1000)
         }
     }
@@ -90,7 +95,7 @@ fun AccessPage() {
             item("root") {
                 MethodCard(
                     name = "Root",
-                    hint = stringResource(if (amr.rootLikely) R.string.access_root_found else R.string.access_root_not_found),
+                    hint = stringResource(if (rootLikely) R.string.access_root_found else R.string.access_root_not_found),
                     chosen = settings.accessMode == AccessMode.ROOT,
                     active = (access as? AccessState.Ready)?.mode == AccessMode.ROOT,
                     action = stringResource(R.string.access_use_root),
@@ -119,7 +124,7 @@ fun AccessPage() {
                     SwitchPreference(
                         checked = settings.accessMode == null,
                         onCheckedChange = { auto ->
-                            val current = (access as? AccessState.Ready)?.mode ?: if (amr.rootLikely) AccessMode.ROOT else AccessMode.SHIZUKU
+                            val current = (access as? AccessState.Ready)?.mode ?: if (rootLikely) AccessMode.ROOT else AccessMode.SHIZUKU
                             amr.setAccessMode(if (auto) null else current)
                         },
                         title = stringResource(R.string.access_auto),

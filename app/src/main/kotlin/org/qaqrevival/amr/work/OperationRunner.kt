@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +77,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private suspend fun <T> exclusive(title: String, detailed: Boolean = false, block: suspend (Progress) -> T): T = mutex.withLock {
         _progress.value = OperationProgress(title, detailed = detailed)
         startService()
+        graph.log.info(title, "Start")
         try {
             block(Progress { step, done, total -> _progress.value = OperationProgress(title, step, done, total, detailed) })
         } finally {
@@ -86,11 +88,11 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private fun emit(result: OperationResult) {
         _results.tryEmit(result)
         if (!AppVisibility.visible) Notifications.result(context, result.title, result.message)
-        if (result.success) graph.log.info(t(R.string.item_detail, result.title, result.message)) else graph.log.warn(t(R.string.item_detail, result.title, result.message))
+        if (result.success) graph.log.info(t(R.string.item_detail, result.title, result.message), "Result") else graph.log.warn(t(R.string.item_detail, result.title, result.message), "Result")
     }
 
     private fun failure(title: String, error: Throwable) {
-        graph.log.error(title, error)
+        graph.log.error(title, error, "Operation")
         _results.tryEmit(OperationResult(title, error.message ?: error.javaClass.simpleName, false))
         if (!AppVisibility.visible) Notifications.result(context, title, error.message ?: t(R.string.result_failed))
     }
@@ -214,7 +216,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             runCatching {
                 val session = graph.games.session(askPermission = false)
                 graph.engine.check(session, graph.library.enabledInOrder())
-            }.onSuccess { _update.value = it }
+            }.onSuccess { _update.value = it }.onFailure { graph.log.warn("Update check · ${it.message}", "Access") }
         }
     }
 
@@ -282,6 +284,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     graph.importer.refreshMod(id, session)
                 }
             }.onSuccess { rendered ->
+                graph.library.get(id)?.let { graph.log.info("$title · ${graph.library.describe(it.info)}", "MOD") }
                 checkForUpdates()
                 emit(OperationResult(title, t(if (rendered) R.string.mod_refreshed else R.string.mod_refreshed_no_image), true))
             }.onFailure { failure(title, it) }
@@ -359,7 +362,10 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         val held = _held.value ?: return
         _held.value = null
         if (!import) {
-            graph.importer.discard(held.sessionId)
+            scope.launch(Dispatchers.IO) {
+                graph.log.info("Skipped originals · ${held.files.size}\n${held.files.joinToString("\n")}", "Import")
+                graph.importer.discard(held.sessionId)
+            }
             return
         }
         scope.launch {

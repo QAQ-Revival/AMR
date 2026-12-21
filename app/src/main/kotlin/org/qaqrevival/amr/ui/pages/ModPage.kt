@@ -66,6 +66,7 @@ import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.InfoRow
+import org.qaqrevival.amr.ui.copyOnHold
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModStatus
@@ -202,7 +203,8 @@ fun ModPage(id: String) {
                     Section(stringResource(R.string.mod_info)) {
                         Column(Modifier.padding(vertical = 5.dp)) {
                             if (status != null || info.tags.isNotEmpty()) {
-                                Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                                val types = listOfNotNull(status?.let { stringResource(it.label) }) + info.tags.map { stringResource(ContentTypes.label(it)) }
+                                Row(Modifier.fillMaxWidth().copyOnHold(types.joinToString(" · ")).padding(horizontal = 16.dp, vertical = 11.dp)) {
                                     Text(stringResource(R.string.mod_type), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(96.dp))
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (status != null) StatusTag(status)
@@ -212,6 +214,10 @@ fun ModPage(id: String) {
                             }
                             if (info.author.isNotEmpty()) InfoRow(stringResource(R.string.mod_author), info.author)
                             if (info.source.isNotEmpty()) InfoRow(stringResource(R.string.mod_source), info.source)
+                            info.archiveKeys.forEach { key ->
+                                if (key.archive != info.source) InfoRow(stringResource(R.string.logs_archive), key.archive)
+                                InfoRow(stringResource(R.string.password_label), key.password)
+                            }
                             InfoRow(stringResource(R.string.mod_imported), remember(info.importedAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.importedAt)) })
                             InfoRow(stringResource(R.string.mod_size), formatBytes(info.totalSize))
                         }
@@ -236,7 +242,7 @@ fun ModPage(id: String) {
                 if (info.description.isNotBlank()) {
                     item("description") {
                         Section(stringResource(R.string.mod_description)) {
-                            Text(info.description.trim(), style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(AmrDimens.Card))
+                            Text(info.description.trim(), style = MiuixTheme.textStyles.body2, modifier = Modifier.fillMaxWidth().copyOnHold(info.description).padding(AmrDimens.Card))
                         }
                     }
                 }
@@ -332,8 +338,9 @@ private fun Previews(mod: LibraryMod) {
 private fun FileRow(mod: LibraryMod, file: org.qaqrevival.amr.library.ModFile, applied: AppliedState) {
     val record = file.logical?.lowercase()?.let { applied.bundles[it] }
     val active = record?.layers?.any { it.startsWith("${mod.id}:") } == true
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
-        Text(file.logical ?: file.origin.ifEmpty { file.path }, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
+    val displayedPath = file.logical ?: file.origin.ifEmpty { file.path }
+    Column(Modifier.fillMaxWidth().copyOnHold(displayedPath).padding(horizontal = 16.dp, vertical = 9.dp)) {
+        Text(displayedPath, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
         val detail = buildList {
             add(formatBytes(file.size))
             when {

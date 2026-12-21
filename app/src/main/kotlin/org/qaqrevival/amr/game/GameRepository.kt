@@ -38,15 +38,12 @@ class GameRepository(
             ?: GameServer.OFFICIAL
     }
 
-    fun preferredMode(): AccessMode = settings.current.accessMode
-        ?: if (AccessManager.rootLikelyAvailable()) AccessMode.ROOT else AccessMode.SHIZUKU
-
     fun refreshInstalled() {
         val installed = GameInstalls.find(context)
         _status.update { it.copy(installed = installed, server = selectedServer()) }
     }
 
-    suspend fun remote(askPermission: Boolean = true): RemoteFs = RemoteFs(access.connect(preferredMode(), askPermission))
+    suspend fun remote(askPermission: Boolean = true): RemoteFs = RemoteFs(access.connect(askPermission = askPermission))
 
     /** Opens the selected client; fails with a readable message. */
     suspend fun session(askPermission: Boolean = true): GameSession = withContext(Dispatchers.IO) {

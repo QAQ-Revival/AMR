@@ -59,14 +59,10 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.Replace
 import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun AppliedPage() {
@@ -135,57 +131,6 @@ fun AppliedPage() {
             }
         }
     }
-}
-
-@Composable
-fun LogsPage() {
-    val amr = LocalAmr.current
-    val navigator = LocalNavigator.current
-    val entries by amr.logs.collectAsState()
-    val shown = remember(entries) { entries.asReversed() }
-    val format = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT) }
-    var clear by remember { mutableStateOf(false) }
-
-    PageScaffold(
-        title = stringResource(R.string.logs_title),
-        onBack = { navigator.pop() },
-        actions = {
-            if (entries.isNotEmpty()) TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_clear)) { clear = true }
-        },
-    ) { padding, modifier ->
-        LazyColumn(modifier = modifier, contentPadding = padding) {
-            if (shown.isEmpty()) {
-                item("empty") { EmptyState(stringResource(R.string.logs_empty), icon = MiuixIcons.Symbol.Notes) }
-            }
-            itemsIndexed(shown) { index, entry ->
-                Row(Modifier.cardSegment(index, shown.size).padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.Top) {
-                    Box(
-                        Modifier.padding(top = 6.dp).size(7.dp).clip(CircleShape).background(
-                            when (entry.level) {
-                                "E" -> AmrColors.Danger
-                                "W" -> AmrColors.Warning
-                                else -> MiuixTheme.colorScheme.outline
-                            },
-                        ),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(entry.message, style = MiuixTheme.textStyles.body2, color = if (entry.level == "E") AmrColors.Danger else MiuixTheme.colorScheme.onSurface)
-                        Text(format.format(Date(entry.time)), fontSize = 11.sp, lineHeight = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantActions)
-                    }
-                }
-            }
-        }
-    }
-    ConfirmDialog(
-        show = clear,
-        title = stringResource(R.string.logs_clear_title),
-        message = stringResource(R.string.logs_clear_message),
-        confirm = stringResource(R.string.action_clear),
-        danger = true,
-        onDismiss = { clear = false },
-        onConfirm = { amr.clearLogs() },
-    )
 }
 
 @Composable

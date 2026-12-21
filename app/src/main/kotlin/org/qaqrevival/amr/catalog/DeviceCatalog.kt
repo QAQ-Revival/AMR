@@ -43,7 +43,7 @@ class DeviceCatalog(
         if (next == server) return
         val cached = runCatching {
             cache(next).takeIf { it.isFile }?.let { AppJson.decodeFromString(DeviceIndex.serializer(), it.readText()) }
-        }.onFailure { log.warn("Catalog cache: ${it.message}") }.getOrNull()
+        }.onFailure { log.warn("Catalog cache: ${it.message}", "Catalog") }.getOrNull()
         if (cached != null) {
             catalog.useDevice(cached.materialize(catalog.bundledResources, catalog.fallbackOperators), cached.version)
         } else catalog.useFallback()
@@ -67,7 +67,7 @@ class DeviceCatalog(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("Catalog ${selected?.packageName}: ${e.message}")
+                log.error("Catalog ${selected?.packageName}", e, "Catalog")
             }
         }
     }
@@ -97,7 +97,7 @@ class DeviceCatalog(
             val updated = library.configure(catalog.operators.value, catalog.resources, session.index)
             listing = session.index
             if (changed || updated > 0) {
-                log.info("Catalog ${session.server.packageName} ${next.version}: bundles=${stats.bundles}, scripts=${stats.parsed}, reused=${stats.reused}, removed=${stats.removed}, mods=${updated}")
+                log.info("Catalog ${session.server.packageName} ${next.version}: bundles=${stats.bundles}, scripts=${stats.parsed}, reused=${stats.reused}, removed=${stats.removed}, mods=${updated}", "Catalog")
             }
             catalog.operators.value.size
         }

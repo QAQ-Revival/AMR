@@ -16,6 +16,7 @@ enum class ThemeMode(@StringRes val label: Int) {
 
 data class AppSettings(
     val accessMode: AccessMode? = null,
+    val logDays: Int = 7,
     val server: String? = null,
     val autoRepair: Boolean = true,
     val backgroundCheck: Boolean = true,
@@ -71,4 +72,15 @@ fun isNewerVersion(candidate: String, current: String): Boolean {
 }
 
 @Serializable
-data class LogEntry(val time: Long, val level: String, val message: String)
+data class LogEntry(val time: Long, val level: String, val message: String, val tag: String = "AMR") {
+    fun timestamp(): String = logTime.format(java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault()))
+    fun detail(): String = "${timestamp()} [$level] $tag\n$message"
+}
+
+private val logTime = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.ROOT)
+val LOG_RETENTION_DAYS = listOf(0, 3, 7, 30)
+
+data class LogFilter(val level: String? = null, val query: String = "") {
+    fun matches(entry: LogEntry): Boolean = (level == null || entry.level == level) &&
+        (query.isBlank() || entry.tag.contains(query, true) || entry.message.contains(query, true))
+}

@@ -15,7 +15,7 @@ enum class ArchiveType { ZIP, SEVEN_ZIP, RAR }
 enum class ExtractFailure { NOT_ARCHIVE, TOO_MANY_FILES, TOO_LARGE, RAR5, OTHER }
 
 sealed interface ExtractResult {
-    data object Ok : ExtractResult
+    data class Ok(val password: String?) : ExtractResult
     data class NeedsPassword(val archive: String, val wrong: Boolean) : ExtractResult
     data class Failed(val reason: ExtractFailure, val detail: String = "") : ExtractResult
 }
@@ -39,9 +39,9 @@ object ArchiveExtractor {
     }
 
     /** Tries no password first, then each of [passwords]. */
-    fun extract(file: File, target: File, passwords: List<String>): ExtractResult {
+    fun extract(file: File, target: File, passwords: Sequence<String>): ExtractResult {
         val type = typeOf(file) ?: return ExtractResult.Failed(ExtractFailure.NOT_ARCHIVE)
-        val attempts = listOf<String?>(null) + passwords.distinct()
+        val attempts = sequenceOf<String?>(null) + passwords.distinct()
         var sawWrong = false
         for (password in attempts) {
             target.deleteRecursively()
@@ -53,7 +53,7 @@ object ArchiveExtractor {
                     ArchiveType.RAR -> extractRar(file, target, password)
                 }
             }
-            val error = outcome.exceptionOrNull() ?: return ExtractResult.Ok
+            val error = outcome.exceptionOrNull() ?: return ExtractResult.Ok(password)
             when {
                 error is PasswordNeeded -> if (password != null) sawWrong = true
                 error is LimitExceeded -> return ExtractResult.Failed(error.reason)

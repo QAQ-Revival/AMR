@@ -19,11 +19,30 @@ import java.io.File
 /** Process-wide objects, created once by the application. */
 class AppGraph(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val settings = SettingsRepository(app, scope)
-    val log = OperationLog(File(app.filesDir, "logs/operations.log"))
-    val access = AccessManager(app)
+    val log = OperationLog(File(app.filesDir, "logs/operations.log"), label = { tag ->
+        when (tag) {
+            "Archive" -> app.getString(org.qaqrevival.amr.R.string.logs_unpack)
+            "Password" -> app.getString(org.qaqrevival.amr.R.string.password_label)
+            "Locked" -> app.getString(org.qaqrevival.amr.R.string.password_needed)
+            "Wrong" -> app.getString(org.qaqrevival.amr.R.string.password_wrong)
+            "Skipped" -> app.getString(org.qaqrevival.amr.R.string.logs_skipped)
+            "Hint" -> app.getString(org.qaqrevival.amr.R.string.logs_hint_ok)
+            "Manual" -> app.getString(org.qaqrevival.amr.R.string.logs_manual_ok)
+            "Import" -> app.getString(org.qaqrevival.amr.R.string.logs_import)
+            "Access" -> app.getString(org.qaqrevival.amr.R.string.logs_access)
+            "Apply" -> app.getString(org.qaqrevival.amr.R.string.logs_apply)
+            "Restore" -> app.getString(org.qaqrevival.amr.R.string.logs_restore)
+            "Start" -> app.getString(org.qaqrevival.amr.R.string.logs_start)
+            "Result" -> app.getString(org.qaqrevival.amr.R.string.logs_result)
+            "Catalog" -> app.getString(org.qaqrevival.amr.R.string.logs_catalog)
+            "Operation" -> app.getString(org.qaqrevival.amr.R.string.logs_operation)
+            else -> tag
+        }
+    })
+    val settings = SettingsRepository(app, scope, log)
+    val access = AccessManager(app, settings, log)
     val catalog = CharacterCatalog(app)
-    val library = ModLibrary(app)
+    val library = ModLibrary(app, log)
     val parts = org.qaqrevival.amr.library.PartCatalog(library, File(app.cacheDir, "parts"))
     val backups = BackupStore(app)
     val applied = AppliedStore(app)

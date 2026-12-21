@@ -196,12 +196,12 @@ object SampleData {
     )
 
     val logs: List<LogEntry> = listOf(
-        LogEntry(now - 9_000_000, "I", "导入 能天使「新约」动态立绘重绘：2 个文件"),
-        LogEntry(now - 8_600_000, "I", "应用 MOD：替换 3 个文件"),
-        LogEntry(now - 7_200_000, "W", "chararts/char_017_huang.ab：MOD 与当前游戏文件相同，无需替换"),
-        LogEntry(now - 3_600_000, "E", "处理 skinpack/char_113_cqbw.ab 失败: 原始文件的备份丢失，请在游戏内「修复资源」后重新启用"),
-        LogEntry(now - 1_200_000, "I", "恢复 MOD：替换 5 个文件，1 处冲突"),
-        LogEntry(now - 60_000, "I", "干员列表已更新：412 名"),
+        LogEntry(now - 9_000_000, "I", "导入 MOD · 能天使「新约」\n立绘重绘.zip / chararts/char_103_exusiai.ab", "导入"),
+        LogEntry(now - 8_600_000, "I", "已写入 · 令\nchararts/char_2023_ling.ab\n制冰机合集", "应用"),
+        LogEntry(now - 7_200_000, "W", "跳过 · 煌\nchararts/char_017_huang.ab 与游戏原版相同", "导入"),
+        LogEntry(now - 3_600_000, "E", "处理皮肤失败\nskinpack/char_113_cqbw.ab\n找不到原始备份", "还原"),
+        LogEntry(now - 1_200_000, "W", "解压密码错误\n立绘合集 / 皮肤.zip", "解压"),
+        LogEntry(now - 60_000, "I", "Shizuku · UID 2000\n127 ms", "授权"),
     )
 
     /** A stand-in for mod artwork: a tinted gradient with the subject's name. */

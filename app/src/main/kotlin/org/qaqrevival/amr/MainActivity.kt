@@ -20,6 +20,14 @@ import org.qaqrevival.amr.work.AppVisibility
 class MainActivity : ComponentActivity(), GraphController.Host {
     private val controller get() = AmrApplication.controller
 
+    private val logDestination = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {
+        controller.onLogDestination(it)
+    }
+
+    override fun pickLogDestination() {
+        logDestination.launch("AMR-${java.time.LocalDate.now()}.txt")
+    }
+
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) import(uris)
     }

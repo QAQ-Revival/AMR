@@ -131,10 +131,20 @@ class ApplyEngine(
                 val display = record?.logical ?: layers.firstOrNull()?.file?.logical ?: key
                 progress.update(display, i, keys.size)
                 val info = session.index.resolve(key)
+                fun context() = buildString {
+                    append(session.server.packageName).append(" · ").append(session.index.versionId)
+                    if (info != null) append("\n").append(session.paths.bundle(info.stored))
+                    for (layer in layers) {
+                        append("\n").append(library.describe(layer.mod.info))
+                        layer.mod.state.parts?.let { append("\n").append(it.joinToString()) }
+                    }
+                    if (layers.isEmpty() && record != null) append("\n").append(record.layers.joinToString())
+                }
                 if (info == null) {
                     if (layers.isNotEmpty()) {
                         rejected += key
                         skipped += texts.get(R.string.sync_missing_in_game, display)
+                        log.warn("${skipped.last()}\n${context()}", "Apply")
                     }
                     continue
                 }
@@ -182,12 +192,14 @@ class ApplyEngine(
                     if (original == null) {
                         rejected += key
                         skipped += texts.get(R.string.sync_replaced_by_other, display)
+                        log.warn("${skipped.last()}\n${context()}", "Apply")
                         continue
                     }
                     if (layers.none { it.mod.partial } && layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
                         // The mod is the game's own file, byte for byte: nothing to lay over it, now or after an update.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
                         records.remove(key)
+                        log.info("Skipped identical · $display\n${context()}", "Apply")
                         learnDeltas(layers, layers.associate { it.mod.id to emptySet<Long>() }, session.index.versionId)
                         unchanged++
                         continue
@@ -199,6 +211,7 @@ class ApplyEngine(
                         // The mods change nothing here; make sure the original is in place.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
                         records.remove(key)
+                        log.info("No changed objects · $display\n${context()}", "Apply")
                         learnDeltas(layers, built.deltas, session.index.versionId)
                         unchanged++
                         continue
@@ -231,12 +244,15 @@ class ApplyEngine(
                     )
                     listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
                     written += display
+                    log.info("${texts.get(R.string.logs_written)} · $display\n${context()}\n${built.bytes.size} bytes · $outMd5", "Apply")
+                    if (built.warnings.isNotEmpty() || built.conflicts.isNotEmpty())
+                        log.warn("$display\n${context()}\n${(built.warnings + built.conflicts).joinToString("\n")}", "Apply")
                     learnDeltas(layers, built.deltas, session.index.versionId)
                 } catch (e: Throwable) {
                     // Running out of memory on one large bundle is that bundle's failure, not the end of the run.
                     if (e is CancellationException) throw e
                     rejected += key
-                    log.error(texts.get(R.string.sync_failed_log, display), e)
+                    log.error(texts.get(R.string.sync_failed_log, display) + "\n" + context(), e, "Apply")
                     val reason = if (e is OutOfMemoryError) texts.get(R.string.sync_bundle_memory) else e.message ?: e.javaClass.simpleName
                     errors += texts.get(R.string.sync_item_detail, display, reason)
                 }
@@ -432,6 +448,7 @@ class ApplyEngine(
     private fun restore(session: GameSession, info: AbInfo, record: AppliedBundle, changes: MutableMap<String, Pair<String, Long>>, returned: MutableMap<String, Long>) {
         if (record.originalLocation == OriginalLocation.APK) {
             session.fs.delete(session.paths.bundle(info.stored))
+            log.info("${texts.get(R.string.logs_restored)} · APK\n${session.paths.bundle(info.stored)}\n${record.layers}", "Restore")
             returned.remove(info.logical.lowercase())
             changes[info.logical.lowercase()] = record.originalMd5 to record.originalSize
         } else {
@@ -446,6 +463,7 @@ class ApplyEngine(
         val path = session.paths.bundle(info.stored)
         val key = info.logical.lowercase()
         session.fs.writeBytes(path, bytes)
+        log.info("${texts.get(R.string.logs_restored)} · ${info.logical}\n$path\n$md5", "Restore")
         changes[key] = md5 to bytes.size.toLong()
         runCatching { session.fs.stat(path) }.getOrNull()?.let { returned[key] = it.modified }
     }

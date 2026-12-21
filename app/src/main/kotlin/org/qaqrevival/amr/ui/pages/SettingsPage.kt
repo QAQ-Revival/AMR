@@ -233,6 +233,12 @@ fun SettingsPage() {
                             }
                         },
                     )
+                    Dropdown(
+                        title = stringResource(R.string.logs_retention),
+                        items = org.qaqrevival.amr.core.LOG_RETENTION_DAYS.map { retentionLabel(it) },
+                        selected = org.qaqrevival.amr.core.LOG_RETENTION_DAYS.indexOf(settings.logDays),
+                        onSelect = { amr.setLogDays(org.qaqrevival.amr.core.LOG_RETENTION_DAYS[it]) },
+                    )
                     ArrowPreference(
                         title = stringResource(R.string.logs_title),
                         onClick = { navigator.push(Route.Logs) },

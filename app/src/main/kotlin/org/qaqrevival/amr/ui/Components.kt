@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.Orientation
 import top.yukonga.miuix.kmp.icon.symbol.Filter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -539,8 +540,18 @@ fun Footnote(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun Modifier.copyOnHold(value: String): Modifier {
+    val amr = LocalAmr.current
+    return combinedClickable(
+        onClick = {},
+        onLongClickLabel = stringResource(R.string.logs_copy),
+        onLongClick = { amr.copyText(value) },
+    )
+}
+
+@Composable
 fun InfoRow(title: String, value: String, valueColor: Color = MiuixTheme.colorScheme.onSurface) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.Top) {
+    Row(Modifier.fillMaxWidth().copyOnHold(value).padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.Top) {
         Text(title, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.width(96.dp))
         Text(value, style = MiuixTheme.textStyles.body2, color = valueColor, modifier = Modifier.weight(1f))
     }

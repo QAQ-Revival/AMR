@@ -15,6 +15,24 @@ sealed interface AccessState {
     data class Unavailable(val mode: AccessMode, val reason: String) : AccessState
 }
 
+/** Lazy so a working Shizuku connection never needs to probe for su. */
+internal fun accessOrder(
+    fixed: AccessMode?,
+    last: AccessMode?,
+    grantedShizuku: () -> Boolean,
+    rootLikely: () -> Boolean,
+): Sequence<AccessMode> = sequence {
+    if (fixed != null) {
+        yield(fixed)
+        return@sequence
+    }
+    val root by lazy(rootLikely)
+    val first = last ?: if (grantedShizuku() || !root) AccessMode.SHIZUKU else AccessMode.ROOT
+    yield(first)
+    if (first == AccessMode.ROOT) yield(AccessMode.SHIZUKU)
+    else if (root) yield(AccessMode.ROOT)
+}
+
 /** Shizuku status for the settings page. */
 data class ShizukuStatus(val installed: Boolean, val running: Boolean, val granted: Boolean, val version: Int)
 

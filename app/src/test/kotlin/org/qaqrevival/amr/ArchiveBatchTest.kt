@@ -75,6 +75,24 @@ class ArchiveBatchTest {
         }
     }
 
+    @Test fun readsOnlySuppliedHintsAndKeepsVerifiedPasswordsPerArchive() = runBlocking {
+        val folder = temp.newFolder("input")
+        zip(File(folder, "皮肤【密码：甲乙】.zip"), "one", "甲乙")
+        val comment = zip(File(folder, "comment.zip"), "two", "B-03")
+        ZipFile(comment).use { it.comment = "password B-03" }
+        zip(File(folder, "with-note.zip"), "three", "C!456")
+        File(folder, "README.txt").writeText("解压密码 C!456")
+        zip(File(folder, "open.zip"), "four")
+        zip(File(folder, "unknown.zip"), "five", "not-supplied")
+        val batch = ArchiveBatch(temp.newFolder()) { false }
+        val saved = mutableMapOf<String, String?>()
+        val left = batch.run(listOf(source(folder)), null, { _, _, _, _ -> }, { path, e -> fail("$path $e") }) { unit, _, _ ->
+            saved[File(unit.root, "mod.ab").readText()] = unit.archiveKeys.lastOrNull()?.password
+        }
+        assertEquals(mapOf("one" to "甲乙", "two" to "B-03", "three" to "C!456", "four" to null), saved)
+        assertTrue(left.single().name.endsWith("unknown.zip"))
+    }
+
     @Test fun nestedSameNameAndCancellationPreserveEarlierWork() = runBlocking {
         val outer = temp.newFile("outer.zip")
         val inner = zip(temp.newFile("inner.zip"), "locked", "a")

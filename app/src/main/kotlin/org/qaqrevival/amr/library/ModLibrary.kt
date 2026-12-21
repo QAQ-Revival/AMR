@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.library
 
 import android.content.Context
+import org.qaqrevival.amr.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,10 +27,12 @@ private data class StateFile(val mods: Map<String, ModState> = emptyMap())
  * Switch state and order are kept in internal storage.
  */
 class ModLibrary(val root: File, private val stateFile: File) {
-    constructor(context: Context) : this(
+    private var labels: Context? = null
+    private var audit: org.qaqrevival.amr.core.OperationLog? = null
+    constructor(context: Context, log: org.qaqrevival.amr.core.OperationLog) : this(
         File(context.getExternalFilesDir(null) ?: context.filesDir, "library"),
         File(context.filesDir, "state/mods.json"),
-    )
+    ) { audit = log; labels = context }
     private val mutex = Mutex()
     private val associations = ModAssociations()
 
@@ -57,6 +60,33 @@ class ModLibrary(val root: File, private val stateFile: File) {
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     private var states: MutableMap<String, ModState> = HashMap()
+
+    fun describe(info: ModInfo): String = buildString {
+        append(info.name).append(" · ").append(info.id)
+        if (info.source.isNotEmpty()) append("\n").append(info.source)
+        for (file in info.files) {
+            append("\n").append(fileOf(info.id, file))
+            if (file.logical != null) append("\n→ ").append(file.logical)
+        }
+    }
+
+    private fun auditStates(before: Map<String, ModState>, ids: Collection<String>) {
+        if (audit == null) return
+        for (mod in _mods.value) {
+            if (mod.id !in ids) continue
+            val previous = before[mod.id] ?: ModState()
+            val next = mod.state
+            if (previous == next) continue
+            val actionId = when {
+                previous.enabled != next.enabled -> if (next.enabled) R.string.logs_enabled else R.string.logs_disabled
+                previous.parts != next.parts -> R.string.parts_apply
+                previous.kept != next.kept -> R.string.logs_preserve
+                previous.priority != next.priority -> R.string.logs_priority
+                else -> R.string.logs_settings
+            }
+            audit?.info("${labels?.getString(actionId)} · ${describe(mod.info)}\n$previous → $next", "MOD")
+        }
+    }
 
     fun dir(id: String): File = File(root, id)
     fun fileOf(id: String, file: ModFile): File = File(dir(id), "files/${file.path}")
@@ -142,6 +172,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
             check(id == updated.id && get(id)?.info == previous)
             store(updated)
             publish(currentInfos().map { if (it.id == id) associations.attach(updated) else it })
+            audit?.info("${labels?.getString(R.string.mod_edit_title)} · ${previous.name} → ${describe(updated)}\nPreviews: ${updated.previews.joinToString()}", "MOD")
             val folder = File(dir(id), "previews")
             for (name in previous.previews - updated.previews.toSet()) {
                 val file = previewOf(id, name)
@@ -152,7 +183,13 @@ class ModLibrary(val root: File, private val stateFile: File) {
 
     suspend fun delete(ids: Collection<String>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            ids.forEach { associations.forget(it); dir(it).deleteRecursively() }
+            val removed = _mods.value.associateBy { it.id }
+            for (id in ids) {
+                val detail = removed[id]?.let { describe(it.info) } ?: dir(id).path
+                associations.forget(id)
+                if (dir(id).deleteRecursively()) audit?.info("${labels?.getString(R.string.op_delete)} · $detail", "MOD")
+                else audit?.warn("Delete failed · $detail", "MOD")
+            }
             states.keys.removeAll(ids.toSet())
             writeStates()
             publish(currentInfos().filter { it.id !in ids })
@@ -161,9 +198,11 @@ class ModLibrary(val root: File, private val stateFile: File) {
 
     suspend fun setStates(changes: Map<String, (ModState) -> ModState>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            for ((id, change) in changes) states[id] = change(states[id] ?: ModState())
+            val before = changes.keys.associateWith { states[it] ?: ModState() }
+            for ((id, change) in changes) states[id] = change(before.getValue(id))
             writeStates()
             publish(currentInfos())
+            auditStates(before, changes.keys)
         }
     }
 
@@ -171,6 +210,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
     suspend fun setEnabled(changes: Map<String, Boolean>) = withContext(Dispatchers.IO) {
         if (changes.isEmpty()) return@withContext
         mutex.withLock {
+            val before = changes.keys.associateWith { states[it] ?: ModState() }
             val top = (states.values.maxOfOrNull { it.priority } ?: 0) + 1
             for ((id, enabled) in changes) {
                 val state = states[id] ?: ModState()
@@ -178,6 +218,7 @@ class ModLibrary(val root: File, private val stateFile: File) {
             }
             writeStates()
             publish(currentInfos())
+            auditStates(before, changes.keys)
         }
     }
 
