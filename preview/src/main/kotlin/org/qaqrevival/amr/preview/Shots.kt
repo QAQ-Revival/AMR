@@ -28,6 +28,7 @@ import org.qaqrevival.amr.ui.MainTab
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.work.HeldImport
 import org.qaqrevival.amr.work.OperationProgress
+import org.qaqrevival.amr.work.LockedArchive
 import org.qaqrevival.amr.work.PasswordRequest
 import java.io.File
 
@@ -635,7 +636,8 @@ object Shots {
         Shot("scan-folders", routes = listOf(Route.ScanFolders)),
         Shot("about", routes = listOf(Route.About)),
         Shot("found", prepare = { it.found.value = SampleData.found }),
-        Shot("password", prepare = { it.password.value = PasswordRequest("session", "加密的压缩包.7z", wrong = false) }),
+        Shot("password", prepare = { it.password.value = PasswordRequest("session", listOf(LockedArchive(0, "加密的压缩包.7z")), 0) }),
+        Shot("password-batch", prepare = { it.password.value = PasswordRequest("session", List(12) { n -> LockedArchive(n, "收藏 / 立绘 ${n + 1}.zip", n == 1) }, 118) }),
         Shot("import-name", prepare = { it.pickImport(folder = true) }),
         Shot("import-progress", prepare = { it.progress.value = OperationProgress("导入 MOD", "skinpack/char_002_amiya.ab", 128, 2140, detailed = true) }),
         Shot("import-progress-hidden", prepare = { it.progress.value = OperationProgress("导入 MOD", "skinpack/char_002_amiya.ab", 128, 2140, detailed = true) }) { tap(205, 840) },

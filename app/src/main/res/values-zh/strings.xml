@@ -206,7 +206,11 @@
     <string name="warning_file_mismatch">%1$s 的内部文件与游戏版本不一致</string>
     <string name="password_needed">需要密码</string>
     <string name="password_wrong">密码错误</string>
-    <string name="password_summary">「%1$s」已加密，请输入解压密码</string>
+    <string name="password_completed">已导入 %1$d 个 MOD。</string>
+    <string name="password_batch_summary">%1$d 个压缩包需要密码。留空可跳过，不影响已导入的内容。</string>
+    <string name="password_skip">跳过剩余</string>
+    <string name="import_step_scan">正在扫描 %1$s</string>
+    <string name="import_skipped_passwords">已跳过 %1$d 个加密包</string>
     <string name="password_label">解压密码</string>
     <string name="settings_game">游戏</string>
     <string name="settings_server">服务器</string>

@@ -106,7 +106,7 @@ interface AmrController {
     /** Keeps mods that were asked about ([redundant], [absent]); they are not asked about again. */
     fun keep(ids: Collection<String>)
     fun dismissFound()
-    fun answerPassword(password: String?)
+    fun answerPasswords(answers: Map<Int, String>)
     fun setEnabled(changes: Map<String, Boolean>)
     fun setEnabled(ids: Collection<String>, enabled: Boolean) = setEnabled(ids.associateWith { enabled })
     fun bringToFront(id: String)

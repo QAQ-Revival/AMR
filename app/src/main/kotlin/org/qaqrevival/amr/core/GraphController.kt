@@ -432,7 +432,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     }
 
     override fun dismissFound() = graph.operations.clearFound()
-    override fun answerPassword(password: String?) = graph.operations.answerPassword(password)
+    override fun answerPasswords(answers: Map<Int, String>) = graph.operations.answerPasswords(answers)
 
     override fun setEnabled(changes: Map<String, Boolean>) {
         if (changes.isNotEmpty()) graph.operations.setEnabled(changes)

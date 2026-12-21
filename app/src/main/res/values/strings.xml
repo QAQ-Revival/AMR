@@ -207,7 +207,11 @@
     <string name="warning_file_mismatch">The files inside %1$s do not match this game version</string>
     <string name="password_needed">Password required</string>
     <string name="password_wrong">Wrong password</string>
-    <string name="password_summary">“%1$s” is encrypted. Enter its password.</string>
+    <string name="password_completed">Imported %1$d MODs.</string>
+    <string name="password_batch_summary">Archives needing a password: %1$d. Leave a field blank to skip it. Completed imports are kept.</string>
+    <string name="password_skip">Skip remaining</string>
+    <string name="import_step_scan">Scanning %1$s</string>
+    <string name="import_skipped_passwords">Skipped %1$d encrypted archives</string>
     <string name="password_label">Password</string>
     <string name="settings_game">Game</string>
     <string name="settings_server">Server</string>

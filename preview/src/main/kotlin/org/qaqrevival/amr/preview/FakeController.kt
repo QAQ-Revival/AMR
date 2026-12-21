@@ -37,6 +37,7 @@ import org.qaqrevival.amr.work.HeldImport
 import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
+import org.qaqrevival.amr.work.LockedArchive
 import org.qaqrevival.amr.work.PasswordRequest
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.viewer.ViewerFile
@@ -232,7 +233,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         importRequest.value = null
         // The sample archive is the encrypted one, to show the prompt that follows.
         if (request.sources.any { it.endsWith(".7z") }) {
-            password.value = PasswordRequest("session", request.sources.first(), wrong = false)
+            password.value = PasswordRequest("session", request.sources.mapIndexed { i, name -> LockedArchive(i, name) }, 0)
         } else {
             operate("导入 MOD", 24, "导入 24 个", detailed = true)
         }
@@ -272,15 +273,12 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         found.value = null
     }
 
-    override fun answerPassword(password: String?) {
-        val request = this.password.value ?: return
-        this.password.value = null
-        if (password.isNullOrEmpty()) return
-        if (password != "amr" && !request.wrong) {
-            this.password.value = request.copy(wrong = true)
-        } else {
-            operate("导入 MOD", 3, "导入 1 个")
-        }
+    override fun answerPasswords(answers: Map<Int, String>) {
+        val request = password.value ?: return
+        val wrong = request.archives.filter { it.id in answers && answers[it.id] != "amr" }.map { it.copy(wrong = true) }
+        val imported = request.imported + answers.size - wrong.size
+        password.value = if (wrong.isEmpty()) null else request.copy(archives = wrong, imported = imported)
+        if (wrong.isEmpty() && imported > 0) operate("导入 MOD", 3, "导入 $imported 个")
     }
 
     override fun setEnabled(changes: Map<String, Boolean>) {

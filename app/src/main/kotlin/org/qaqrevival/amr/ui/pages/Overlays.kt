@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -39,6 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
@@ -55,7 +60,6 @@ import org.qaqrevival.amr.privileged.RemoteEntry
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDialog
 import org.qaqrevival.amr.ui.AmrSheet
-import org.qaqrevival.amr.ui.InputDialog
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.PreviewLines
@@ -64,6 +68,7 @@ import org.qaqrevival.amr.ui.symbol
 import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
+import org.qaqrevival.amr.work.PasswordRequest
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
@@ -227,15 +232,7 @@ fun GlobalOverlays(bottomBar: Dp?) {
         }
     }
 
-    val shownPassword = rememberLast(password)
-    InputDialog(
-        show = password != null,
-        title = stringResource(if (shownPassword?.wrong == true) R.string.password_wrong else R.string.password_needed),
-        summary = shownPassword?.let { stringResource(R.string.password_summary, it.archive) },
-        label = stringResource(R.string.password_label),
-        onDismiss = { amr.answerPassword(null) },
-        onConfirm = { amr.answerPassword(it) },
-    )
+    ArchivePasswords(password != null, rememberLast(password), amr::answerPasswords)
 
     val shownFound = rememberLast(found?.takeIf { it.isNotEmpty() })
     FoundSheet(
@@ -388,10 +385,59 @@ private fun ProgressDialog(show: Boolean, progress: OperationProgress?, onHide: 
     }
 }
 
-/**
- * Names the mods of what was picked, each field filled with the source's own name. One source is a
- * short form in a dialog; several are a list, in a sheet.
- */
+@Composable
+private fun ArchivePasswords(show: Boolean, request: PasswordRequest?, answer: (Map<Int, String>) -> Unit) {
+    val archives = request?.archives.orEmpty()
+    // Off-screen rows can leave composition. Keep only this prompt's edits in memory.
+    val fields = remember(request, show) { archives.associate { it.id to TextFieldState() } }
+    val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    AmrDialog(
+        show = show,
+        title = stringResource(R.string.password_needed),
+        summary = buildList {
+            if (request != null && request.imported > 0) add(stringResource(R.string.password_completed, request.imported))
+            add(stringResource(R.string.password_batch_summary, archives.size))
+        }.joinToString(" "),
+        onDismissRequest = { answer(emptyMap()) },
+        dismiss = stringResource(R.string.password_skip),
+        confirm = stringResource(R.string.action_import),
+        confirmEnabled = fields.values.any { it.text.isNotEmpty() },
+        onConfirm = {
+            answer(fields.mapValues { it.value.text.toString() }.filterValues { it.isNotEmpty() })
+        },
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = height * 0.46f),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsIndexed(archives, key = { _, archive -> archive.id }) { i, archive ->
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        "${i + 1}. ${archive.name}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    GlassTextField(
+                        state = fields.getValue(archive.id),
+                        modifier = Modifier.fillMaxWidth(),
+                        label = stringResource(R.string.password_label),
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        outputTransformation = { for (index in 0 until length) replace(index, index + 1, "•") },
+                    )
+                    if (archive.wrong) Text(
+                        stringResource(R.string.password_wrong),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ImportNameDialog(show: Boolean, request: ImportRequest?, onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
     val states = remember(request) { request?.names.orEmpty().map { TextFieldState(it) } }

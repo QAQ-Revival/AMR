@@ -61,7 +61,6 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         apply = ::apply,
         failed = { failure(t(R.string.op_apply), it) },
     )
-    private val rememberedPasswords = LinkedHashSet<String>()
 
     val busy: Boolean get() = _progress.value != null
 
@@ -322,7 +321,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    fun import(items: List<ImportItem>) = runImport(items, null, emptyList())
+    fun import(items: List<ImportItem>) = runImport(items, null, null)
 
     /** Splits mods saved by older versions into one mod per bundle. A library without any is left alone. */
     fun upgradeLibrary() {
@@ -335,15 +334,10 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    fun answerPassword(password: String?) {
+    fun answerPasswords(answers: Map<Int, String>) {
         val request = _password.value ?: return
         _password.value = null
-        if (password.isNullOrEmpty()) {
-            graph.importer.discard(request.sessionId)
-            return
-        }
-        rememberedPasswords += password
-        runImport(emptyList(), request.sessionId, rememberedPasswords.toList())
+        runImport(emptyList(), request.sessionId, answers)
     }
 
     /**
@@ -385,7 +379,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    private fun runImport(items: List<ImportItem>, session: String?, passwords: List<String>) {
+    private fun runImport(items: List<ImportItem>, session: String?, answers: Map<Int, String>?) {
         // A new import answers an unanswered question about the last one: those files are let go.
         if (session == null) _held.value?.let { answerHeld(import = false) }
         scope.launch {
@@ -393,24 +387,25 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             runCatching {
                 exclusive(title, detailed = true) { progress ->
                     val needsRemote = items.any { it.source is ImportSource.Remote }
-                    val game = runCatching { graph.games.session(askPermission = needsRemote) }.getOrNull()
+                    val game = if (answers != null && answers.isEmpty()) null else runCatching { graph.games.session(askPermission = needsRemote) }.getOrNull()
                     val remote = game?.fs ?: if (needsRemote) graph.games.remote() else null
-                    graph.importer.import(items, remote, game, passwords + rememberedPasswords, session, progress)
+                    graph.importer.import(items, remote, game, answers, session, progress)
                 }
             }.onSuccess { outcome ->
-                if (outcome.passwordFor != null && outcome.sessionId != null) {
-                    _password.value = PasswordRequest(outcome.sessionId, outcome.passwordFor, outcome.wrongPassword)
+                if (outcome.locked.isNotEmpty() && outcome.sessionId != null) {
+                    _password.value = PasswordRequest(outcome.sessionId, outcome.locked, outcome.imported.size)
                     return@onSuccess
                 }
                 val message = buildList {
                     if (outcome.imported.isNotEmpty()) add(q(R.plurals.import_imported, outcome.imported.size))
                     if (outcome.identical.isNotEmpty()) add(q(R.plurals.import_identical, outcome.identical.size))
                     if (outcome.duplicates.isNotEmpty()) add(q(R.plurals.import_duplicates, outcome.duplicates.size))
+                    if (outcome.skipped.isNotEmpty()) add(t(R.string.import_skipped_passwords, outcome.skipped.size))
                     if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
                 }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
                 // Holding back the game's own files is no failure; the question about them follows.
-                val fine = outcome.imported.isNotEmpty() || (outcome.identical.isNotEmpty() && outcome.failures.isEmpty())
-                emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates))
+                val fine = outcome.imported.isNotEmpty() || (outcome.failures.isEmpty() && (outcome.identical.isNotEmpty() || outcome.skipped.isNotEmpty()))
+                emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates + outcome.skipped))
                 if (outcome.identical.isNotEmpty() && outcome.sessionId != null) _held.value = HeldImport(outcome.sessionId, outcome.identical)
             }.onFailure { failure(title, it) }
         }

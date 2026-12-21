@@ -17,7 +17,8 @@ data class OperationResult(
     val conflictFiles: List<String> = emptyList(),
 )
 
-data class PasswordRequest(val sessionId: String, val archive: String, val wrong: Boolean)
+data class LockedArchive(val id: Int, val name: String, val wrong: Boolean = false)
+data class PasswordRequest(val sessionId: String, val archives: List<LockedArchive>, val imported: Int)
 
 /** Files of an import that are the game's own and were held back, until the user says whether to import them anyway. */
 data class HeldImport(val sessionId: String, val files: List<String>)

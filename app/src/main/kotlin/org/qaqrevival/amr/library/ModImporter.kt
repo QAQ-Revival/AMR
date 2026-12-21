@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import org.qaqrevival.amr.work.LockedArchive
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.R
@@ -44,9 +46,8 @@ data class ImportOutcome(
     val imported: List<ModInfo> = emptyList(),
     val duplicates: List<String> = emptyList(),
     val failures: List<String> = emptyList(),
-    /** Archive that needs a password; the session is kept so the import can resume. */
-    val passwordFor: String? = null,
-    val wrongPassword: Boolean = false,
+    val locked: List<LockedArchive> = emptyList(),
+    val skipped: List<String> = emptyList(),
     val sessionId: String? = null,
     /**
      * Files that are the game's own, byte for byte, and were held back: importing them changes
@@ -79,9 +80,11 @@ class ModImporter(
         ExtractFailure.OTHER -> result.detail
     }
 
-    /** An import in progress: its working folder and the names picked for its sources, by position. */
-    private class Session(val dir: File, val titles: List<String>) {
-        /** Bundles held back as the game's own files. */
+    /** Save successes immediately and carry only the report and unresolved files over to retries. */
+    private class Session(val dir: File, val archives: ArchiveBatch) {
+        val imported = ArrayList<ModInfo>()
+        val duplicates = ArrayList<String>()
+        val failures = ArrayList<String>()
         val held = ArrayList<Held>()
     }
 
@@ -90,7 +93,7 @@ class ModImporter(
     /** Who owns each game folder looked at, so that a file the game did not write is not taken for its own. */
     private val folderOwners = HashMap<String, Int>()
 
-    private val sessions = HashMap<String, Session>()
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, Session>()
     private val knownRoots = listOf(
         "chararts", "skinpack", "charpack", "arts", "avg", "audio", "battle", "spritepack", "refs", "ui",
         "activity", "building", "scenes", "retro", "graphics", "pkgrps", "raw", "crisisv2longterm", "crisisv2seasons",
@@ -117,104 +120,128 @@ class ModImporter(
         items: List<ImportItem>,
         remote: GameFs?,
         game: GameSession?,
-        passwords: List<String>,
-        resumeSession: String? = null,
+        answers: Map<Int, String>?,
+        resumeSession: String?,
         progress: Progress,
     ): ImportOutcome = withContext(Dispatchers.IO) {
-        val sessionId = resumeSession ?: newId()
-        val session = sessions.getOrPut(sessionId) { Session(File(context.cacheDir, "import/$sessionId"), items.map { it.title.trim() }) }
-        val sessionDir = session.dir
-        val inbox = File(sessionDir, "in")
+        val id = resumeSession ?: newId()
+        val session = if (resumeSession == null) {
+            val dir = File(context.cacheDir, "import/$id")
+            Session(dir, ArchiveBatch(dir, ::isUnityFs)).also { sessions[id] = it }
+        } else sessions.getValue(id)
         try {
-            if (resumeSession == null) {
-                inbox.mkdirs()
-                items.forEachIndexed { i, item ->
-                    progress.update(t(R.string.import_step_copy, item.source.name), i, items.size)
-                    stage(item.source, File(inbox, "$i"), remote)
+            val sources = if (answers == null) stage(items, session, id, remote, progress) else emptyList()
+            val locked = session.archives.run(sources, answers,
+                progress = { name, done, total, archive ->
+                    val step = if (archive) R.string.import_step_extract else R.string.import_step_analyze
+                    progress.update(t(step, name), done, total)
+                },
+                failed = { name, error ->
+                    session.failures += t(R.string.item_detail, name, describe(error))
+                },
+            ) { unit, done, total ->
+                val nested = if (total == 1) progress else Progress { step, index, count ->
+                    // A loose file counts individually. Multiple bundles inside one
+                    // archive share its position in the outer queue.
+                    val completed = done + index.coerceAtMost(unit.fileCount - 1)
+                    val detail = if (unit.fileCount == 1 && count > 1) "$step (${index + 1}/$count)" else step
+                    progress.update(detail, completed, total)
+                }
+                val before = session.imported.size + session.duplicates.size + session.failures.size + session.held.size
+                analyze(unit, game, nested, session.imported, session.duplicates, session.failures, session.held)
+                if (session.imported.size + session.duplicates.size + session.failures.size + session.held.size == before) {
+                    session.failures += t(R.string.item_detail, unit.sourceName, t(R.string.import_no_bundles))
                 }
             }
-            val roots = inbox.listFiles()?.sortedBy { it.name.toIntOrNull() ?: 0 }.orEmpty()
-            val units = ArrayList<Staged>()
-            for (slot in roots) {
-                val item = slot.listFiles()?.firstOrNull() ?: continue
-                progress.update(t(R.string.import_step_extract, item.name), units.size, roots.size)
-                when (val expanded = expand(item, File(sessionDir, "x/${slot.name}"), passwords, 0)) {
-                    is Expanded.Done -> {
-                        val picked = slot.name.toIntOrNull()?.let(session.titles::getOrNull).orEmpty()
-                        units += Staged(item.name, picked.ifBlank { defaultTitle(item.name, item.isDirectory) }, expanded.root, sessionId)
-                    }
-                    is Expanded.Password -> return@withContext ImportOutcome(passwordFor = expanded.archive, wrongPassword = expanded.wrong, sessionId = sessionId)
-                    is Expanded.Failed -> {
-                        discard(sessionId)
-                        return@withContext ImportOutcome(failures = listOf(t(R.string.item_detail, item.name, expanded.message)))
-                    }
-                }
-            }
-            val imported = ArrayList<ModInfo>()
-            val duplicates = ArrayList<String>()
-            val failures = ArrayList<String>()
-            for ((index, unit) in units.withIndex()) {
-                coroutineContext.ensureActive()
-                progress.update(t(R.string.import_step_analyze, unit.sourceName), index, units.size)
-                val before = imported.size + duplicates.size + failures.size
-                runCatching { analyze(unit, game, progress, imported, duplicates, failures, session.held) }
-                    .onFailure {
-                        log.error(t(R.string.import_failed_log, unit.sourceName), it)
-                        failures += t(R.string.item_detail, unit.sourceName, it.message ?: it.javaClass.simpleName)
-                    }
-                if (imported.size + duplicates.size + failures.size + session.held.count { it.unit === unit } == before) {
-                    failures += t(R.string.item_detail, unit.sourceName, t(R.string.import_no_bundles))
-                }
-            }
-            if (session.held.isEmpty()) {
-                discard(sessionId)
-                ImportOutcome(imported, duplicates, failures)
-            } else {
-                ImportOutcome(imported, duplicates, failures, sessionId = sessionId, identical = session.held.map { it.found.file.name })
-            }
+            val keep = locked.isNotEmpty() || session.held.isNotEmpty()
+            if (!keep) discard(id)
+            ImportOutcome(
+                session.imported, session.duplicates, session.failures, locked, session.archives.skipped,
+                sessionId = id.takeIf { keep }, identical = session.held.map { it.found.file.name },
+            )
         } catch (e: Throwable) {
-            discard(sessionId)
+            discard(id)
             throw e
         }
     }
 
-    private fun stage(source: ImportSource, slot: File, remote: GameFs?) {
-        slot.mkdirs()
-        when (source) {
-            is ImportSource.Document -> {
-                val name = displayName(source.uri) ?: source.name
-                val target = File(slot, sanitize(name))
-                context.contentResolver.openInputStream(source.uri)?.use { input ->
-                    target.outputStream().use { input.copyTo(it, 256 * 1024) }
-                } ?: throw java.io.IOException(t(R.string.import_cannot_read, name))
-            }
-            is ImportSource.Folder -> {
-                val rootId = DocumentsContract.getTreeDocumentId(source.uri)
-                val name = displayName(DocumentsContract.buildDocumentUriUsingTree(source.uri, rootId)) ?: source.name
-                copyTree(source.uri, rootId, File(slot, sanitize(name)), depth = 0, copied = IntArray(1))
-            }
-            is ImportSource.Remote -> {
-                val fs = remote ?: throw java.io.IOException(t(R.string.import_needs_access, source.path))
-                val entry = fs.stat(source.path) ?: throw java.io.IOException(t(R.string.import_missing_file, source.path))
-                if (entry.isDirectory) {
-                    val target = File(slot, sanitize(source.name))
-                    for (file in fs.find(source.path, emptyList(), maxDepth = 12, limit = 20000)) {
-                        val relative = file.path.removePrefix(source.path).trimStart('/')
-                        val out = File(target, relative)
-                        out.parentFile?.mkdirs()
-                        fs.read(file.path) { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+    private class Copy(val target: File, val write: (File) -> Unit)
+
+    /** Count actual documents first. A folder URI is not a unit of progress. */
+    private suspend fun stage(
+        items: List<ImportItem>, session: Session, id: String, remote: GameFs?, progress: Progress,
+    ): List<Staged> {
+        val copies = ArrayList<Copy>()
+        val units = ArrayList<Staged>()
+        for ((i, item) in items.withIndex()) {
+            coroutineContext.ensureActive()
+            val source = item.source
+            progress.update(t(R.string.import_step_scan, source.name), 0, 0)
+            val target = File(session.dir, "in/$i/${sanitize(source.name)}")
+            val planned = ArrayList<Copy>()
+            try {
+                val folder = when (source) {
+                    is ImportSource.Document -> {
+                        planned += document(source.uri, target)
+                        false
                     }
-                } else {
-                    val target = File(slot, sanitize(source.name))
-                    fs.read(source.path) { input -> target.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                    is ImportSource.Folder -> {
+                        planTree(source.uri, DocumentsContract.getTreeDocumentId(source.uri), target, 0, planned)
+                        true
+                    }
+                    is ImportSource.Remote -> {
+                        val fs = remote ?: throw java.io.IOException(t(R.string.import_needs_access, source.path))
+                        val entry = fs.stat(source.path) ?: throw java.io.IOException(t(R.string.import_missing_file, source.path))
+                        val files = if (entry.isDirectory) fs.find(source.path, emptyList(), maxDepth = 12, limit = 20000) else listOf(entry)
+                        for (file in files) {
+                            val out = if (entry.isDirectory) {
+                                val relative = file.path.removePrefix(source.path).trimStart('/')
+                                require(relative.isNotEmpty() && ".." !in relative.split('/'))
+                                File(target, relative)
+                            } else target
+                            planned += Copy(out) { dest ->
+                                fs.read(file.path) { input -> dest.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                            }
+                        }
+                        entry.isDirectory
+                    }
                 }
+                if (planned.isEmpty()) session.failures += t(R.string.item_detail, source.name, t(R.string.import_no_bundles))
+                else {
+                    copies += planned
+                    units += Staged(source.name, item.title.trim().ifBlank { defaultTitle(source.name, folder) }, target, id)
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                session.failures += t(R.string.item_detail, source.name, e.message ?: e.javaClass.simpleName)
             }
         }
+        for ((i, copy) in copies.withIndex()) {
+            coroutineContext.ensureActive()
+            val step = t(R.string.import_step_copy, copy.target.name)
+            progress.update(step, i, copies.size)
+            try {
+                copy.target.parentFile?.mkdirs()
+                copy.write(copy.target)
+            } catch (e: Exception) {
+                copy.target.delete()
+                if (e is CancellationException) throw e
+                session.failures += t(R.string.item_detail, copy.target.name, e.message ?: e.javaClass.simpleName)
+            }
+            progress.update(step, i + 1, copies.size)
+        }
+        progress.update(t(R.string.import_step_scan, ""), 0, 0)
+        return units.filter { it.root.exists() }
     }
 
-    /** Copies folder [documentId] of the picked [tree] into [target], as deep and as many files as a remote folder. */
-    private fun copyTree(tree: Uri, documentId: String, target: File, depth: Int, copied: IntArray) {
-        target.mkdirs()
+    private fun document(uri: Uri, target: File) = Copy(target) { dest ->
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { input.copyTo(it, 256 * 1024) }
+        } ?: throw java.io.IOException(t(R.string.import_cannot_read, dest.name))
+    }
+
+    private suspend fun planTree(tree: Uri, documentId: String, target: File, depth: Int, planned: MutableList<Copy>) {
+        coroutineContext.ensureActive()
         val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
         val children = context.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId), columns, null, null, null)?.use { cursor ->
             buildList<Triple<String, String?, String?>> {
@@ -224,13 +251,11 @@ class ModImporter(
         for ((id, name, mime) in children) {
             val out = File(target, sanitize(name ?: id))
             if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                if (depth < 12) copyTree(tree, id, out, depth + 1, copied)
+                if (depth < 12) planTree(tree, id, out, depth + 1, planned)
                 continue
             }
-            if (++copied[0] > 20000) throw java.io.IOException(t(R.string.import_folder_too_many_files))
-            context.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))?.use { input ->
-                out.outputStream().use { input.copyTo(it, 256 * 1024) }
-            } ?: throw java.io.IOException(t(R.string.import_cannot_read, name ?: id))
+            if (planned.size >= 20000) throw java.io.IOException(t(R.string.import_folder_too_many_files))
+            planned += document(DocumentsContract.buildDocumentUriUsingTree(tree, id), out)
         }
     }
 
@@ -240,44 +265,7 @@ class ModImporter(
         }
     }.getOrNull()
 
-    private fun sanitize(name: String): String = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), "_").ifBlank { "mod" }
-
-    private sealed interface Expanded {
-        data class Done(val root: File) : Expanded
-        data class Password(val archive: String, val wrong: Boolean) : Expanded
-        data class Failed(val message: String) : Expanded
-    }
-
-    /** Unpacks [item] (and archives inside it, two levels deep) into [target]. */
-    private fun expand(item: File, target: File, passwords: List<String>, depth: Int): Expanded {
-        val type = if (item.isFile) ArchiveExtractor.typeOf(item) else null
-        if (type == null) {
-            if (item.isDirectory) return nested(item, passwords, depth)
-            return Expanded.Done(item)
-        }
-        return when (val result = ArchiveExtractor.extract(item, target, passwords)) {
-            ExtractResult.Ok -> nested(target, passwords, depth)
-            is ExtractResult.NeedsPassword -> Expanded.Password(result.archive, result.wrong)
-            is ExtractResult.Failed -> Expanded.Failed(describe(result))
-        }
-    }
-
-    private fun nested(root: File, passwords: List<String>, depth: Int): Expanded {
-        if (depth >= 2) return Expanded.Done(root)
-        val archives = root.walkTopDown().filter { it.isFile && ArchiveExtractor.typeOf(it) != null }.toList()
-        for (archive in archives) {
-            val out = File(archive.parentFile, archive.nameWithoutExtension + ".unpacked")
-            when (val result = expand(archive, out, passwords, depth + 1)) {
-                is Expanded.Done -> archive.delete()
-                is Expanded.Password -> return result
-                is Expanded.Failed -> log.warn(t(R.string.import_skip_inner, archive.name, result.message))
-            }
-        }
-        return Expanded.Done(root)
-    }
-
-    /** One picked source after unpacking: what it was called, the name its mods get, where its files are, the import it is part of. */
-    private class Staged(val sourceName: String, val title: String, val root: File, val batch: String)
+    private fun sanitize(name: String): String = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), "_").takeUnless { it.isBlank() || it == "." || it == ".." } ?: "mod"
 
     /** A bundle found in a source. [unity] is false for a file that is only named like one. */
     private class Found(val relative: String, val file: File, val unity: Boolean)
@@ -338,6 +326,7 @@ class ModImporter(
                     saved++
                 }
             }.onFailure {
+                if (it is CancellationException) throw it
                 log.error(t(R.string.import_failed_log, found.relative), it)
                 failures += t(R.string.item_detail, found.file.name, it.message ?: it.javaClass.simpleName)
             }
