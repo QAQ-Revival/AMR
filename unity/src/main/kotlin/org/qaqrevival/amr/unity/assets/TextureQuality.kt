@@ -14,53 +14,10 @@ object TextureQuality {
         else -> 0
     }
 
-    /** Test every pixel at the lower resolution. A strong single-pixel edit or a small
-     * coherent patch vetoes a match regardless of the amount of blank surrounding it.
-     * Callers only allow codec noise when the encoding or dimensions actually differ. */
-    fun equivalent(a: IntArray, aw: Int, ah: Int, b: IntArray, bw: Int, bh: Int, pma: Boolean = false): Boolean {
-        if (aw.toLong() * bh != bw.toLong() * ah || minOf(aw, ah, bw, bh) < 1 ||
-            aw.toLong() * ah != a.size.toLong() || bw.toLong() * bh != b.size.toLong()) return false
-        if (aw > bw) return equivalent(b, bw, bh, a, aw, ah, pma)
-        if (bw > 4 * aw) return false
-        var total = 0L
-        var differences = 0
-        for (top in 0 until ah step 4) for (left in 0 until aw step 4) {
-            val right = minOf(aw, left + 4)
-            val bottom = minOf(ah, top + 4)
-            var patch = 0
-            for (y in top until bottom) for (x in left until right) {
-                val p = visible(a[y * aw + x], pma)
-                val q = if (aw == bw) visible(b[y * bw + x], pma)
-                    else average(b, bw, x, y, aw, pma)
-                val error = distance(p, q)
-                if (error > 32) return false
-                if (error != 0) differences++
-                patch += error
-            }
-            if (patch > (right - left) * (bottom - top) * 10) return false
-            total += patch
-        }
-        // Isolated differences on an otherwise bit-identical surface are characteristic
-        // of a local edit. Do not treat them as widespread codec noise.
-        return differences == 0 || (differences > maxOf(4, a.size / 512) && total <= a.size * 4L)
-    }
-
-    private fun average(data: IntArray, w: Int, x: Int, y: Int, from: Int, pma: Boolean): Int {
-        var a = 0
-        var r = 0
-        var g = 0
-        var b = 0
-        var n = 0
-        for (j in y * w / from until (y + 1) * w / from) for (i in x * w / from until (x + 1) * w / from) {
-            val p = visible(data[j * w + i], pma)
-            a += p ushr 24
-            r += p ushr 16 and 255
-            g += p ushr 8 and 255
-            b += p and 255
-            n++
-        }
-        return pack(a / n, r / n, g / n, b / n)
-    }
+    /** Only exact pixels at the same resolution can establish an unknown source as stock.
+     * Similarity, including a very small local colour change, never removes an edit. */
+    fun equivalent(a: IntArray, aw: Int, ah: Int, b: IntArray, bw: Int, bh: Int): Boolean =
+        aw == bw && ah == bh && aw.toLong() * ah == a.size.toLong() && a.contentEquals(b)
 
     private fun pack(a: Int, r: Int, g: Int, b: Int) = (a shl 24) or (r shl 16) or (g shl 8) or b
     private fun visible(p: Int, pma: Boolean): Int {

@@ -8,6 +8,7 @@ import org.qaqrevival.amr.unity.serialized.*
 /** The Android host supplies ETC/ASTC decoding through GLES. Tests need no device. */
 class TextureCodec(
     val stock: StockTextures? = null,
+    val stockPng: ((String, String, LooseArtwork.Pixels) -> Boolean)? = null,
     val decode: (TextureData) -> IntArray? = Textures::decodeSoftware,
 ) {
     internal fun pixels(texture: TextureData): IntArray? {
@@ -142,7 +143,8 @@ internal class TextureTransfer(
         val changed = linkedSetOf<Long>()
         val claimed = hashSetOf<Long>()
         val selected = hashSetOf<String>()
-        val known = codec.stock
+        if (wanted != null && !src.names.keys.containsAll(wanted)) throw UnityFormatException("Missing selected texture")
+        val known = codec.stock.takeUnless { mod.targetPlatform == 13 }
         // Never discard a changed, unresolved texture just because a different page matched.
         val pending = src.names.keys.filterTo(mutableSetOf()) { id ->
             (wanted == null || id in wanted) && (known == null || src.read(id)?.let { known.contains(src.name, it) } != true)
@@ -156,12 +158,12 @@ internal class TextureTransfer(
             val surface = page.pixels(src::read, codec) ?: continue
             val baseTexture = dst.read(target.id) ?: continue
             if (baseTexture.width.toLong() * surface.h != baseTexture.height.toLong() * surface.w) continue
-            if (wanted == null && page.ids.none { id ->
+            if (wanted == null && surface.w == baseTexture.width && surface.h == baseTexture.height && page.ids.none { id ->
                     id in pending && known != null && src.read(id)?.let { known.covers(src.name, it) } == true
                 }) {
                 val original = target.pixels(dst::read, codec)
                 if (original != null && original.pma == surface.pma &&
-                    TextureQuality.equivalent(surface.data, surface.w, surface.h, original.data, original.w, original.h, surface.pma)) {
+                    TextureQuality.equivalent(surface.data, surface.w, surface.h, original.data, original.w, original.h)) {
                     pending.removeAll(page.ids)
                     continue
                 }

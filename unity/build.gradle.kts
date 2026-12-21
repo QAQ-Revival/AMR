@@ -24,6 +24,7 @@ dependencies {
 tasks.test {
     providers.gradleProperty("amr.nativeTest").orNull?.let { systemProperty("amr.nativeTest", it) }
     providers.gradleProperty("amr.android").orNull?.let { systemProperty("amr.android", it) }
+    providers.gradleProperty("amr.chararts").orNull?.let { systemProperty("amr.chararts", it) }
     // Point at an Arknights bundle directory to run the real-data checks, e.g.
     // ./gradlew :unity:test -Pamr.bundles="D:/Games/Arknights/Arknights_Data/StreamingAssets/AB/Windows"
     providers.gradleProperty("amr.bundles").orNull?.let { systemProperty("amr.bundles", it) }

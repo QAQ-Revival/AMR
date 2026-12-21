@@ -16,6 +16,7 @@ import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.InstalledGame
 import org.qaqrevival.amr.game.OriginalSource
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.COMPARISON_VERSION
 import org.qaqrevival.amr.library.ModFile
 import org.qaqrevival.amr.library.ModLibrary
 import org.qaqrevival.amr.privileged.GameFs
@@ -107,7 +108,7 @@ class ApplyEngine(
             val logical = file.logical ?: continue
             if (selected != null && logical.lowercase() !in selected) continue
             // A file known to change nothing (the game's own, carried along in a pack) is no layer.
-            if (file.delta?.isEmpty() == true) continue
+            if (file.delta?.isEmpty() == true && !needsComparison(file, session.index.versionId)) continue
             desired.getOrPut(logical.lowercase()) { ArrayList() } += Layer(mod, file)
         }
         val modDigests = library.mods.value.flatMap { mod -> mod.info.files.map { it.md5 } }.filter { it.isNotEmpty() }.toSet()
@@ -495,7 +496,8 @@ class ApplyEngine(
     }
 
     private fun needsComparison(file: ModFile, version: String): Boolean =
-        file.comparisonVersion == 0 && (file.platform in setOf(5, 19) || file.platform == 13 && file.deltaVersion == version)
+        !file.textureOnly && file.comparisonVersion < COMPARISON_VERSION &&
+            (file.platform in setOf(5, 19) || file.platform == 13 && file.deltaVersion == version)
 
     private fun build(session: GameSession, original: ByteArray, layers: List<Layer>, enhance: Boolean): Built {
         val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
@@ -518,11 +520,12 @@ class ApplyEngine(
         val mergeLayers = files.map { (layer, file) ->
             MergeLayer(layer.mod.id, {
                 val bytes = file.readBytes()
-                if (layer.mod.partial && layer.file.sha1.isNotBlank() && Hashes.sha1(bytes) != layer.file.sha1) {
+                if ((layer.mod.partial || layer.file.textureOnly) && layer.file.sha1.isNotBlank() && Hashes.sha1(bytes) != layer.file.sha1) {
                     throw IOException(texts.get(R.string.parts_refresh))
                 }
                 readForApply(bytes, layer.mod.info.name)
-            }, layer.file.delta?.takeUnless { needsComparison(layer.file, session.index.versionId) }?.toSet(), layer.mod.state.parts)
+            }, layer.file.delta?.takeUnless { needsComparison(layer.file, session.index.versionId) }?.toSet(),
+                layer.mod.state.parts, textureOnly = layer.file.textureOnly)
         }
         val result = try {
             BundleMerger.merge(base, mergeLayers, consume = true, codec = codec, enhance = enhance)
@@ -555,7 +558,7 @@ class ApplyEngine(
             library.update(layer.mod.id) { info ->
                 info.copy(files = info.files.map { file ->
                     if (file.sha1 == layer.file.sha1 && (file.delta == null || needsComparison(file, versionId)))
-                        file.copy(delta = delta.sorted(), deltaVersion = versionId, comparisonVersion = 1) else file
+                        file.copy(delta = delta.sorted(), deltaVersion = versionId, comparisonVersion = COMPARISON_VERSION) else file
                 })
             }
         }

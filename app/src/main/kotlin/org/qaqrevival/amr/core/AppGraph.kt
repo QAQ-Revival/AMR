@@ -49,7 +49,8 @@ class AppGraph(val app: Application) {
     val media = org.qaqrevival.amr.library.AndroidViewerMedia(app)
     val engine = ApplyEngine(library, backups, applied, log, codecProvider = {
         val stock = app.assets.open("stock_pc.bin").use { org.qaqrevival.amr.unity.assets.StockTextures(it.readBytes()) }
-        org.qaqrevival.amr.unity.merge.TextureCodec(stock) { texture ->
+        val png by lazy { app.assets.open("stock_png.bin").use { org.qaqrevival.amr.library.PngStock(it.readBytes()) } }
+        org.qaqrevival.amr.unity.merge.TextureCodec(stock, { bundle, key, pixels -> png.matches(bundle, key, pixels) }) { texture ->
             media.decode(texture, maxOf(texture.width, texture.height))?.argb
         }
     }, texts = ContextTexts(app))

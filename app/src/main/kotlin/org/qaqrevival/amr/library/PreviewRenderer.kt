@@ -39,11 +39,13 @@ object PreviewRenderer {
      * mod changes comes first: two mods for the same album that differ elsewhere would otherwise
      * both show its first picture, unchanged in either.
      */
-    fun render(bundle: BundleFile, limit: Int, media: ViewerMedia, changed: Set<Long> = emptySet()): List<Bitmap> {
-        val contents = runCatching { BundleContents.read(bundle) }.getOrNull() ?: return renderTextures(bundle, limit)
+    fun render(bundle: BundleFile, limit: Int, media: ViewerMedia, changed: Set<Long> = emptySet(), textureOnly: Boolean = false): List<Bitmap> {
+        val contents = if (textureOnly) BundleContents.readTexturePatch(bundle, changed)
+            else runCatching { BundleContents.read(bundle) }.getOrNull() ?: return renderTextures(bundle, limit)
         val results = ArrayList<Bitmap>()
-        fun spines(roles: Set<SpineRole>) {
+        fun spines(roles: Set<SpineRole>, changedOnly: Boolean = false) {
             for (entry in contents.spines.filter { it.role in roles }) {
+                if (changedOnly && entry.pages.filterNotNull().none { it.color.pathId in changed || it.alpha?.pathId in changed }) continue
                 if (results.size >= limit) return
                 val still = runCatching { SpineSnapshot.render(ViewerDecode.spine(contents, entry, media), media, MAX_SIDE) }.getOrNull()
                 still?.asAndroidBitmap()?.let { results += it }
@@ -52,6 +54,8 @@ object PreviewRenderer {
         spines(setOf(SpineRole.DYNAMIC))
         fun touched(image: org.qaqrevival.amr.unity.assets.ImageEntry) =
             image.texture.color.pathId in changed || image.texture.alpha?.pathId?.let { it in changed } == true
+        if (changed.isNotEmpty() && contents.images.none(::touched))
+            spines(setOf(SpineRole.FRONT, SpineRole.BACK, SpineRole.BATTLE, SpineRole.BASE), changedOnly = true)
         for (image in contents.images.filter { it.primary }.sortedWith(compareByDescending<org.qaqrevival.amr.unity.assets.ImageEntry> { touched(it) }.thenByDescending { score(it.name) })) {
             if (results.size >= limit) break
             runCatching { ViewerDecode.image(contents, image, MAX_SIDE, media) }.getOrNull()?.asAndroidBitmap()?.let { results += it }
@@ -60,7 +64,7 @@ object PreviewRenderer {
             runCatching { ViewerDecode.image(contents, set.body, MAX_SIDE, media) }.getOrNull()?.asAndroidBitmap()?.let { results += it }
         }
         if (results.isEmpty()) spines(setOf(SpineRole.FRONT, SpineRole.BATTLE, SpineRole.BASE, SpineRole.OTHER))
-        return results.ifEmpty { if (contents.spines.isEmpty()) renderTextures(bundle, limit) else emptyList() }
+        return results.ifEmpty { if (!textureOnly && contents.spines.isEmpty()) renderTextures(bundle, limit) else emptyList() }
     }
 
     /** Picks the most illustration-like textures of [bundle] and renders up to [limit] of them. */

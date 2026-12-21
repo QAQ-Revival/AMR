@@ -59,6 +59,7 @@ class ViewerFile(
     /** The objects a mod's file is known to change, so its preview can open on one of them; empty when unknown. */
     val changed: Set<Long> = emptySet(),
     val effects: EffectReader? = null,
+    val textureOnly: Boolean = false,
     val read: suspend () -> ByteArray,
 )
 

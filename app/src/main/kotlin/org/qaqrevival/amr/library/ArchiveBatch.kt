@@ -7,7 +7,10 @@ import java.io.File
 import kotlin.coroutines.coroutineContext
 
 /** Files from one picker entry. Loose bundles keep their original folders and sidecars. */
-internal data class Staged(val sourceName: String, val title: String, val root: File, val batch: String, val fileCount: Int = 1, val archiveKeys: List<ArchiveKey> = emptyList())
+internal data class Staged(
+    val sourceName: String, val title: String, val root: File, val batch: String,
+    val fileCount: Int = 1, val archiveKeys: List<ArchiveKey> = emptyList(), val looseFiles: List<File> = emptyList(),
+)
 
 /** A password belongs to a specific file, not a display name. A retry only opens pending files. */
 internal class ArchiveBatch(
@@ -46,7 +49,7 @@ internal class ArchiveBatch(
                     val path = child.relativeTo(unit.root).invariantSeparatorsPath
                     queue.add(Job(unit.copy(root = child), "$label / $path", depth + 1, true) to null)
                     archives = true
-                } else if (child.extension.equals("ab", true) || isBundle(child)) loose++
+                } else if (child.extension.equals("ab", true) || isBundle(child) || LoosePng.isColor(child)) loose++
             }
             return if (archives) loose else loose.coerceAtLeast(1)
         }

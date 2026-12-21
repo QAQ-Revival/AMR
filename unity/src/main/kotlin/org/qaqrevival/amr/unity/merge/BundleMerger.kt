@@ -36,6 +36,8 @@ class MergeLayer(
     /** Complete mod delta, independent of the current UI selection. */
     val delta: Set<Long>? = null,
     val parts: Set<String>? = null,
+    /** A locally prepared PNG snapshot is only ever a source of these texture IDs. */
+    val textureOnly: Boolean = false,
 ) {
     constructor(id: String, bundle: BundleFile, delta: Set<Long>? = null, parts: Set<String>? = null) :
         this(id, { bundle }, delta, parts)
@@ -161,7 +163,9 @@ object BundleMerger {
                 if (consume) modNode.data = ByteArray(0)
                 if (modSf.unityVersion != target.original.unityVersion) warnings += "unity-version:${modSf.unityVersion}->${target.original.unityVersion}"
                 if (modSf.targetPlatform != target.original.targetPlatform) warnings += "platform:${modSf.targetPlatform}->${target.original.targetPlatform}"
-                if (crossPlatform(target.original, modSf)) {
+                if (crossPlatform(target.original, modSf) || layer.textureOnly) {
+                    if (layer.textureOnly && (layer.delta.isNullOrEmpty() || modSf.targetPlatform != 13 || target.original.targetPlatform != 13))
+                        throw UnityFormatException("Missing PNG texture selection")
                     if (pairs.size != 1 || bundle.serializedNodes.size != 1 || base.serializedNodes.size != 1)
                         throw UnityFormatException("Multiple serialized PC files")
                     val transfer = TextureTransfer(target.original, baseResources, modSf, modResources, codec)
@@ -235,6 +239,44 @@ object BundleMerger {
         val changedTargets = targets.values.filter { it.changed }
         if (changedTargets.isEmpty()) return MergeResult(null, reports, conflicts)
 
+        val bytes = write(base, changedTargets, compression)
+        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet(), enhanced)
+    }
+
+    /** Build a local, previewable MOD. Never open a writable game handle during import. */
+    fun prepareArtwork(
+        base: BundleFile, logical: String, inputs: List<LooseArtwork.Input>, codec: TextureCodec,
+        rejected: ((String, Exception) -> Unit)? = null,
+    ): Pair<ByteArray, Set<Long>>? {
+        val node = base.serializedNodes.singleOrNull() ?: throw UnityFormatException("Expected one serialized file")
+        val file = SerializedFile.read(node.data)
+        val resources = base.resourceMap()
+        val pages = Pages(file, resources)
+        if (file.targetPlatform != 13 || logical.lowercase() != pages.name) throw UnityFormatException("Unexpected Android artwork bundle")
+        val target = Target(node, file, resources)
+        val budget = TextureBudget()
+        val keys = LooseArtwork.keys(pages)
+        val claimed = mutableSetOf<Long>()
+        for (input in inputs.sortedBy { it.key }) {
+            val page: Page
+            val surface: Surface
+            try {
+                page = keys[input.key]?.singleOrNull() ?: throw UnityFormatException("Missing or ambiguous texture ${input.key}")
+                if (page.ids.any { !claimed.add(it) }) throw UnityFormatException("Shared texture ${input.key}")
+                surface = LooseArtwork.prepare(pages, page, input, codec) ?: continue
+                budget.reserve(surface.data.size * (if (page.mask == null) 4 else 5))
+            } catch (e: Exception) {
+                if (rejected == null || e is java.util.concurrent.CancellationException) throw e
+                rejected(input.key, e)
+                continue
+            }
+            target.install(page, surface)
+        }
+        if (!target.changed) return null
+        return write(base, listOf(target), CompressionType.LZ4) to target.touched
+    }
+
+    private fun write(base: BundleFile, changedTargets: List<Target>, compression: Int): ByteArray {
         val outNodes = base.nodes.map { BundleNode(it.path, it.flags, it.data) }.toMutableList()
         for (target in changedTargets) {
             val resources = target.finish()
@@ -246,11 +288,11 @@ object BundleMerger {
             }
         }
         // The output holds its own data now; what pointed into the layers is dropped before the write, the heaviest step.
-        targets.values.forEach { it.overrides.clear() }
+        changedTargets.forEach { it.overrides.clear() }
         val output = BundleFile(base.formatVersion, base.playerVersion, base.engineVersion, base.flags, outNodes, compression)
         val bytes = output.write(compression)
-        verify(bytes, base, targets.values.toList())
-        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet(), enhanced)
+        verify(bytes, base, changedTargets)
+        return bytes
     }
 
     /** Re-reads the output and checks every untouched object survived byte for byte. */
@@ -397,8 +439,7 @@ object BundleMerger {
         if (codec.stock?.covers(name, a) == true) return codec.stock.contains(name, a)
         if (left["m_ColorSpace"] != right["m_ColorSpace"] || left["m_TextureSettings"] != right["m_TextureSettings"]) return false
         val b = Textures.extract(base, obj.pathId, baseResources) ?: return false
-        // Only consider lower-resolution or re-encoded copies. Keep a higher resolution replacement.
-        if (a.width > b.width || a.height > b.height) return false
+        if (a.width != b.width || a.height != b.height) return false
         val src = codec.pixels(a) ?: return false
         val dst = codec.pixels(b) ?: return false
         return TextureQuality.equivalent(src, a.width, a.height, dst, b.width, b.height)

@@ -5,6 +5,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class FileKind { BUNDLE, RAW }
 
+internal const val COMPARISON_VERSION = 2
+
 @Serializable
 data class ModFile(
     /** Path inside the mod's `files/` folder. */
@@ -28,6 +30,7 @@ data class ModFile(
     /** Where the file was inside the imported archive. */
     val origin: String = "",
     val comparisonVersion: Int = 0,
+    val textureOnly: Boolean = false,
 )
 
 /** A note about an imported file, rendered in the current language by the UI. */

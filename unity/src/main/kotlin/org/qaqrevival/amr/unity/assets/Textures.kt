@@ -273,13 +273,14 @@ object Textures {
     }
 
     /** Bilinear at texel centres for half-resolution masks, matching normalized GPU UVs. */
-    fun applyAlphaInPlace(color: IntArray, alpha: IntArray, width: Int, height: Int, alphaWidth: Int, alphaHeight: Int) {
+    fun applyAlphaInPlace(color: IntArray, alpha: IntArray, width: Int, height: Int, alphaWidth: Int, alphaHeight: Int, fromAlpha: Boolean = false) {
+        val shift = if (fromAlpha) 24 else 16
         if (width == alphaWidth && height == alphaHeight) {
-            if (color.size >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available &&
+            if (!fromAlpha && color.size >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available &&
                 color.size.toLong() == width.toLong() * height && alpha.size.toLong() == alphaWidth.toLong() * alphaHeight) {
                 if (org.qaqrevival.amr.unity.NativeKernels.applyMask(color, alpha, width, alphaWidth)) return
             }
-            for (i in color.indices) color[i] = ((alpha[i] and 0xff0000) shl 8) or (color[i] and 0xffffff)
+            for (i in color.indices) color[i] = ((alpha[i] ushr shift) shl 24) or (color[i] and 0xffffff)
             return
         }
         fun coordinates(n: Int, src: Int) = IntArray(n) {
@@ -294,8 +295,8 @@ object Textures {
             val y1 = minOf(y0 + 1, alphaHeight - 1)
             val fx = xs[x] and 255
             val fy = ys[y] and 255
-            fun row(j: Int) = (alpha[j * alphaWidth + x0] ushr 16 and 255) * (256 - fx) +
-                (alpha[j * alphaWidth + x1] ushr 16 and 255) * fx
+            fun row(j: Int) = (alpha[j * alphaWidth + x0] ushr shift and 255) * (256 - fx) +
+                (alpha[j * alphaWidth + x1] ushr shift and 255) * fx
             val a = (row(y0) * (256 - fy) + row(y1) * fy + 32768) ushr 16
             val i = y * width + x
             color[i] = (a shl 24) or (color[i] and 0xffffff)

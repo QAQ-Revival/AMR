@@ -11,6 +11,86 @@ import org.qaqrevival.amr.unity.serialized.SerializedFile
 
 class TextureQualityTest {
     @Test
+    fun stageTwoIsIndependentOfTheHalfPortraitAndModels() {
+        val source = System.getProperty("amr.chararts")?.let(::File)
+        assumeTrue(source != null)
+        val bundle = BundleFile.read(source!!.readBytes())
+        val sf = SerializedFile.read(bundle.serializedNodes.single().data)
+        val pages = Pages(sf, bundle.resourceMap())
+        val owner = pages.name.substringAfterLast('/').removeSuffix(".ab")
+        val stage = LooseArtwork.key("illust_${owner}_2")!!
+        val keys = LooseArtwork.keys(pages)
+        assertTrue(keys.keys.toString(), stage in keys)
+        val art = keys.getValue(stage).single()
+        assertNull(art.spine)
+        assertTrue(keys.getValue(stage + "b").single().ids.none { it in art.ids })
+        val tex = pages.read(art.id)!!
+        val sourcePixels = LooseArtwork.Pixels(tex.width, tex.height, IntArray(tex.width * tex.height) { -1 })
+        val input = LooseArtwork.Input(stage, { sourcePixels })
+        val codec = TextureCodec { t -> IntArray(t.width * t.height) { -1 } }
+        assertNull(BundleMerger.prepareArtwork(bundle, pages.name, listOf(input), codec))
+        sourcePixels.argb[563]--
+        val patch = BundleMerger.prepareArtwork(bundle, pages.name, listOf(input), codec)!!
+        assertEquals(art.ids, patch.second)
+    }
+
+    @Test
+    fun looseArtworkUsesExactAndroidObjects() {
+        val android = System.getProperty("amr.android")?.let(::File)
+        assumeTrue(android != null)
+        val base = BundleFile.read(android!!.readBytes())
+        val sf = SerializedFile.read(base.serializedNodes.single().data)
+        val layout = Pages(sf, base.resourceMap())
+        val keys = LooseArtwork.available(base, layout.name)
+        val expected = listOf("char_002_amiya_winter_1", "build_char_002_amiya_winter_1",
+            "front_char_002_amiya_winter_1", "back_char_002_amiya_winter_1")
+        assertTrue(keys.toString(), keys.containsAll(expected))
+        assertEquals(expected[0], LooseArtwork.key("illust_char_002_amiya_winter#1"))
+        assertEquals(expected[0], LooseArtwork.key("char_002_amiya__texture_char_002_amiya_winter@1[alpha]"))
+        assertNotEquals(expected[0], LooseArtwork.key("char_002_amiya_winter@1b[alphe]"))
+        val codec = TextureCodec { t -> IntArray(t.width * t.height) { 0xff000000.toInt() } }
+        val pages = LooseArtwork.keys(layout)
+        val inputs = expected.map { key ->
+            val page = pages.getValue(key).single()
+            val t = layout.read(page.id)!!
+            val s = page.spine
+            LooseArtwork.Input(key, read = {
+                LooseArtwork.Pixels(t.width, t.height, IntArray(t.width * t.height) { if (it == 1) 0xff000001.toInt() else 0xff000000.toInt() })
+            }, mask = { LooseArtwork.Pixels(2, 2, IntArray(4) { 0xff0000 }) },
+                skeleton = s?.let { { layout.contents.textBytes(s.skel)!! } },
+                atlas = s?.let { { layout.contents.textBytes(s.atlas)!! } })
+        }
+        val (bytes, ids) = BundleMerger.prepareArtwork(base, layout.name, inputs, codec)!!
+        assertEquals(expected.flatMap { pages.getValue(it).single().ids }.toSet(), ids)
+        val source = BundleFile.read(bytes)
+        val preview = BundleContents.readTexturePatch(source, ids)
+        assertEquals(1, preview.images.size)
+        assertEquals(3, preview.spines.size)
+        val merged = BundleMerger.merge(base, listOf(MergeLayer("png", { source }, ids, textureOnly = true)))
+        assertEquals(ids, merged.layers.single().delta)
+        val out = BundleFile.read(merged.bytes!!)
+        val after = SerializedFile.read(out.serializedNodes.single().data)
+        for (obj in sf.objects) {
+            if (obj.classId != ClassId.TEXTURE_2D) {
+                assertArrayEquals(obj.data, after.objectByPathId(obj.pathId)!!.data)
+                continue
+            }
+            val t = Textures.extract(after, obj.pathId, out.resourceMap())!!
+            if (obj.pathId !in ids) assertArrayEquals(Textures.extract(sf, obj.pathId, base.resourceMap())!!.data, t.data)
+            else if (t.format == 4) assertEquals(1, Textures.decodeSoftware(t)!![1] and 255)
+        }
+        val wrong = LooseArtwork.Input(expected[1], read = { error("must validate the skeleton before decoding") },
+            skeleton = { byteArrayOf(1) }, atlas = { byteArrayOf(2) })
+        assertThrows(org.qaqrevival.amr.unity.io.UnityFormatException::class.java) {
+            BundleMerger.prepareArtwork(base, layout.name, listOf(wrong), codec)
+        }
+        val failures = mutableListOf<String>()
+        val remaining = BundleMerger.prepareArtwork(base, layout.name, listOf(wrong, inputs.first()), codec) { key, _ -> failures += key }
+        assertEquals(listOf(expected[1]), failures)
+        assertEquals(pages.getValue(expected[0]).single().ids, remaining!!.second)
+    }
+
+    @Test
     fun colourDoesNotLeakFromTransparentPadding() {
         val src = intArrayOf(0xffff0000.toInt(), 0x000000ff)
         val out = TextureQuality.enhance(src, 2, 1, 2, false)
@@ -29,7 +109,8 @@ class TextureQualityTest {
     fun smallLocalChangeIsNotHiddenByGlobalSimilarity() {
         val low = IntArray(256 * 256) { 0xff888888.toInt() }
         val high = IntArray(512 * 512) { 0xff898989.toInt() }
-        assertTrue(TextureQuality.equivalent(low, 256, 256, high, 512, 512))
+        assertFalse(TextureQuality.equivalent(low, 256, 256, high, 512, 512))
+        assertTrue(TextureQuality.equivalent(low, 256, 256, low.copyOf(), 256, 256))
         val nearby = low.copyOf().also { it[4]++ }
         assertFalse(TextureQuality.equivalent(low, 256, 256, nearby, 256, 256))
         low[927] = 0xff88cc88.toInt()
@@ -48,6 +129,9 @@ class TextureQualityTest {
         assertArrayEquals(expected, read(false, false))
         assertArrayEquals(expected, Textures.applyAlpha(read(false, true), read(true, true), 2, 2, 2, 2))
         assertEquals(listOf(0, 64, 191, 255), Textures.applyAlpha(IntArray(4), intArrayOf(0, 0xff0000), 4, 1, 2, 1).map { it ushr 24 })
+        val color = IntArray(4)
+        Textures.applyAlphaInPlace(color, intArrayOf(0xff0000, 0xff000000.toInt()), 4, 1, 2, 1, fromAlpha = true)
+        assertEquals(listOf(0, 64, 191, 255), color.map { it ushr 24 })
     }
 
     @Test

@@ -359,13 +359,15 @@
     <string name="import_step_copy">複製 %1$s</string>
     <string name="import_step_extract">解壓 %1$s</string>
     <string name="import_step_analyze">分析 %1$s</string>
-    <string name="import_no_bundles">沒有找到明日方舟資源包（.ab）</string>
+    <string name="import_no_bundles">未找到明日方舟資源包或支援的幹員 PNG</string>
+    <string name="png_needs_game">匯入幹員 PNG 需要先透過 Root 或 Shizuku 連接遊戲。</string>
+    <string name="png_target">無法為 %1$s 唯一配對遊戲原版貼圖，請檢查檔名並確認已下載對應遊戲資源。</string>
     <string name="import_failed_log">匯入 %1$s 失敗</string>
     <string name="import_cannot_read">無法讀取 %1$s</string>
     <string name="import_needs_access">需要 Root 或 Shizuku 才能讀取 %1$s</string>
     <string name="import_folder_too_many_files">資料夾內的檔案超過 20000 個</string>
     <string name="import_pick_files">檔案或壓縮檔</string>
-    <string name="import_pick_files_hint">zip、7z、rar 或 .ab，可多選</string>
+    <string name="import_pick_files_hint">支援 zip、7z、rar、.ab 或幹員 PNG，可多選配套遮罩和骨架檔案</string>
     <string name="import_pick_folder">資料夾</string>
     <string name="import_pick_folder_hint">匯入裡面的全部內容，包括子資料夾</string>
     <string name="import_name_title">MOD 名稱</string>

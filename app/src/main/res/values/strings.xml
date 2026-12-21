@@ -360,13 +360,15 @@
     <string name="import_step_copy">Copying %1$s</string>
     <string name="import_step_extract">Extracting %1$s</string>
     <string name="import_step_analyze">Analyzing %1$s</string>
-    <string name="import_no_bundles">No Arknights bundles (.ab) found</string>
+    <string name="import_no_bundles">No Arknights bundle or supported character PNG found</string>
+    <string name="png_needs_game">Connect to the game with Root or Shizuku to import character PNGs.</string>
+    <string name="png_target">Cannot identify a unique original texture in the game for %1$s. Check the name, download the game resources and try again.</string>
     <string name="import_failed_log">Importing %1$s failed</string>
     <string name="import_cannot_read">Cannot read %1$s</string>
     <string name="import_needs_access">Root or Shizuku is needed to read %1$s</string>
     <string name="import_folder_too_many_files">The folder holds more than 20,000 files</string>
     <string name="import_pick_files">Files or archives</string>
-    <string name="import_pick_files_hint">zip, 7z, rar or .ab; pick several at once</string>
+    <string name="import_pick_files_hint">ZIP, 7z, RAR, .ab or character PNGs with matching masks and Spine files</string>
     <string name="import_pick_folder">A folder</string>
     <string name="import_pick_folder_hint">Everything inside it, subfolders included</string>
     <string name="import_name_title">Mod name</string>

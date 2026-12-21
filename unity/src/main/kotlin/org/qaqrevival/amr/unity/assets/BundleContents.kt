@@ -221,6 +221,18 @@ class BundleContents private constructor(
             return read(files, bundle.resourceMap())
         }
 
+        /** An imported PNG carries the local bundle for preview, but only the selected
+         * textures belong to this MOD. Include even a separately edited "b" crop. */
+        fun readTexturePatch(bundle: BundleFile, ids: Set<Long>): BundleContents {
+            val files = listOf(SerializedFile.read(bundle.serializedNodes.single().data))
+            val resources = bundle.resourceMap()
+            val all = read(files, resources, keepCompanions = true)
+            fun contains(pair: TexturePair) = pair.color.pathId in ids || pair.alpha?.pathId in ids
+            return BundleContents(files, resources, all.assetBundleName,
+                all.spines.filter { it.pages.filterNotNull().any(::contains) },
+                all.images.filter { contains(it.texture) }, emptyList(), emptyList(), emptyList())
+        }
+
         internal fun read(files: List<SerializedFile>, resources: Map<String, ByteArray>, keepCompanions: Boolean = false): BundleContents {
             val textures = LinkedHashMap<ObjectRef, Tex>()
             val materials = HashMap<ObjectRef, Mat>()

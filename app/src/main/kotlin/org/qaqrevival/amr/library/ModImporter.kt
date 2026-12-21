@@ -25,6 +25,7 @@ import org.qaqrevival.amr.unity.assets.BundleInspector
 import org.qaqrevival.amr.unity.assets.BundleSummary
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.merge.BundleMerger
+import org.qaqrevival.amr.unity.merge.LooseArtwork
 import java.io.File
 import kotlin.coroutines.coroutineContext
 
@@ -174,6 +175,7 @@ class ModImporter(
     ): List<Staged> {
         val copies = ArrayList<Copy>()
         val units = ArrayList<Staged>()
+        val folders = mutableMapOf<File, String>()
         for ((i, item) in items.withIndex()) {
             coroutineContext.ensureActive()
             val source = item.source
@@ -217,6 +219,10 @@ class ModImporter(
                 else {
                     copies += planned
                     units += Staged(source.name, item.title.trim().ifBlank { defaultTitle(source.name, folder) }, target, id)
+                    if (!folder && LoosePng.key(target) != null) {
+                        val provider = (source as? ImportSource.Document)?.uri?.authority.orEmpty()
+                        folders[target] = "$provider|${sourcePath?.substringBeforeLast('/', "")}"
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -240,7 +246,13 @@ class ModImporter(
             progress.update(step, i + 1, copies.size)
         }
         progress.update(t(R.string.import_step_scan, ""), 0, 0)
-        return units.filter { it.root.exists() }
+        val ready = units.filter { it.root.exists() }
+        val standalone = ready.filter { it.root !in folders }
+        val grouped = ready.filter { it.root in folders }.groupBy { folders[it.root] }.values.flatMap { files ->
+            val first = files.firstOrNull { LoosePng.isColor(it.root) }
+            if (first == null) files else listOf(first.copy(fileCount = files.size, looseFiles = files.map { it.root }))
+        }
+        return standalone + grouped
     }
 
     private fun document(uri: Uri, target: File) = Copy(target) { dest ->
@@ -308,7 +320,18 @@ class ModImporter(
                 ext == "ab" && game?.index?.match(relative) != null -> bundles += Found(relative, file, unity = false)
             }
         }
-        if (bundles.isEmpty()) return
+        if (bundles.isEmpty()) {
+            // Existing AB imports keep their own cover images. A loose-only source
+            // instead binds PNGs to a verified, pristine Android layout.
+            val groups = if (unit.looseFiles.isNotEmpty()) listOf(unit.looseFiles) else files.groupBy { it.parentFile }.values
+            val layouts = mutableMapOf<String, Set<String>>()
+            for (group in groups) {
+                if (group.none(LoosePng::isColor)) continue
+                if (game == null) throw java.io.IOException(t(R.string.png_needs_game))
+                importArtwork(unit, game, group, layouts, progress, imported, duplicates, failures)
+            }
+            return
+        }
         val picturesOf = shared(pictures, bundles)
         val textsOf = shared(texts, bundles)
         val renders = if (bundles.size > SHARED_LIMIT) 1 else 2
@@ -343,6 +366,68 @@ class ModImporter(
             }
         }
         if (saved > 0) log.info(t(R.string.import_done_log, unit.title, saved))
+    }
+
+    private suspend fun importArtwork(
+        unit: Staged, game: GameSession, files: List<File>, layouts: MutableMap<String, Set<String>>,
+        progress: Progress, imported: MutableList<ModInfo>, duplicates: MutableList<String>, failures: MutableList<String>,
+    ) {
+        fun pristine(logical: String): ByteArray {
+            val info = game.index.resolve(logical) ?: error(t(R.string.png_target, logical))
+            return engine.pristineOriginal(game, info) ?: error(t(R.string.png_target, logical))
+        }
+        val inputs = linkedMapOf<String, MutableList<LooseArtwork.Input>>()
+        val groups = files.filter { LoosePng.key(it) != null }.groupBy { LoosePng.key(it)!! }
+        for ((i, entry) in groups.entries.withIndex()) {
+            coroutineContext.ensureActive()
+            val key = entry.key
+            progress.update(t(R.string.import_step_analyze, key), i, groups.size)
+            try {
+                val input = LoosePng.group(key, entry.value)
+                val logical = LooseArtwork.candidates(key).filter { path ->
+                    game.index.resolve(path) != null && key in layouts.getOrPut(path) {
+                        LooseArtwork.available(BundleFile.read(pristine(path)) { _, flags -> flags and 4 == 0 }, path)
+                    }
+                }.singleOrNull() ?: error(t(R.string.png_target, key))
+                inputs.getOrPut(logical) { mutableListOf() } += input
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                failures += t(R.string.item_detail, key, e.message.orEmpty())
+            }
+        }
+        for ((logical, pages) in inputs) {
+            coroutineContext.ensureActive()
+            val names = pages.associate { page -> page.key to groups.getValue(page.key).single(LoosePng::isColor) }.toMutableMap()
+            fun label() = names.values.joinToString { it.name }
+            try {
+                val prepared = BundleMerger.prepareArtwork(BundleFile.read(pristine(logical)), logical, pages, engine.codec) { key, reason ->
+                    names.remove(key)
+                    failures += t(R.string.item_detail, key, reason.message.orEmpty())
+                }
+                if (names.isEmpty()) continue
+                val label = label()
+                if (prepared == null) {
+                    duplicates += t(R.string.warning_no_change, label)
+                    continue
+                }
+                val (bytes, ids) = prepared
+                val sha1 = Hashes.sha1(bytes)
+                val fingerprint = Hashes.sha256("$logical|$sha1")
+                val existing = library.byFingerprint(fingerprint)
+                if (existing != null) {
+                    duplicates += t(R.string.import_duplicate, label, existing.info.name)
+                    continue
+                }
+                val bundle = BundleFile.read(bytes)
+                imported += save(unit, Found(label, names.values.first(), true), bytes, bundle, BundleInspector.summarize(bundle),
+                    logical, sha1, fingerprint, emptyList(), null, 1, game, textures = ids)
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                val label = label()
+                log.error(t(R.string.import_failed_log, label), e)
+                failures += t(R.string.item_detail, label, e.message ?: e.javaClass.simpleName)
+            }
+        }
     }
 
     /**
@@ -448,9 +533,10 @@ class ModImporter(
         var replaced = 0
         var added = 0
         var identical = 0
-        var comparisonVersion = 1
+        var comparisonVersion = COMPARISON_VERSION
         if (previous != null && previous.delta != null && previous.sha1 == sha1 && previous.logical == logical &&
-            (previous.comparisonVersion > 0 || game == null || (previous.platform == 13 && previous.deltaVersion != game.index.versionId))) {
+            (previous.textureOnly || previous.comparisonVersion >= COMPARISON_VERSION || game == null ||
+                (previous.platform == 13 && previous.deltaVersion != game.index.versionId))) {
             comparisonVersion = previous.comparisonVersion
             // A delta is based on the original at import. Keep it across game upgrades.
             delta = previous.delta
@@ -521,6 +607,7 @@ class ModImporter(
         renders: Int,
         game: GameSession?,
         noop: Boolean = false,
+        textures: Set<Long>? = null,
     ): ModInfo {
         val id = newId()
         val dir = library.dir(id)
@@ -528,9 +615,13 @@ class ModImporter(
             val path = logical ?: "unresolved/${sha1.take(8)}_${found.file.name}"
             val target = File(dir, "files/$path")
             target.parentFile?.mkdirs()
-            found.file.copyTo(target, overwrite = true)
+            if (textures == null) found.file.copyTo(target, overwrite = true) else target.writeBytes(bytes)
             val warnings = LinkedHashSet<ModWarning>()
-            val file = inspectFile(path, found.file.name, found.relative, logical, bytes, sha1, bundle, summary, game, warnings, noop)
+            val file = inspectFile(path, found.file.name, found.relative, logical, bytes, sha1, bundle, summary,
+                game.takeIf { textures == null }, warnings, noop).let { info ->
+                if (textures == null) info else info.copy(textureOnly = true, delta = textures.sorted(),
+                    deltaVersion = game?.index?.versionId, replaced = textures.size)
+            }
             val type = ContentTypes.classify(logical)
 
             val previewDir = File(dir, "previews").apply { mkdirs() }
@@ -540,7 +631,7 @@ class ModImporter(
                 .take(8).forEachIndexed { i, (_, picture) ->
                     savePreview(picture, File(previewDir, "image$i.webp"))?.let { previews += it.name }
                 }
-            if (previews.isEmpty() && bundle != null) previews += renderPreviews(bundle, previewDir, renders, changed = file.delta)
+            if (previews.isEmpty() && bundle != null) previews += renderPreviews(bundle, previewDir, renders, changed = file.delta, textureOnly = file.textureOnly)
             val description = note?.let { readText(it) }.orEmpty()
             val author = Regex("""(?:作者|制作|author)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE).find(description)?.groupValues?.get(1)?.trim().orEmpty()
 
@@ -590,11 +681,12 @@ class ModImporter(
     /** Renders up to [limit] textures of [bundle] into [dir]; returns the file names. */
     private fun renderPreviews(
         bundle: BundleFile, dir: File, limit: Int, prefix: String = "render${PREVIEW_VERSION}", changed: List<Long>? = null,
+        textureOnly: Boolean = false,
     ): List<String> {
         dir.mkdirs()
         val names = ArrayList<String>()
         runCatching {
-            PreviewRenderer.render(bundle, limit, media, changed.orEmpty().toSet()).forEachIndexed { i, bitmap ->
+            PreviewRenderer.render(bundle, limit, media, changed.orEmpty().toSet(), textureOnly).forEachIndexed { i, bitmap ->
                 val out = File(dir, "${prefix}_$i.webp")
                 try {
                     out.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it)) }
@@ -761,11 +853,13 @@ class ModImporter(
                 val sha1 = Hashes.sha1(bytes)
                 owners += operatorsOf(logical) { summary }
                 skins += skinsOf(logical)
+                if (file.textureOnly && (sha1 != file.sha1 || logical != file.logical || file.delta.isNullOrEmpty()))
+                    throw java.io.IOException(t(R.string.png_target, source.name))
                 val refreshed = inspectFile(
                     file.path, source.name, file.origin, logical, bytes, sha1, bundle, summary, game, warnings, previous = file,
-                )
+                ).copy(textureOnly = file.textureOnly)
                 if (bundle != null && generated.isEmpty()) {
-                    generated += renderPreviews(bundle, File(dir, "previews"), 2, "render${PREVIEW_VERSION}_${newId()}", refreshed.delta)
+                    generated += renderPreviews(bundle, File(dir, "previews"), 2, "render${PREVIEW_VERSION}_${newId()}", refreshed.delta, refreshed.textureOnly)
                 }
                 refreshed
             }
@@ -799,7 +893,7 @@ class ModImporter(
             val file = info.files.firstOrNull { it.kind == FileKind.BUNDLE && it.size <= REDRAW_LIMIT } ?: return@forEachIndexed
             val source = library.fileOf(info.id, file)
             val pictures = if (source.isFile) {
-                runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media, file.delta.orEmpty().toSet()) }.getOrDefault(emptyList())
+                runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media, file.delta.orEmpty().toSet(), file.textureOnly) }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
