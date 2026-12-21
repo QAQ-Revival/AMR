@@ -8,10 +8,19 @@ import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.spine.Animation
 import org.qaqrevival.amr.unity.spine.SkeletonData
 import org.qaqrevival.amr.viewer.LoadedSpine
+import org.qaqrevival.amr.viewer.ViewerDecode
 import org.qaqrevival.amr.viewer.animationNames
 import org.qaqrevival.amr.viewer.startAnimation
 
 class SpineSelectionTest {
+    @Test
+    fun distinguishPremultipliedEdgesFromStraightPagesWithBlackOrColouredPadding() {
+        fun page(edge: Int, padding: Int) = IntArray(400) { if (it < 100) edge else padding }
+        assertEquals(true, ViewerDecode.looksPremultiplied(page(0x40302211, 0)))
+        assertEquals(false, ViewerDecode.looksPremultiplied(page(0x40E0C090, 0)))
+        assertEquals(false, ViewerDecode.looksPremultiplied(page(0x40302211, 0x00E0C090)))
+    }
+
     private fun spine(role: SpineRole, names: List<String>, selected: String = "Attack"): LoadedSpine {
         val data = SkeletonData("3.8")
         data.animations += names.map { Animation(it, emptyList(), if (it.equals("Default", true)) 0f else 1f) }

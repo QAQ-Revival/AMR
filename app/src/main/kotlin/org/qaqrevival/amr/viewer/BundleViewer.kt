@@ -140,19 +140,27 @@ object ViewerDecode {
     fun looksPremultiplied(argb: IntArray): Boolean {
         var partial = 0
         var over = 0
+        var transparent = 0
+        var coloured = 0
         val step = maxOf(1, argb.size / 200_000)
         var i = 0
         while (i < argb.size) {
             val p = argb[i]
             val a = p ushr 24
-            if (a in 17..239) {
-                partial++
+            if (a == 0 || a in 17..239) {
                 val m = maxOf((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)
-                if (m > a + 16) over++
+                if (a == 0) {
+                    transparent++
+                    if (m > 8) coloured++
+                } else {
+                    partial++
+                    if (m > a + 16) over++
+                }
             }
             i += step
         }
-        return partial < 50 || over * 25 < partial
+        // Exporters may either bleed colour into the padding or clear it completely.
+        return coloured <= transparent / 100 && (partial < 50 || over * 25 < partial)
     }
 }
 

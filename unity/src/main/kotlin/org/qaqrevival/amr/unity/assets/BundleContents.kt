@@ -602,9 +602,11 @@ class BundleContents private constructor(
                 n.startsWith("dyn_entrance_") || h.startsWith("dyn_entrance_") || (n.startsWith("dyn_") && n.endsWith("_start")) -> SpineRole.ENTRANCE
                 n.startsWith("dyn_portrait_") -> SpineRole.PORTRAIT
                 n.startsWith("dyn_illust_") || n.startsWith("dyn_") -> SpineRole.DYNAMIC
-                n.startsWith("build_") -> SpineRole.BASE
-                holder.equals("Back", true) -> SpineRole.BACK
-                holder.equals("Front", true) -> SpineRole.FRONT
+                n.startsWith("build_") || h.startsWith("build_") -> SpineRole.BASE
+                h == "back" || h.startsWith("back_") -> SpineRole.BACK
+                h == "front" || h.startsWith("front_") -> SpineRole.FRONT
+                n.startsWith("back_") -> SpineRole.BACK
+                n.startsWith("front_") -> SpineRole.FRONT
                 n.startsWith("char_") && (path.startsWith("chararts/") || path.startsWith("skinpack/") || path.startsWith("charpack/")) -> SpineRole.BATTLE
                 else -> SpineRole.OTHER
             }
