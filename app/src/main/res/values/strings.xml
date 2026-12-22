@@ -775,6 +775,7 @@
     <string name="compare_after">After</string>
     <string name="compare_candidate">Candidate</string>
     <string name="compare_opacity">Blend between versions</string>
+    <string name="compare_wipe">Wipe</string>
     <string name="compare_stack">Stacked</string>
     <string name="compare_overlay">Overlay</string>
     <string name="compare_highlight">Highlight</string>

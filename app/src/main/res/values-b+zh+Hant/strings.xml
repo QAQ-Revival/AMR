@@ -750,6 +750,7 @@
     <string name="compare_after">增強後</string>
     <string name="compare_candidate">候選版本</string>
     <string name="compare_opacity">疊圖透明度</string>
+    <string name="compare_wipe">滑動對比</string>
     <string name="compare_stack">上下並列</string>
     <string name="compare_overlay">疊圖</string>
     <string name="compare_highlight">差異高亮</string>

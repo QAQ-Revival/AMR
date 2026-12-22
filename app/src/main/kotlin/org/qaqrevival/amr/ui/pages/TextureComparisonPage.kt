@@ -1,6 +1,12 @@
 package org.qaqrevival.amr.ui.pages
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -137,7 +143,7 @@ internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
             Text(stringResource(R.string.similar_import), style = MiuixTheme.textStyles.headline2)
             Text(offer.files.last(), style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             var index by remember { mutableIntStateOf(0) }
-            var stack by remember { mutableStateOf(true) }
+            var mode by remember { mutableIntStateOf(2) }
             var highlight by remember { mutableStateOf(false) }
             var blend by remember { mutableFloatStateOf(.5f) }
             if (review.options.size > 1) {
@@ -164,15 +170,18 @@ internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
                         amr.media.image(Pixels(mask.w, mask.h, mask.overlay(0)))
                     }.getOrNull()
                 }
-                if (stack) {
+                if (mode == 0) {
                     ComparePane(first, shown.a, null, overlay, 0f, zoom, area)
                     ComparePane(last, shown.b, null, overlay, 0f, zoom, area)
                 } else {
-                    ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area)
+                    ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area, if (mode == 2) ({ v -> blend = v }) else null)
                     ScrubBar(blend, { blend = it }, Modifier.fillMaxWidth())
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    InlineAction(stringResource(if (stack) R.string.compare_overlay else R.string.compare_stack), { stack = !stack })
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    fun tone(on: Boolean) = if (on) ActionTone.Primary else ActionTone.Neutral
+                    InlineAction(stringResource(R.string.compare_wipe), { mode = 2 }, tone = tone(mode == 2))
+                    InlineAction(stringResource(R.string.compare_stack), { mode = 0 }, tone = tone(mode == 0))
+                    InlineAction(stringResource(R.string.compare_overlay), { mode = 1 }, tone = tone(mode == 1))
                     InlineAction(stringResource(R.string.compare_highlight), { highlight = !highlight },
                         enabled = (shown.mask?.peak ?: 0) > 0, tone = if (highlight) ActionTone.Primary else ActionTone.Neutral)
                 }
@@ -229,7 +238,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
     var selection by rememberSaveable(route, reference) { mutableIntStateOf(0) }
     val index = selection.coerceIn(0, (review?.options?.lastIndex ?: 0).coerceAtLeast(0))
     var pose by rememberSaveable(route) { mutableStateOf(true) }
-    var mode by rememberSaveable { mutableIntStateOf(0) }
+    var mode by rememberSaveable { mutableIntStateOf(2) }
     var highlight by rememberSaveable { mutableStateOf(false) }
     var suppressNoise by rememberSaveable { mutableStateOf(false) }
     var blend by rememberSaveable { mutableFloatStateOf(0.5f) }
@@ -303,7 +312,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                 Spacer(Modifier.height(6.dp))
                 ComparePane(last, shown.b, null, overlay, 0f, zoom, area)
             } else {
-                ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area)
+                ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area, if (mode == 2) ({ v -> blend = v }) else null)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("A", Modifier.clickable { blend = 0f }.padding(6.dp), color = scheme.primary)
@@ -316,8 +325,9 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                     Text("B ${(blend * 100).roundToInt()}%", Modifier.clickable { blend = 1f }.padding(6.dp), color = scheme.primary)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceEvenly) {
                 fun tone(on: Boolean) = if (on) ActionTone.Primary else ActionTone.Neutral
+                InlineAction(stringResource(R.string.compare_wipe), { mode = 2 }, tone = tone(mode == 2))
                 InlineAction(stringResource(R.string.compare_stack), { mode = 0 }, tone = tone(mode == 0))
                 InlineAction(stringResource(R.string.compare_overlay), { mode = 1 }, tone = tone(mode == 1))
                 InlineAction(stringResource(R.string.compare_highlight), { highlight = !highlight },
@@ -389,9 +399,14 @@ private fun findingText(r: TextureDifference.Result) = when (r.kind) {
 @Composable
 private fun ComparePane(
     title: String, first: ImageBitmap, second: ImageBitmap?, highlight: ImageBitmap?,
-    fraction: Float, zoom: ZoomState, modifier: Modifier,
+    fraction: Float, zoom: ZoomState, modifier: Modifier, wipe: ((Float) -> Unit)? = null,
 ) {
-    Box(modifier.clip(RoundedCornerShape(16.dp))
+    val divider = MiuixTheme.colorScheme.primary
+    val currentFraction by rememberUpdatedState(fraction)
+    val change by rememberUpdatedState(wipe)
+    var width by remember { mutableIntStateOf(1) }
+    val inset = with(LocalDensity.current) { 20.dp.roundToPx() }
+    Box(modifier.onSizeChanged { width = it.width.coerceAtLeast(1) }.clip(RoundedCornerShape(16.dp))
         .background(MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom)) {
         // Redraw at the zoomed size so the preview never magnifies a screen-resolution cache.
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
@@ -405,10 +420,28 @@ private fun ComparePane(
                     dstOffset = IntOffset(x, y), dstSize = IntSize(w, h), alpha = alpha, blendMode = blend,
                     filterQuality = FilterQuality.Low)
             }
-            layer(first, 1f - fraction, BlendMode.SrcOver)
-            // Weighted additive blending on an isolated layer keeps transparent edges aligned.
-            if (second != null) layer(second, fraction, BlendMode.Plus)
+            if (wipe != null && second != null) {
+                val seam = size.width * (1f - fraction)
+                clipRect(right = seam) { layer(first, 1f, BlendMode.SrcOver) }
+                clipRect(left = seam) { layer(second, 1f, BlendMode.SrcOver) }
+                drawLine(divider, Offset(seam, 0f), Offset(seam, size.height), 2.dp.toPx())
+                drawCircle(divider, 8.dp.toPx(), Offset(seam, size.height/2))
+            } else {
+                layer(first, 1f - fraction, BlendMode.SrcOver)
+                if (second != null) layer(second, fraction, BlendMode.Plus)
+            }
             if (highlight != null) layer(highlight, 1f, BlendMode.SrcOver, first)
+        }
+        if (wipe != null) {
+            Box(Modifier.offset { IntOffset(((1f - fraction)*width).roundToInt()-inset, 0) }
+                .width(40.dp).fillMaxHeight().pointerInput(width) {
+                    var position = 0f
+                    detectHorizontalDragGestures(onDragStart = { position = currentFraction }) { event, distance ->
+                        event.consume()
+                        position = (position - distance / width).coerceIn(0f, 1f)
+                        change?.invoke(position)
+                    }
+                })
         }
         Text(title, modifier = Modifier.padding(8.dp).background(Color.Black.copy(alpha = .62f), RoundedCornerShape(9.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp), color = Color.White, style = MiuixTheme.textStyles.footnote1,

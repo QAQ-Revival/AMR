@@ -460,6 +460,11 @@ object BundleMerger {
                     }
                 }
                 original.data.contentEquals(obj.data) -> identical++
+                base.targetPlatform == 13 && obj.classId == ClassId.MONO_BEHAVIOUR && runCatching {
+                    val left = ParsedObject(mod, obj)
+                    val right = ParsedObject(base, original)
+                    left.type?.scriptId.contentEquals(right.type?.scriptId) && SpineDefaults.same(left.value, right.value)
+                }.getOrDefault(false) -> identical++
                 else -> {
                     changed += obj.pathId
                     replaced++
