@@ -645,6 +645,7 @@ object BundleMerger {
         fun enhance(codec: TextureCodec, budget: TextureBudget, excludedParts: Set<String>): Int {
             if (sf.targetPlatform != 13) return 0
             val layout = Pages(sf, baseResources)
+            val pristine by lazy { Pages(original, baseResources).contents }
             val blocked = if (excludedParts.isEmpty()) emptySet() else {
                 val spans = parts?.objects ?: return 0
                 if (!spans.keys.containsAll(excludedParts)) return 0
@@ -660,7 +661,9 @@ object BundleMerger {
                 if (bytes > budget.remaining) continue
                 val surface = page.pixels(::current, codec) ?: continue
                 budget.reserve(bytes)
-                install(page, page.enhance(surface, factor))
+                val reference = if (factor == 2 && page.id in touched &&
+                    page.spine?.let(AtlasReference::eligible) == true) pristine else null
+                install(page, page.enhance(surface, factor, reference, codec))
                 count++
             }
             return count

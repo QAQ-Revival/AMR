@@ -36,10 +36,15 @@ internal class Page(
     }
 
     /** The exact same pixel path is used for preview and for writing the game file. */
-    fun enhance(input: Surface, factor: Int): Surface {
+    fun enhance(input: Surface, factor: Int, original: BundleContents? = null, codec: TextureCodec? = null): Surface {
         if (spine == null) return input.enhance(factor)
         val out = AtlasReconstruction.enhance(input.data, input.w, input.h, factor, input.pma, atlas?.value, pageIndex)
-        return Surface(input.w * factor, input.h * factor, out, input.pma)
+        val result = Surface(input.w * factor, input.h * factor, out, input.pma)
+        val layout = atlas?.value
+        if (original != null && codec != null && layout != null && factor == 2) {
+            AtlasReference.restore(input, result, layout, spine, original, codec)
+        }
+        return result
     }
 
     fun pixels(read: (Long) -> TextureData?, codec: TextureCodec): Surface? {

@@ -62,6 +62,7 @@ class ViewerFile(
     val changed: Set<Long> = emptySet(),
     val effects: EffectReader? = null,
     val textureOnly: Boolean = false,
+    val original: (suspend () -> ByteArray?)? = null,
     val read: suspend () -> ByteArray,
 )
 

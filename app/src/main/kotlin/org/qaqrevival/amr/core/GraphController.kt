@@ -216,7 +216,13 @@ class GraphController(private val graph: AppGraph) : AmrController {
             val info = graph.library.get(target.removePrefix(ViewerTarget.MOD))?.info
             listOfNotNull(info?.file?.takeIf { it.kind == FileKind.BUNDLE }?.let { file ->
                 ViewerFile("${info.id}/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical),
-                    file.size, file.delta.orEmpty().toSet(), textureOnly = file.textureOnly) {
+                    file.size, file.delta.orEmpty().toSet(), textureOnly = file.textureOnly,
+                    original = file.logical?.let { logical -> suspend {
+                        withContext(Dispatchers.IO) {
+                            val session = graph.games.session()
+                            session.index.resolve(logical)?.takeIf { it.size <= 48L * 1024 * 1024 }?.let { pristine(session, it) }
+                        }
+                    } }) {
                     withContext(Dispatchers.IO) { graph.library.fileOf(info).readBytes() }
                 }
             })

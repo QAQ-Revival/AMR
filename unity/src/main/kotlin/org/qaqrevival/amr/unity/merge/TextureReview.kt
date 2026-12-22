@@ -9,7 +9,7 @@ import kotlin.math.abs
  * With no right bundle, run the game enhancement on an independent copy. */
 class TextureReview(
     val source: BundleContents, val other: BundleContents?, key: String?,
-    preferred: Set<Long> = emptySet(),
+    preferred: Set<Long> = emptySet(), private val original: BundleContents? = null,
 ) {
     private val left = Side(source.files.single(), source, key)
     private val right = other?.let { Side(it.files.single(), it, key) }
@@ -58,7 +58,7 @@ class TextureReview(
             return Pairing(a, b, 0)
         }
         val factor = page.qualityFactor(left.pages.read(page.id) ?: return null, left.pages.shared)
-        return Pairing(a, if (factor == 0) a else page.enhance(a, factor), factor)
+        return Pairing(a, if (factor == 0) a else page.enhance(a, factor, original, codec), factor)
     }
 }
 

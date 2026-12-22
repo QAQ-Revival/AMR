@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.qaqrevival.amr.unity.merge.AtlasReference
+import org.qaqrevival.amr.unity.merge.TextureCodec
+import org.qaqrevival.amr.unity.merge.Surface
 import org.qaqrevival.amr.unity.assets.AudioEntry
 import org.qaqrevival.amr.unity.assets.AtlasReconstruction
 import org.qaqrevival.amr.unity.assets.BundleContents
@@ -72,7 +75,22 @@ class BundleViewer private constructor(
     }
 
     suspend fun loadSpine(entry: SpineEntry): Result<LoadedSpine> = withContext(Dispatchers.Default) {
-        runCatching { ViewerDecode.spine(contents, entry, media, enhance = entry.pages.filterNotNull().all(::enhance)) }
+        val hd = entry.pages.filterNotNull().all(::enhance)
+        val original = if (hd && AtlasReference.eligible(entry)) originalAtlas() else null
+        runCatching { ViewerDecode.spine(contents, entry, media, enhance = hd, original = original) }
+    }
+
+    suspend fun originalAtlas(): BundleContents? {
+        val read = file.original ?: return null
+        if (contents.spines.none(AtlasReference::eligible)) return null
+        return try {
+            val bytes = read() ?: return null
+            withContext(Dispatchers.Default) { BundleContents.read(BundleFile.read(bytes)) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null // Offline viewing and absent backups still use normal reconstruction.
+        }
     }
 
     /** Decodes the clips of [item]; null when a clip's codec is not handled. */
@@ -103,7 +121,7 @@ object ViewerDecode {
     fun image(contents: BundleContents, entry: ImageEntry, maxSide: Int, media: ViewerMedia, enhance: Boolean = false): ImageBitmap? =
         pixels(contents, entry.texture, maxSide, entry.crop, media, enhance)?.let(media::image)
 
-    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia, enhance: Boolean = false, singlePage: ImageBitmap? = null): LoadedSpine {
+    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia, enhance: Boolean = false, singlePage: ImageBitmap? = null, original: BundleContents? = null): LoadedSpine {
         val atlasText = contents.textBytes(entry.atlas)?.toString(Charsets.UTF_8) ?: error("No atlas")
         val atlas = SpineAtlas.parse(atlasText)
         val skel = contents.textBytes(entry.skel) ?: error("No skeleton")
@@ -114,7 +132,7 @@ object ViewerDecode {
             require(atlas.pages.size == 1)
             listOf(singlePage)
         } else atlas.pages.indices.map { i ->
-            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media, enhance, atlas, i)?.let(media::image) }
+            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media, enhance, atlas, i, entry, original)?.let(media::image) }
         }
         return LoadedSpine(entry, data, pages)
     }
@@ -122,6 +140,7 @@ object ViewerDecode {
     fun pixels(
         contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia,
         enhance: Boolean = false, atlas: SpineAtlas? = null, page: Int = 0,
+        spine: SpineEntry? = null, original: BundleContents? = null,
     ): Pixels? {
         val color = contents.texture(pair.color) ?: return null
         // A sprite cut from a sheet is decoded at full size, so the cut stays sharp.
@@ -142,6 +161,11 @@ object ViewerDecode {
             if (maxSide < 1024 || factor == 0 || maxOf(color.width, color.height) > side) return Pixels(w, h, data, premultiplied)
             val enhanced = if (atlas != null) AtlasReconstruction.enhance(data, w, h, factor, premultiplied, atlas, page)
                 else TextureQuality.enhance(data, w, h, factor, premultiplied)
+            if (atlas != null && factor == 2 && spine != null && original != null) {
+                val codec = TextureCodec { t -> media.decode(t, maxOf(t.width, t.height))?.argb }
+                AtlasReference.restore(Surface(w, h, data, premultiplied),
+                    Surface(w*2, h*2, enhanced, premultiplied), atlas, spine, original, codec)
+            }
             return Pixels(w * factor, h * factor, enhanced, premultiplied)
         }
         if (crop == null) return finish(pixels.width, pixels.height, argb)

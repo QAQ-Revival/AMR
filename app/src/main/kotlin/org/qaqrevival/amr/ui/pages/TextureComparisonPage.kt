@@ -154,7 +154,8 @@ internal fun TextureComparisonPage(route: Route.Compare) {
             val left = read(ref)
             ensureActive()
             val right = second?.let { read(it) }
-            TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed)
+            TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed,
+                if (hd && right == null) left.originalAtlas() else null)
                 .also { require(it.options.isNotEmpty()) }
         }
     }
