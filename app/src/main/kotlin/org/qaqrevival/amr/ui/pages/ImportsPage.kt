@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -16,7 +15,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -47,7 +45,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Waiting
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * Every import with the mods it still has in the library, newest first. An import that went
+ * Every import with the versions it still has in the library, newest first. An import that went
  * wrong (the wrong file, the same pack twice) is taken back here in one go.
  */
 @Composable
@@ -97,7 +95,7 @@ private fun ImportCard(batch: ImportBatch, onDelete: () -> Unit) {
             Text(batchTitle(batch), style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Text(
-                listOf(dateTime(batch.importedAt), stringResource(R.string.mods_subtitle, batch.mods.size, batch.enabled)).joinToString(" · "),
+                listOf(dateTime(batch.importedAt), stringResource(R.string.mods_subtitle, batch.mods.size, batch.used)).joinToString(" · "),
                 style = MiuixTheme.textStyles.body2,
                 color = summary,
             )

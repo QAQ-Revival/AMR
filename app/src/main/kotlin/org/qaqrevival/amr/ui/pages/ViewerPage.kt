@@ -59,6 +59,7 @@ import org.qaqrevival.amr.ui.viewer.FileContent
 import org.qaqrevival.amr.ui.viewer.ContentPager
 import org.qaqrevival.amr.ui.viewer.FullscreenHost
 import org.qaqrevival.amr.ui.viewer.hasVisualPreview
+import org.qaqrevival.amr.ui.partLabel
 import org.qaqrevival.amr.ui.viewer.ModdedAction
 import org.qaqrevival.amr.ui.viewer.ModdedSheet
 import org.qaqrevival.amr.ui.viewer.PreviewPage

@@ -6,15 +6,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Saves switches in arrival order, then coalesces work without dropping affected files. */
+/** Which versions to use, and which to give their parts back to the game. */
+internal class Choice(val use: Collection<String>, val drop: Collection<String> = emptyList())
+
+/** Saves choices in arrival order, then coalesces work without dropping affected files. */
 internal class ApplyQueue(
     scope: CoroutineScope,
-    private val save: suspend (Map<String, Boolean>) -> Set<String>,
+    private val save: suspend (Choice) -> Set<String>,
     private val apply: suspend (Set<String>?) -> Unit,
     private val failed: (Throwable) -> Unit,
     private val delayMillis: Long = 350,
 ) {
-    private val switches = Channel<Map<String, Boolean>>(Channel.UNLIMITED)
+    private val choices = Channel<Choice>(Channel.UNLIMITED)
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private val lock = Any()
     private val pending = LinkedHashSet<String>()
@@ -22,9 +25,9 @@ internal class ApplyQueue(
 
     init {
         scope.launch {
-            for (change in switches) {
+            for (choice in choices) {
                 try {
-                    request(save(change))
+                    request(save(choice))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -53,8 +56,8 @@ internal class ApplyQueue(
         }
     }
 
-    fun setEnabled(changes: Map<String, Boolean>) {
-        if (changes.isNotEmpty()) switches.trySend(changes.toMap())
+    fun choose(use: Collection<String>, drop: Collection<String> = emptyList()) {
+        if (use.isNotEmpty() || drop.isNotEmpty()) choices.trySend(Choice(use.toList(), drop.toList()))
     }
 
     fun request(targets: Set<String>? = null) {

@@ -20,10 +20,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.library.WHOLE_FILE
+import org.qaqrevival.amr.ui.keyStories
 import org.qaqrevival.amr.ui.allStories
 import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.ui.storyBackground
@@ -39,18 +39,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.library.ContentTypes
-import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Category
 import org.qaqrevival.amr.catalog.StoryPortraits
 import org.qaqrevival.amr.ui.EmptyState
-import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
-import org.qaqrevival.amr.ui.LocalStoryActions
-import org.qaqrevival.amr.ui.ModCard
-import org.qaqrevival.amr.ui.ModCardStyle
 import org.qaqrevival.amr.ui.ModThumbnail
 import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.PageScaffold
@@ -60,16 +55,10 @@ import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.StoryGroup
 import org.qaqrevival.amr.ui.StoryKind
 import org.qaqrevival.amr.ui.Tag
-import org.qaqrevival.amr.ui.hasConflict
-import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.storyGroups
 import org.qaqrevival.amr.ui.storyTitle
-import org.qaqrevival.amr.ui.resourceName
 import org.qaqrevival.amr.ui.subjectsOf
-import org.qaqrevival.amr.ui.viewer.ModdedAction
 import org.qaqrevival.amr.viewer.ViewerTarget
-import org.qaqrevival.amr.ui.viewer.ModdedSheet
-import org.qaqrevival.amr.ui.viewer.rememberModded
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -102,8 +91,7 @@ fun StoriesPage(switch: PageSwitch?) {
     val listed = when (filter) {
         ListFilter.WITH_MODS -> all
         ListFilter.ALL -> everything
-        ListFilter.ENABLED -> all.filter { it.enabled > 0 }
-        ListFilter.STACKED -> all.filter { it.stacked }
+        ListFilter.USED -> all.filter { it.used > 0 }
     }
     val kinds = (if (filter == ListFilter.ALL) everything else all).map { it.kind }.distinct().sortedBy { it.ordinal }
     val current = kind?.takeIf { it in kinds }
@@ -188,8 +176,7 @@ private fun StoryRow(group: StoryGroup) {
                         val label = if (type == ContentTypes.CG) R.string.story_cg_count else R.string.story_portrait_count
                         Tag(stringResource(label, mods.size))
                     }
-                    if (group.stacked) Tag(stringResource(R.string.subject_filter_stacked), color = AmrColors.Warning)
-                    else if (group.enabled > 0) Tag(stringResource(R.string.subject_enabled, group.enabled), color = AmrColors.Success)
+                    if (group.used > 0) Tag(stringResource(R.string.subject_enabled, group.used), color = AmrColors.Success)
                 }
             }
         }
@@ -218,89 +205,45 @@ private fun GameStoryCover(id: String, modifier: Modifier) {
 }
 
 /**
- * A picture this story shows, from one of its mods. An album's first picture would do for one
+ * A picture this story shows, from one of its versions. An album's first picture would do for one
  * story only: the chapters that share the album would all show it, whatever they use of it.
  */
 @Composable
 private fun StoryCover(group: StoryGroup, lead: LibraryMod, modifier: Modifier) {
     val amr = LocalAmr.current
-    val albums = group.types[ContentTypes.CG].orEmpty()
-    val cover by produceState<Triple<String, String, String>?>(null, group.id, albums.map { it.id to it.info.files.firstOrNull()?.sha1 }) {
-        value = withContext(Dispatchers.IO) {
-            for (mod in albums.take(4)) {
-                val logical = mod.partFile()?.logical?.lowercase() ?: continue
-                val keys = try {
-                    amr.modParts(mod).flatMap { it.linked }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    continue
-                }
-                val own = keys.filter { group.id in keyStories(amr, logical, it) }
-                // A scene drawn for the story, before a background it has in common with others.
-                val key = own.firstOrNull { storyBackground(it.substringAfter(':'), logical) == null } ?: own.firstOrNull() ?: continue
-                return@withContext Triple(mod.id, logical, key)
-            }
-            null
+    val cover = remember(group, amr.resources) {
+        val shown = group.types[ContentTypes.CG].orEmpty().sortedByDescending { it.inUse }.flatMap { mod ->
+            mod.info.slots.filter { it.key != WHOLE_FILE && group.id in keyStories(amr, it.logical, it.key) }.map { mod.id to it }
         }
+        // A scene drawn for the story, before a background it has in common with others.
+        shown.firstOrNull { (_, part) -> storyBackground(part.subject, part.logical) == null } ?: shown.firstOrNull()
     }
-    val found = cover
-    if (found == null) ModThumbnail(lead, modifier, corner = 10.dp)
-    else PartThumbnail(found.first, found.second, found.third, modifier, corner = 10.dp)
+    if (cover == null) ModThumbnail(lead, modifier, corner = 10.dp)
+    else PartThumbnail(cover.first, cover.second.logical, cover.second.key, modifier, corner = 10.dp)
 }
 
-/** Like an operator, one story exposes its mods directly. Shared files keep the same mod ID. */
+/** What a story shows, like an operator: its pictures, backgrounds and portraits, each with its versions. */
 @Composable
 fun StoryPage(id: String) {
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
-    val actions = LocalStoryActions.current
-    val showMenu = rememberModMenu()
-    val applied by amr.applied.collectAsState()
-    val update by amr.update.collectAsState()
     val group = rememberStories().firstOrNull { it.id == id }
-    val settings by amr.settings.collectAsState()
-    val all = group?.types.orEmpty()
     var filter by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    val modded = rememberModded(group?.files.orEmpty().mapNotNull { it.logical })
-    var managing by remember(id) { mutableStateOf(false) }
     val count = group?.mods?.size ?: 0
-    // Whole mods or single pictures and portraits: two lists of this one page. By part, a mod
-    // that cannot be taken apart is still listed whole under the parts.
-    val supportsParts = group?.mods?.any { it.partFile() != null } == true
-    // A story nothing was made for yet is its parts as the game has them, and nothing to switch to.
-    val bare = group == null && id in amr.resources.titles
-    val inParts = (settings.byPart && supportsParts) || bare
-    // By part everything the story shows is listed, mod or no mod: its pictures, backgrounds and portraits.
-    val parts = if (inParts) rememberParts(group?.mods.orEmpty(), storyId = id, game = ViewerTarget.story(id)) else null
-    val listed = remember(all, parts, inParts) {
-        if (!inParts) all
-        else parts?.let { model -> all.mapValues { (_, list) -> list.filter { it.id !in model.covered } }.filterValues { it.isNotEmpty() } }.orEmpty()
-    }
-    // The pictures drawn for the story lead, as in the lists; the portraits it shares with others follow.
-    val types = remember(listed, parts) { listOf(ContentTypes.CG, ContentTypes.STORY).filter { it in listed || parts?.types?.contains(it) == true } }
-    val current = filter?.takeIf { it in types }
+    val known = id in amr.resources.titles
+    // Everything the story shows is listed, with or without a version for it.
+    val mods = group?.mods.orEmpty()
+    val parts = rememberParts(mods, storyId = id, game = ViewerTarget.story(id).takeIf { known })
+    val current = filter?.takeIf { it in parts.types }
     PageScaffold(
         title = storyTitle(id),
         subtitle = pluralStringResource(R.plurals.operator_mods, count, count),
         onBack = { navigator.pop() },
-        actions = { if (modded.isNotEmpty()) ModdedAction(modded) { managing = true } },
-        pinned = {
-            PartModeRow(
-                tabs = listOf(stringResource(R.string.filter_all)) + types.map { type ->
-                    val label = stringResource(ContentTypes.label(type))
-                    if (inParts) label else stringResource(R.string.group_count, label, listed[type]?.size ?: 0)
-                }.takeIf { types.size > 1 }.orEmpty(),
-                selected = types.indexOf(current) + 1,
-                onSelect = { filter = types.getOrNull(it - 1) },
-                parts = if (supportsParts) inParts else null,
-                onMode = { amr.setByPart(it) },
-            )
-        },
-        scrollKey = inParts to current,
+        pinned = { TypeTabs(parts.types, current) { filter = it } },
+        scrollKey = current,
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
-            if (group == null && !bare) {
+            if (group == null && !known) {
                 item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
                 return@LazyColumn
             }
@@ -314,31 +257,8 @@ fun StoryPage(id: String) {
                     )
                 }
             }
-            if (inParts) {
-                if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }
-                else if (bare && parts.sections.isEmpty()) item("parts-none") { EmptyState(stringResource(R.string.parts_none), icon = MiuixIcons.Symbol.Backup) }
-                else partSections(parts, current)
-            }
-            for ((type, list) in listed) {
-                if (current != null && current != type) continue
-                item("header:$type") { SmallTitle(stringResource(R.string.group_count, stringResource(ContentTypes.label(type)), list.size)) }
-                items(list, key = { "$type:${it.id}" }) { mod ->
-                    val files = group?.files.orEmpty().filter { it.type == type && mod in it.mods }
-                    val logical = files.singleOrNull()?.logical
-                    val target = if (logical != null) {
-                        resourceName(logical, mod.info.files.firstOrNull { it.logical.equals(logical, true) }?.delta)
-                    } else stringResource(R.string.mod_files, files.size)
-                    ModCard(
-                        mod = mod, style = ModCardStyle.IN_TYPE, target = target,
-                        status = statusOf(mod, applied, update), conflict = hasConflict(mod, applied),
-                        onClick = { navigator.push(Route.Mod(mod.id)) },
-                        onLongPress = { showMenu(mod.id) },
-                        onToggle = { actions.setEnabled(listOf(mod.id), it) },
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
-            }
+            if (parts.sections.isEmpty()) item("parts-none") { EmptyState(stringResource(R.string.parts_none), icon = MiuixIcons.Symbol.Backup) }
+            partSections(parts, current)
         }
     }
-    ModdedSheet(managing, modded) { managing = false }
 }

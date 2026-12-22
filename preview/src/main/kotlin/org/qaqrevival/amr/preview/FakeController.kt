@@ -25,9 +25,7 @@ import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.game.InstalledGame
 import org.qaqrevival.amr.library.LibraryMod
-import org.qaqrevival.amr.library.PartOption
-import org.qaqrevival.amr.library.PartChange
-import org.qaqrevival.amr.library.ModState
+import org.qaqrevival.amr.library.choose
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.privileged.RemoteEntry
@@ -40,6 +38,7 @@ import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.LockedArchive
 import org.qaqrevival.amr.work.PasswordRequest
+import org.qaqrevival.amr.work.UsableImport
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.viewer.ViewerFile
 import org.qaqrevival.amr.viewer.ViewerTarget
@@ -101,10 +100,15 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override val access = MutableStateFlow<AccessState>(if (scenario == Scenario.FRESH) AccessState.Idle else AccessState.Ready(AccessMode.ROOT, 0))
     override val mods: MutableStateFlow<List<LibraryMod>> = MutableStateFlow(samples)
     override val libraryLoaded = MutableStateFlow(true)
+    override val upgradeStopped = MutableStateFlow<String?>(null)
+    override fun upgradeLibrary() {
+        upgradeStopped.value = null
+        operate("整理 MOD 库", 6, "已按部位整理，共 ${mods.value.size} 个版本")
+    }
     override val resources = SampleData.resources
     override val operators = MutableStateFlow(SampleData.operators)
     override val catalogDate = MutableStateFlow(SampleData.catalogDate)
-    private val broken = if (scenario == Scenario.UPDATED) samples.filter { it.enabled }.take(3) else emptyList()
+    private val broken = if (scenario == Scenario.UPDATED) samples.filter { it.inUse }.take(3) else emptyList()
     override val applied = MutableStateFlow(SampleData.applied(samples))
     override val update = MutableStateFlow(
         if (scenario == Scenario.UPDATED) {
@@ -112,7 +116,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
                 oldVersion = "25-11-28-10-02-11-9f8e7d",
                 newVersion = SampleData.VERSION,
                 apkChanged = false,
-                overwritten = broken.flatMap { mod -> mod.info.files.mapNotNull { it.logical } },
+                overwritten = broken.mapNotNull { it.info.file.logical }.distinct(),
                 affectedMods = broken.map { it.id },
                 missing = emptyList(),
             )
@@ -125,25 +129,26 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override val password = MutableStateFlow<PasswordRequest?>(null)
     override val importRequest = MutableStateFlow<ImportRequest?>(null)
     override val held = MutableStateFlow<HeldImport?>(null)
+    override val usable = MutableStateFlow<UsableImport?>(null)
     override val redundant: StateFlow<List<LibraryMod>> = mods
-        .map { list -> list.filter { it.enabled && !it.state.kept && it.info.changesNothing } }
+        .map { list -> list.filter { it.inUse && !it.kept && it.info.changesNothing } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     override val absent: StateFlow<List<LibraryMod>> = combine(mods, update) { list, report ->
         val gone = report?.absent.orEmpty().toSet()
-        list.filter { it.enabled && !it.state.kept && it.id in gone }
+        list.filter { it.inUse && !it.kept && it.id in gone }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
     override val visible = true
 
-    /** Reports the last [count] switched-on mods as being for files the game no longer has. */
+    /** Reports the last [count] versions in use as being for files the game no longer has. */
     fun makeAbsent(count: Int) {
-        val ids = mods.value.filter { it.enabled }.takeLast(count).map { it.id }
+        val ids = mods.value.filter { it.inUse }.takeLast(count).map { it.id }
         update.value = UpdateReport(SampleData.VERSION, SampleData.VERSION, false, emptyList(), emptyList(), emptyList(), ids)
     }
 
-    /** Turns the first [count] switched-on mods into ones that change nothing, as a pack's unmodified files are. */
+    /** Turns the first [count] versions in use into ones that change nothing, as a pack's unmodified files are. */
     fun makeRedundant(count: Int) {
-        val ids = mods.value.filter { it.enabled }.take(count).mapTo(HashSet()) { it.id }
-        mods.update { list -> list.map { mod -> if (mod.id in ids) mod.copy(info = mod.info.copy(files = mod.info.files.map { it.copy(delta = emptyList()) })) else mod } }
+        val ids = mods.value.filter { it.inUse }.take(count).mapTo(HashSet()) { it.id }
+        mods.update { list -> list.map { mod -> if (mod.id in ids) mod.copy(info = mod.info.copy(file = mod.info.file.copy(delta = emptyList()))) else mod } }
     }
     override val found = MutableStateFlow<List<RemoteEntry>?>(null)
     override val release = MutableStateFlow<AppRelease?>(null)
@@ -190,9 +195,11 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
             target.startsWith(ViewerTarget.MOD + "sample:") -> target.substringAfter("sample:").let { key -> all.filter { key in it.key } }
             target.startsWith(ViewerTarget.MOD) -> {
                 val info = mods.value.firstOrNull { it.id == target.removePrefix(ViewerTarget.MOD) }?.info
-                val logical = info?.files?.firstOrNull()?.logical
-                // The sample of the mod's own game path when there is one, else any of its kind.
-                all.filter { it.title.equals(logical, true) }.ifEmpty { all.filter { it.type in info?.tags.orEmpty() } }
+                val logical = info?.file?.logical
+                // The sample of the version's own game path when there is one, cut to its parts, else any of its kind.
+                all.filter { it.title.equals(logical, true) }.map { file ->
+                    if (info?.cut != true) file else ViewerFile(file.key + info.parts, file.title, file.type, file.size) { cut(file.read(), info.parts) }
+                }.ifEmpty { all.filter { it.type in info?.tags.orEmpty() } }
             }
             target.startsWith(ViewerTarget.ORIGINAL) -> all.filter { it.title.equals(target.removePrefix(ViewerTarget.ORIGINAL), true) }
             target.startsWith(ViewerTarget.GAME) -> {
@@ -205,6 +212,10 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
             else -> picked.value
         }
     }
+
+    private fun cut(bytes: ByteArray, parts: List<String>): ByteArray = runCatching {
+        org.qaqrevival.amr.unity.merge.BundleMerger.Cutter(org.qaqrevival.amr.unity.bundle.BundleFile.read(bytes)).cut(parts.toSet())
+    }.getOrDefault(bytes)
 
     override fun pickViewerFiles() {
         picked.value = sampleFiles()
@@ -239,7 +250,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override fun stopArtwork() = Unit
 
     override fun restoreAll() = operate("还原全部游戏文件", 4, "还原 ${applied.value.bundles.size} 个文件") {
-        mods.update { list -> list.map { it.copy(state = it.state.copy(enabled = false)) } }
+        mods.update { list -> list.map { it.copy(inUse = false) } }
     }
 
     override fun pickImport(folder: Boolean) {
@@ -253,8 +264,19 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         if (request.sources.any { it.endsWith(".7z") }) {
             password.value = PasswordRequest("session", request.sources.mapIndexed { i, name -> LockedArchive(i, name) }, 0)
         } else {
-            operate("导入 MOD", 24, "导入 24 个", detailed = true)
+            operate("导入 MOD", 24, "导入 24 个", detailed = true) { askUsable(6) }
         }
+    }
+
+    /** Offers [count] versions nothing uses as if they had just been imported. */
+    fun askUsable(count: Int) {
+        usable.value = UsableImport(mods.value.filter { !it.inUse && !it.info.unresolved }.take(count).map { it.id })
+    }
+
+    override fun answerUsable(use: Boolean) {
+        val ids = usable.value?.ids ?: return
+        usable.value = null
+        if (use) choose(ids)
     }
 
     override fun cancelImport() {
@@ -269,7 +291,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     override fun keep(ids: Collection<String>) {
         val kept = ids.toSet()
-        mods.update { list -> list.map { if (it.id in kept) it.copy(state = it.state.copy(kept = true)) else it } }
+        mods.update { list -> list.map { if (it.id in kept) it.copy(kept = true) else it } }
     }
 
     override fun scanDownloads() {
@@ -299,16 +321,11 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         if (wrong.isEmpty() && imported > 0) operate("导入 MOD", 3, "导入 $imported 个")
     }
 
-    override fun setEnabled(changes: Map<String, Boolean>) {
-        if (changes.isEmpty()) return
-        mods.update { list -> list.map { mod -> changes[mod.id]?.let { mod.copy(state = mod.state.copy(enabled = it, parts = null)) } ?: mod } }
-        operate("应用 MOD", 3, "更新 ${changes.size} 个 MOD") { applied.value = SampleData.applied(mods.value) }
-    }
-
-    override fun bringToFront(id: String) {
-        val top = (mods.value.maxOfOrNull { it.state.priority } ?: 0) + 1
-        mods.update { list -> list.map { if (it.id == id) it.copy(state = ModState(it.enabled, top)) else it } }
-        operate("应用 MOD", 2, "替换 1 个文件")
+    override fun choose(use: Collection<String>, drop: Collection<String>) {
+        if (use.isEmpty() && drop.isEmpty()) return
+        val chosen = choose(mods.value, use, drop)
+        mods.update { list -> list.map { it.copy(inUse = it.id in chosen) } }
+        operate("应用 MOD", 3, "替换 1 个文件") { applied.value = SampleData.applied(mods.value) }
     }
 
     override suspend fun pickPreviewImages(): List<String> =
@@ -384,36 +401,6 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     /** Whether the game's files can be read, as with access granted. */
     var gameReadable = true
 
-    override suspend fun modParts(mod: LibraryMod): List<PartOption> {
-        val path = mod.info.files.first().logical ?: return emptyList()
-        // A sample bundle at the mod's game path gives its real parts.
-        sampleFiles().firstOrNull { it.title.equals(path, true) }?.let { sample ->
-            org.qaqrevival.amr.unity.merge.BundleParts.inspect(sample.read())?.let { layout ->
-                return org.qaqrevival.amr.library.groupParts(layout.available(null))
-            }
-        }
-        val stem = path.substringAfterLast('/').removeSuffix(".ab")
-        val id = mod.info.characters.firstOrNull() ?: stem
-        return when (ContentTypes.classify(path)) {
-            ContentTypes.ORIGINAL -> listOf("art:${id}_1", "art:${id}_2", "battle:$id", "base:$id")
-            ContentTypes.SKIN -> operator(id)?.skins.orEmpty().filterNot { it.isDefault }.take(3).flatMap { skin ->
-                listOf("art", "battle", "base").map { "$it:${skin.illust.removePrefix("illust_").ifEmpty { skin.id }}" }
-            }
-            ContentTypes.DYNAMIC -> listOf("dynamic:$stem")
-            ContentTypes.STORY -> listOf("story:$stem")
-            ContentTypes.CG -> resources.textures[stem]?.values?.map { "cg:$it" } ?: listOf("cg:$stem")
-            else -> emptyList()
-        }.map { PartOption(it) }
-    }
-
-    override fun applyParts(changes: Map<String, PartChange>) {
-        mods.update { list -> list.map { mod ->
-            val entry = changes[mod.id] ?: return@map mod
-            mod.copy(state = mod.state.copy(enabled = entry.keys.isNotEmpty(), parts = entry.keys.takeIf { it.isNotEmpty() }))
-        } }
-        applied.value = SampleData.applied(mods.value)
-    }
-
     override fun refreshMod(id: String) = operate("刷新 MOD", 1, "已更新预览图") {}
 
     override suspend fun edit(id: String, name: String, description: String, previews: List<String>) {
@@ -434,7 +421,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         val set = ids.toSet()
         mods.update { list -> list.filter { it.id !in set } }
         applied.value = SampleData.applied(mods.value)
-        scope.launch { results.emit(OperationResult("删除 MOD", "已删除 ${ids.size} 个 MOD", true)) }
+        scope.launch { results.emit(OperationResult("删除 MOD", "已删除 ${ids.size} 个版本", true)) }
     }
 
     private fun toggle(set: Set<String>, id: String) = if (id in set) set - id else set + id
@@ -474,7 +461,6 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override fun setGlass(value: Boolean) = settings.update { it.copy(glassEffects = value) }
     override fun setOnlineImages(value: Boolean) = settings.update { it.copy(onlineImages = value) }
     override fun setRepeatAnimations(value: Boolean) = settings.update { it.copy(repeatAnimations = value) }
-    override fun setByPart(value: Boolean) = settings.update { it.copy(byPart = value) }
     override fun setScanFolders(folders: Set<String>) = settings.update { it.copy(scanFolders = folders) }
 
     override fun setLanguage(language: AppLanguage) {
@@ -492,6 +478,14 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
     override suspend fun clearBackups(): Long {
         delay(300)
         return 312_000_000
+    }
+
+    var libraryBackup = 1_260_000_000L
+    override suspend fun libraryBackupSize(): Long = libraryBackup
+    override fun restoreLibrary() = operate("恢复旧 MOD 库", 4, "已恢复旧 MOD 库")
+    override suspend fun deleteLibraryBackup() {
+        delay(300)
+        libraryBackup = 0
     }
 
     override suspend fun refreshCatalog(): Result<Int> {

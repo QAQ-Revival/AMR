@@ -16,7 +16,6 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModFile
 import org.qaqrevival.amr.library.ModInfo
-import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.library.ModWarning
 import org.qaqrevival.amr.privileged.RemoteEntry
 import java.io.File
@@ -51,7 +50,7 @@ object SampleData {
     )
     private val authors = listOf("夜航船", "Kuro", "白面鸮的咖啡", "", "Sora_Mods", "鱼丸", "")
 
-    /** Mods with their pictures written under [dir]: every bundle a mod, grouped into the imports that brought them. */
+    /** Versions with their pictures written under [dir], one per part of each bundle, grouped into the imports that brought them. */
     fun mods(dir: File): List<LibraryMod> {
         val byId = operators.associateBy { it.id }
         val out = ArrayList<LibraryMod>()
@@ -61,15 +60,15 @@ object SampleData {
             logical = logical,
             size = size,
             sha1 = "sha${index}_${logical.hashCode()}",
-            delta = if (logical == null) null else List(changed) { it.toLong() },
-            added = added,
+            delta = if (logical == null) null else List(changed + added) { it.toLong() },
             origin = "mod/${(logical ?: "unknown.ab").substringAfterLast('/')}",
         )
         fun add(
             name: String,
             batch: String,
             age: Long,
-            files: List<ModFile>,
+            file: ModFile,
+            parts: List<String> = emptyList(),
             characters: List<String> = emptyList(),
             skins: List<String> = emptyList(),
             previews: Int = 1,
@@ -81,10 +80,10 @@ object SampleData {
             source: String = "$name.zip",
         ) {
             val id = "mod%03d".format(index)
-            val story = files.any { it.logical?.startsWith("avg/") == true }
+            val story = file.logical?.startsWith("avg/") == true
             val names = (0 until previews).map { if (story) "story-${label.hashCode()}-$it.jpg" else "p$it.jpg" }
-            names.forEachIndexed { n, file ->
-                writePicture(File(dir, "$id/previews/$file"), label, index * 3 + n, wide = story || (index + n) % 4 == 3)
+            names.forEachIndexed { n, picture ->
+                writePicture(File(dir, "$id/previews/$picture"), label, index * 3 + n, wide = story || (index + n) % 4 == 3)
             }
             out += LibraryMod(
                 ModInfo(
@@ -96,93 +95,94 @@ object SampleData {
                     importedAt = now - age - index * 1000L,
                     characters = characters,
                     skins = skins,
-                    tags = ContentTypes.of(files),
-                    files = files,
+                    tags = listOf(ContentTypes.classify(file.logical)),
+                    file = file,
+                    parts = parts,
+                    cut = parts.isNotEmpty() && !story && file.logical?.startsWith("arts/dynchars/") != true,
                     previews = names,
                     warnings = warnings,
                     batch = batch,
                 ),
-                ModState(enabled = enabled, priority = index),
+                inUse = enabled,
             )
             index++
         }
 
-        // A pack: one import, one name, a mod per bundle.
+        /** A version for each of [parts] of one bundle, as an import cuts it. */
+        fun addParts(name: String, batch: String, age: Long, logical: String, size: Long, parts: List<String>, op: Operator, used: Set<Int>, author: String, previews: Int = 0) =
+            parts.forEachIndexed { n, part ->
+                add(name, batch, age, bundle(logical, size / parts.size, 3 + n), listOf(part), listOf(op.id), previews = previews, enabled = n in used, label = op.name, author = author)
+            }
+        fun outfit(op: Operator) = op.skins.firstOrNull { !it.isDefault }?.illust?.removePrefix("illust_")
+
+        // A pack: one import, one name, a version per part.
         val pack = "制冰机合集"
         featured.take(9).mapNotNull { byId[it] }.forEachIndexed { i, op ->
-            add(pack, "pack", DAY / 3, listOf(bundle("chararts/${op.id}.ab", 6_100_000L + i * 212_000, 3)), listOf(op.id), enabled = i % 4 == 0, label = op.name, author = "制冰机")
-            if (i % 3 != 2) {
-                add(pack, "pack", DAY / 3, listOf(bundle("skinpack/${op.id}.ab", 18_400_000L + i * 731_000, 9)), listOf(op.id), enabled = i % 3 == 0, label = op.name, author = "制冰机")
-            }
-            val outfit = op.skins.firstOrNull { !it.isDefault }
-            if (outfit != null && i % 2 == 0) {
+            addParts(pack, "pack", DAY / 3, "chararts/${op.id}.ab", 6_100_000L + i * 212_000, listOf("art:${op.id}_2", "battle:${op.id}", "base:${op.id}"), op, if (i % 4 == 0) setOf(0, 1) else emptySet(), "制冰机", previews = 1)
+            val stem = outfit(op)
+            if (stem != null && i % 3 != 2) addParts(pack, "pack", DAY / 3, "skinpack/${op.id}.ab", 18_400_000L + i * 731_000, listOf("art:$stem", "battle:$stem"), op, if (i % 3 == 0) setOf(0) else emptySet(), "制冰机", previews = 1)
+            if (stem != null && i % 2 == 0) {
                 add(
-                    pack, "pack", DAY / 3,
-                    listOf(bundle("arts/dynchars/${outfit.id.replace('@', '_')}.ab", 9_200_000L, 4, 2)),
-                    listOf(op.id), listOf(outfit.id), label = op.name, author = "制冰机",
+                    pack, "pack", DAY / 3, bundle("arts/dynchars/$stem.ab", 9_200_000L, 4, 2), listOf("dynamic:$stem"),
+                    listOf(op.id), label = op.name, author = "制冰机",
                     warnings = if (i == 4) listOf(ModWarning(ModWarning.NO_CHANGE, "${op.id}.ab")) else emptyList(),
                 )
             }
-            if (i < 3) add(pack, "pack", DAY / 3, listOf(bundle("audio/sound_beta_2/voice_cn/${op.id}.ab", 2_300_000L, 40)), listOf(op.id), previews = 0, enabled = i == 0, author = "制冰机")
+            if (i < 3) add(pack, "pack", DAY / 3, bundle("audio/sound_beta_2/voice_cn/${op.id}.ab", 2_300_000L, 40), characters = listOf(op.id), previews = 0, enabled = i == 0, author = "制冰机")
         }
-        add(pack, "pack", DAY / 3, listOf(bundle("arts/charavatars/avatar_hub.ab", 12_000_000L, 31)), previews = 1, label = "头像", author = "制冰机")
-        add(pack, "pack", DAY / 3, listOf(bundle("arts/ui/hometheme/common.ab", 22_000_000L, 5)), enabled = true, label = "深海", author = "制冰机")
+        add(pack, "pack", DAY / 3, bundle("arts/charavatars/avatar_hub.ab", 12_000_000L, 31), previews = 1, label = "头像", author = "制冰机")
+        add(pack, "pack", DAY / 3, bundle("arts/ui/hometheme/common.ab", 22_000_000L, 5), enabled = true, label = "深海", author = "制冰机")
 
-        // An outfit redraw: two bundles, so two mods under one name.
+        // An outfit redraw: its artwork, and the animated one in a file of its own.
         byId["char_002_amiya"]?.let { op ->
-            val outfit = op.skins.firstOrNull { !it.isDefault }
-            val name = "阿米娅${outfit?.let { "「${it.name}」" }.orEmpty()}重绘"
-            add(name, "amiya", 2 * DAY, listOf(bundle("skinpack/${op.id}.ab", 17_900_000L, 7)), listOf(op.id), enabled = true, label = op.name, author = "夜航船",
+            val name = "阿米娅皮肤重绘"
+            val stem = outfit(op) ?: return@let
+            add(name, "amiya", 2 * DAY, bundle("skinpack/${op.id}.ab", 17_900_000L, 7), listOf("art:$stem"), listOf(op.id), label = op.name, author = "夜航船",
                 description = "替换皮肤立绘与动态立绘，小人未改动。\n使用前请先在游戏内下载该皮肤的资源。", previews = 2)
-            if (outfit != null) {
-                add(name, "amiya", 2 * DAY, listOf(bundle("arts/dynchars/${outfit.id.replace('@', '_')}.ab", 8_800_000L, 4, 2)), listOf(op.id), listOf(outfit.id), enabled = true, label = op.name, author = "夜航船")
-            }
+            add(name, "amiya", 2 * DAY, bundle("arts/dynchars/$stem.ab", 8_800_000L, 4, 2), listOf("dynamic:$stem"), listOf(op.id), enabled = true, label = op.name, author = "夜航船")
         }
         // Loose files, each its own import.
         featured.drop(9).take(4).mapNotNull { byId[it] }.forEachIndexed { i, op ->
-            add("${op.name} 精二立绘 高清重制", "single$i", (4 + i) * DAY, listOf(bundle("chararts/${op.id}.ab", 6_100_000L + i * 212_000, 3)), listOf(op.id), enabled = i == 1, label = op.name, author = authors[i % authors.size], source = "${op.id}.ab")
+            add("${op.name} 精二立绘 高清重制", "single$i", (4 + i) * DAY, bundle("chararts/${op.id}.ab", 6_100_000L + i * 212_000, 3), listOf("art:${op.id}_2"), listOf(op.id), enabled = i == 1, label = op.name, author = authors[i % authors.size], source = "${op.id}.ab")
         }
         add(
-            "Windows 版干员立绘包（平台不符）", "pc", 9 * DAY, listOf(bundle("chararts/char_103_angel.ab", 7_700_000L, 3)), listOfNotNull(byId["char_103_angel"]?.id),
+            "Windows 版干员立绘包（平台不符）", "pc", 9 * DAY, bundle("chararts/char_103_angel.ab", 7_700_000L, 3), listOf("art:char_103_angel_2"), listOf("char_103_angel"),
             warnings = listOf(ModWarning(ModWarning.PLATFORM, "char_103_angel.ab", "Windows")), label = "PC",
         )
-        // From before imports were recorded: several bundles in one mod, no import to belong to.
-        // Two portraits of one NPC switched on at once, to show how stacking is flagged.
-        add("NPC 083 立绘重绘", "npc", 5 * DAY, listOf(bundle("avg/characters/avg_npc_083.ab", 1_300_000L, 2)), enabled = true, label = "NPC", author = "鱼丸")
-        add("NPC 083 换色版", "npc2", 6 * DAY, listOf(bundle("avg/characters/avg_npc_083.ab", 1_250_000L, 2)), enabled = true, label = "NPC")
-        add("NPC 012 高清", "npc3", 7 * DAY, listOf(bundle("avg/characters/avg_npc_012_1.ab", 900_000L, 2)), label = "NPC")
-        add("剧情立绘重绘", "portrait", DAY, listOf(bundle("avg/characters/avg_1013_spchen_1.ab", 1_250_000L)), listOf("char_1013_chen2"), label = "陈")
-        add("剧情立绘重绘", "portrait", DAY, listOf(bundle("avg/characters/avg_1012_skadisp_1.ab", 1_300_000L)), listOf("char_1012_skadi2"), label = "浊心")
-        add("凯尔希 剧情立绘", "kalts-story", DAY, listOf(bundle("avg/characters/avg_003_kalts_1.ab", 1_300_000L)), listOf("char_003_kalts"), label = "凯尔希")
-        add("多索雷斯假日 高清化", "cg", DAY, listOf(bundle("avg/imgs/avg_img_20_0.ab", 8_500_000L)), label = "假日")
-        add("未许之地 高清化", "cg", DAY, listOf(bundle("avg/imgs/asp_68_0.ab", 6_800_000L)), label = "未许")
-        for (n in listOf(2, 17, 18, 19, 20)) {
-            add("黑流树海 高清化", "rogue", DAY, listOf(bundle("avg/images/pic_rogue_6_${n}.ab", 4_100_000L)), enabled = n < 19, label = "CG $n")
+        fun story(name: String, batch: String, age: Long, stem: String, size: Long, characters: List<String> = emptyList(), enabled: Boolean = false, label: String, author: String = "") =
+            add(name, batch, age, bundle("avg/characters/$stem.ab", size, 2), listOf("story:$stem"), characters, enabled = enabled, label = label, author = author)
+        story("NPC 083 立绘重绘", "npc", 5 * DAY, "avg_npc_083", 1_300_000L, enabled = true, label = "NPC", author = "鱼丸")
+        story("NPC 083 换色版", "npc2", 6 * DAY, "avg_npc_083", 1_250_000L, label = "NPC")
+        story("NPC 012 高清", "npc3", 7 * DAY, "avg_npc_012_1", 900_000L, label = "NPC")
+        story("剧情立绘重绘", "portrait", DAY, "avg_1013_spchen_1", 1_250_000L, listOf("char_1013_chen2"), label = "陈")
+        story("剧情立绘重绘", "portrait", DAY, "avg_1012_skadisp_1", 1_300_000L, listOf("char_1012_skadi2"), label = "浊心")
+        story("凯尔希 剧情立绘", "kalts-story", DAY, "avg_003_kalts_1", 1_300_000L, listOf("char_003_kalts"), label = "凯尔希")
+        for ((name, album) in listOf("多索雷斯假日 高清化" to "avg_img_20_0", "未许之地 高清化" to "asp_68_0")) {
+            for (picture in resources.textures[album]?.values?.take(3) ?: listOf(album)) {
+                add(name, "cg", DAY, bundle("avg/imgs/$album.ab", 2_500_000L), listOf("cg:$picture"), label = picture.takeLast(6))
+            }
         }
-        add("unknown_pack_2024", "unknown", 14 * DAY, listOf(bundle(null, 1_200_000L)), previews = 0, warnings = listOf(ModWarning(ModWarning.UNRESOLVED, "unknown_pack.ab")))
+        for (n in listOf(2, 17, 18, 19, 20)) {
+            add("黑流树海 高清化", "rogue", DAY, bundle("avg/images/pic_rogue_6_${n}.ab", 4_100_000L), listOf("cg:pic_rogue_6_$n"), enabled = n < 19, label = "CG $n")
+        }
+        add("unknown_pack_2024", "unknown", 14 * DAY, bundle(null, 1_200_000L), previews = 0, warnings = listOf(ModWarning(ModWarning.UNRESOLVED, "unknown_pack.ab")))
         return out.sortedByDescending { it.info.importedAt }
     }
 
-    /** What the game would hold for the enabled [mods]. */
+    /** What the game would hold for the versions of [mods] in use. */
     fun applied(mods: List<LibraryMod>, except: Set<String> = emptySet()): AppliedState {
-        val layers = LinkedHashMap<String, MutableList<Pair<LibraryMod, ModFile>>>()
-        for (mod in mods.filter { it.enabled && it.id !in except }.sortedBy { it.state.priority }) {
-            for (file in mod.info.files) file.logical?.let { layers.getOrPut(it) { ArrayList() } += mod to file }
-        }
-        val bundles = layers.entries.associate { (logical, list) ->
-            val parts = list.flatMap { it.first.state.parts.orEmpty() }
-            val conflict = list.size > 1 && (list.any { it.first.state.parts == null } || parts.distinct().size < parts.size)
+        val files = mods.filter { it.inUse && it.id !in except && !it.info.unresolved }.groupBy { it.info.file.logical!! }
+        val bundles = files.entries.associate { (logical, list) ->
             logical.lowercase() to AppliedBundle(
                 logical = logical,
                 physical = logical.replace('/', '_'),
                 originalMd5 = "md5",
-                originalSize = list.first().second.size - 400_000,
+                originalSize = list.first().info.file.size - 400_000,
                 outputMd5 = "out",
-                outputSize = list.maxOf { it.second.size },
-                layers = list.map { it.first.layerKey(it.second) },
+                outputSize = list.maxOf { it.info.file.size },
+                layers = list.map { it.layerKey },
                 versionId = VERSION,
                 appliedAt = now,
-                conflicts = if (conflict) listOf("对象 -7421893355210 同时被 ${list.joinToString("、") { it.first.info.name }} 修改，生效：${list.last().first.info.name}") else emptyList(),
             )
         }
         return AppliedState("com.hypergryph.arknights", VERSION, 2561, bundles, now)

@@ -75,7 +75,7 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
 private enum class OperatorFilter(@StringRes val label: Int) {
     WITH_MODS(R.string.filter_with_mods),
     ALL(R.string.filter_all),
-    ENABLED(R.string.filter_enabled),
+    USED(R.string.filter_enabled),
     FAVORITES(R.string.filter_favorites),
     HIDDEN(R.string.filter_hidden),
 }
@@ -103,7 +103,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
             .filter { op ->
                 when (filter) {
                     OperatorFilter.WITH_MODS -> !byOperator[op.id].isNullOrEmpty()
-                    OperatorFilter.ENABLED -> byOperator[op.id].orEmpty().any { it.enabled }
+                    OperatorFilter.USED -> byOperator[op.id].orEmpty().any { it.inUse }
                     OperatorFilter.FAVORITES -> op.id in settings.favoriteCharacters
                     else -> true
                 }
@@ -178,7 +178,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
             }
             items(visible, key = { it.id }) { op ->
                 val list = byOperator[op.id].orEmpty()
-                OperatorTile(op, list.size, list.count { it.enabled }, op.id in settings.favoriteCharacters, settings.onlineImages) {
+                OperatorTile(op, list.size, list.count { it.inUse }, op.id in settings.favoriteCharacters, settings.onlineImages) {
                     navigator.push(Route.Operator(op.id))
                 }
             }
@@ -213,7 +213,7 @@ private fun OperatorRow(op: Operator, mods: Int, online: Boolean, onClick: () ->
 }
 
 @Composable
-private fun OperatorTile(op: Operator, total: Int, enabled: Int, favorite: Boolean, online: Boolean, onClick: () -> Unit) {
+private fun OperatorTile(op: Operator, total: Int, used: Int, favorite: Boolean, online: Boolean, onClick: () -> Unit) {
     val scheme = MiuixTheme.colorScheme
     val size = 72.dp
     Box(contentAlignment = Alignment.TopCenter) {
@@ -238,10 +238,10 @@ private fun OperatorTile(op: Operator, total: Int, enabled: Int, favorite: Boole
                         .background(scheme.surface)
                         .padding(2.dp)
                         .clip(CircleShape)
-                        .background(if (enabled > 0) AmrColors.Success else scheme.onSurfaceContainerHigh)
+                        .background(if (used > 0) AmrColors.Success else scheme.onSurfaceContainerHigh)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
-                    Text(if (enabled > 0) "$enabled/$total" else "$total", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                    Text(if (used > 0) "$used/$total" else "$total", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
                 }
             }
             if (favorite) {

@@ -10,11 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,21 +27,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
-import org.qaqrevival.amr.library.partFile
-import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.catalog.Operator
-import org.qaqrevival.amr.library.ContentTypes
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.ui.ModStatus
+import org.qaqrevival.amr.ui.VersionRow
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.EmptyState
-import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
-import org.qaqrevival.amr.ui.ModCard
-import org.qaqrevival.amr.ui.ModCardStyle
 import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
-import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.viewer.ViewerTarget
@@ -53,11 +49,8 @@ import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.operatorSecondaryName
 import org.qaqrevival.amr.ui.professionLabel
-import org.qaqrevival.amr.ui.statusOf
-import org.qaqrevival.amr.ui.symbol
-import org.qaqrevival.amr.ui.typeIcon
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
@@ -66,10 +59,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/** An operator's parts, as the game has them and as the library can replace them, outfit by outfit. */
 @Composable
 fun OperatorPage(id: String) {
-    val storyActions = LocalStoryActions.current
-    val showMenu = rememberModMenu()
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val operators by amr.operators.collectAsState()
@@ -77,35 +69,19 @@ fun OperatorPage(id: String) {
     val operatorId = operator?.id ?: id
     val mods by amr.mods.collectAsState()
     val settings by amr.settings.collectAsState()
-    val update by amr.update.collectAsState()
-    val applied by amr.applied.collectAsState()
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     val own = remember(mods, operatorId) { mods.filter { operatorId in it.info.characters } }
-    // The client keeps one kind of content per bundle, so an operator's mods fall into types:
-    // default outfit, outfits, each animated artwork, each voice language.
-    val groups = remember(own) {
-        ContentTypes.ALL.mapNotNull { t -> own.filter { t in it.info.tags }.takeIf { it.isNotEmpty() }?.let { t to it } }
-    }
-    // Whole mods or single parts are two lists of this one page: turning between them keeps the
-    // page and its bar. By part, what cannot be taken apart (voices, mods of several files) is
-    // still listed whole under the parts, so either list shows everything the operator has.
-    // By part the game's own parts are listed too, mod or no mod, to show what is left to do.
-    val supportsParts = operator != null || own.any { it.partFile() != null }
-    val inParts = settings.byPart && supportsParts
-    val parts = if (inParts) rememberParts(own, game = ViewerTarget.game(operatorId)) else null
-    val listed = remember(groups, parts, inParts) {
-        if (!inParts) groups
-        else parts?.let { model -> groups.mapNotNull { (t, list) -> list.filter { it.id !in model.covered }.takeIf { it.isNotEmpty() }?.let { t to it } } }.orEmpty()
-    }
-    val types = remember(listed, parts) { ContentTypes.ALL.filter { t -> parts?.types?.contains(t) == true || listed.any { it.first == t } } }
-    val currentType = type?.takeIf { it in types }
-    val shown = remember(listed, currentType) { listed.filter { currentType == null || it.first == currentType } }
+    // The game's own parts are listed too, with or without a version for them, to show what is left to do.
+    val parts = rememberParts(own, game = ViewerTarget.game(operatorId))
+    val currentType = type?.takeIf { it in parts.types }
+    // What fits no file of the game cannot take a part's place, and is still the operator's.
+    val unmatched = remember(own) { own.filter { it.info.unresolved } }
     val favorite = operatorId in settings.favoriteCharacters
     val hidden = operatorId in settings.hiddenCharacters
 
     PageScaffold(
         title = operator?.let { operatorName(it) } ?: id,
-        scrollKey = inParts to currentType,
+        scrollKey = currentType,
         onBack = { navigator.pop() },
         actions = {
             TopBarButton(
@@ -118,23 +94,7 @@ fun OperatorPage(id: String) {
                 tint = if (favorite) AmrColors.Favorite else MiuixTheme.colorScheme.onBackground,
             ) { amr.toggleFavorite(operatorId) }
         },
-        pinned = {
-            PartModeRow(
-                tabs = listOf(stringResource(R.string.filter_all)) + types.map { t ->
-                    val label = stringResource(ContentTypes.label(t))
-                    // Whole mods are counted; parts are not mods, and a count of them would read as one.
-                    if (inParts) label else stringResource(R.string.group_count, label, listed.firstOrNull { it.first == t }?.second?.size ?: 0)
-                }.takeIf { types.size > 1 }.orEmpty(),
-                selected = types.indexOf(currentType) + 1,
-                onSelect = { type = types.getOrNull(it - 1) },
-                parts = if (supportsParts) inParts else null,
-                onMode = { on ->
-                    // The outfit being looked at stays the one shown; animated artwork is listed with its outfit.
-                    if (on && currentType == ContentTypes.DYNAMIC) type = ContentTypes.SKIN
-                    amr.setByPart(on)
-                },
-            )
-        },
+        pinned = { TypeTabs(parts.types, currentType) { type = it } },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (operator != null) {
@@ -157,11 +117,8 @@ fun OperatorPage(id: String) {
                     )
                 }
             }
-            if (inParts) {
-                if (parts == null) item("parts-loading") { Footnote(stringResource(R.string.viewer_loading), Modifier.padding(top = 8.dp)) }
-                else partSections(parts, currentType)
-            }
-            if (own.isEmpty() && (!inParts || parts?.sections?.isEmpty() == true)) {
+            partSections(parts, currentType)
+            if (parts.sections.isEmpty() && unmatched.isEmpty()) {
                 item("empty") {
                     EmptyState(
                         title = stringResource(R.string.operator_mods_empty),
@@ -170,34 +127,18 @@ fun OperatorPage(id: String) {
                     )
                 }
             }
-            for ((group, list) in shown) {
-                item("type:$group") {
-                    Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(symbol(typeIcon(group)), contentDescription = null, modifier = Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onBackgroundVariant)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            stringResource(R.string.group_count, stringResource(ContentTypes.label(group)), list.size),
-                            style = MiuixTheme.textStyles.subtitle,
-                            fontWeight = FontWeight.Medium,
-                            color = MiuixTheme.colorScheme.onBackgroundVariant,
-                        )
-                    }
-                }
-                // A mod with several bundles (imported by an older version) is listed under each of its types.
-                items(list, key = { "$group:${it.id}" }) { mod ->
-                    ModCard(
-                        mod = mod,
-                        status = statusOf(mod, applied, update),
-                        conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
-                        style = ModCardStyle.IN_TYPE,
-                        onClick = { navigator.push(Route.Mod(mod.id)) },
-                        onLongPress = { showMenu(mod.id) },
-                        onToggle = { storyActions.setEnabled(listOf(mod.id), it) },
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
-            }
+            if (currentType == null) unmatchedVersions(unmatched)
         }
+    }
+}
+
+/** Versions whose game file is not known: nothing to compare them with, so each opens its own page. */
+internal fun LazyListScope.unmatchedVersions(mods: List<LibraryMod>) {
+    if (mods.isEmpty()) return
+    item("unmatched") { SmallTitle(stringResource(R.string.status_unresolved)) }
+    items(mods, key = { it.id }) { mod ->
+        val navigator = LocalNavigator.current
+        VersionRow(mod, ModStatus.UNRESOLVED, onClick = { navigator.push(Route.Mod(mod.id)) }, modifier = Modifier.padding(bottom = 8.dp))
     }
 }
 

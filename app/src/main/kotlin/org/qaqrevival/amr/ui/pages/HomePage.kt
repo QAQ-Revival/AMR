@@ -69,6 +69,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Lock
@@ -100,8 +101,10 @@ fun HomePage() {
     val held by amr.held.collectAsState()
     val redundant by amr.redundant.collectAsState()
     val absent by amr.absent.collectAsState()
+    val usable by amr.usable.collectAsState()
+    val stopped by amr.upgradeStopped.collectAsState()
     val busy = progress != null
-    val enabledCount = remember(mods) { mods.count { it.enabled } }
+    val used = remember(mods) { mods.count { it.inUse } }
     val recent = remember(mods) { importBatches(mods).take(8) }
 
     PageScaffold(
@@ -112,7 +115,7 @@ fun HomePage() {
             // Long work whose dialog was put away keeps a ring here; a tap brings the dialog back.
             // A dot on the ring says something waits for an answer; with no work running the tap asks it.
             val running = progress?.takeIf { it.detailed && chrome.progressHidden }
-            val pending = held != null || redundant.isNotEmpty() || absent.isNotEmpty()
+            val pending = held != null || usable != null || redundant.isNotEmpty() || absent.isNotEmpty()
             if (running != null || (pending && !chrome.asking)) {
                 val label = stringResource(if (running != null) R.string.action_show_progress else R.string.action_pending)
                 GlassIconButton(
@@ -147,7 +150,7 @@ fun HomePage() {
                 GameCard(
                     game = game,
                     access = access,
-                    enabled = enabledCount,
+                    used = used,
                     replaced = applied.bundles.size,
                     total = mods.size,
                     busy = busy,
@@ -157,6 +160,21 @@ fun HomePage() {
                     onReplaced = { navigator.push(Route.Applied) },
                     onAccess = { navigator.push(Route.Access) },
                 )
+            }
+
+            stopped?.let { reason ->
+                item("upgrade") {
+                    Notice(
+                        icon = MiuixIcons.Symbol.Backup,
+                        tint = AmrColors.Warning,
+                        title = stringResource(R.string.upgrade_unfinished),
+                        text = reason,
+                        action = stringResource(R.string.action_retry),
+                        actionEnabled = !busy,
+                        primary = true,
+                        onAction = { amr.upgradeLibrary() },
+                    )
+                }
             }
 
             if (access !is AccessState.Ready && access !is AccessState.Connecting) {
@@ -246,7 +264,7 @@ fun HomePage() {
                         LazyRow(contentPadding = PaddingValues(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(recent, key = { it.id }) { batch ->
                                 RecentImport(batch) {
-                                    // One mod opens; several are found under their header in the list.
+                                    // One version opens; several are found under their header in the list.
                                     val only = batch.mods.singleOrNull()
                                     if (only != null) navigator.push(Route.Mod(only.id)) else chrome.select(MainTab.MODS)
                                 }
@@ -264,7 +282,7 @@ fun HomePage() {
 private fun GameCard(
     game: GameStatus,
     access: AccessState,
-    enabled: Int,
+    used: Int,
     replaced: Int,
     total: Int,
     busy: Boolean,
@@ -310,7 +328,7 @@ private fun GameCard(
             }
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Stat(enabled.toString(), stringResource(R.string.home_stat_enabled), onEnabled)
+                Stat(used.toString(), stringResource(R.string.home_stat_enabled), onEnabled)
                 StatDivider()
                 Stat(replaced.toString(), stringResource(R.string.home_stat_replaced), onReplaced)
                 StatDivider()
@@ -424,7 +442,7 @@ private fun RowScope.Shortcut(icon: VariableSymbol, label: String, enabled: Bool
     }
 }
 
-/** An import as a tile: a few of its pictures, what it was called, how many mods it brought and when. */
+/** An import as a tile: a few of its pictures, what it was called, how many versions it brought and when. */
 @Composable
 private fun RecentImport(batch: ImportBatch, onClick: () -> Unit) {
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -436,7 +454,7 @@ private fun RecentImport(batch: ImportBatch, onClick: () -> Unit) {
             }
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 2.dp)) {
                 Text(batchTitle(batch), style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.mods_subtitle, batch.mods.size, batch.enabled), style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.mods_subtitle, batch.mods.size, batch.used), style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(dateTime(batch.importedAt), style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

@@ -89,18 +89,19 @@ class NotificationActionReceiver : BroadcastReceiver() {
 }
 
 /**
- * Background check: notices a game update and, when allowed, lays the mods over the new files.
+ * Background check: notices a game update and, when allowed, lays what is in use over the new files.
  * Needs root, or Shizuku running with permission; otherwise it quietly does nothing.
  */
 class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val graph = AmrApplication.graph
+        // An older library is converted by the app when it is opened; the check waits for that.
         graph.library.loaded.first { it }
         val repairOnly = inputData.getBoolean(KEY_REPAIR, false)
         val session = runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return Result.success()
         runCatching { graph.deviceCatalog.sync(session) }.onFailure { graph.log.warn("Catalog: ${it.message}") }
-        val enabled = graph.library.enabledInOrder()
-        val report = runCatching { graph.engine.check(session, enabled) }.getOrNull() ?: return Result.success()
+        val chosen = graph.library.chosen()
+        val report = runCatching { graph.engine.check(session, chosen) }.getOrNull() ?: return Result.success()
         if (!report.needsRepair && !repairOnly) return Result.success()
         if (!repairOnly && !graph.settings.current.autoRepair) {
             Notifications.gameUpdated(applicationContext, report.newVersion, report.affectedMods.size)

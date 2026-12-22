@@ -33,7 +33,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope, pr
         val glass = booleanPreferencesKey("glass_effects")
         val online = booleanPreferencesKey("online_images")
         val repeatAnimations = booleanPreferencesKey("repeat_animations")
-        val byPart = booleanPreferencesKey("by_part")
         val hd = booleanPreferencesKey("texture_hd")
         val hdOperators = stringSetPreferencesKey("texture_hd_excluded_operators")
         val hdParts = stringSetPreferencesKey("texture_hd_excluded_parts")
@@ -70,7 +69,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope, pr
             glassEffects = p[Keys.glass] ?: true,
             onlineImages = p[Keys.online] ?: true,
             repeatAnimations = p[Keys.repeatAnimations] ?: false,
-            byPart = p[Keys.byPart] ?: true,
             favoriteCharacters = p[Keys.favorites].orEmpty(),
             hiddenCharacters = p[Keys.hidden].orEmpty(),
             scanFolders = p[Keys.scan] ?: AppSettings.DEFAULT_SCAN_FOLDERS,
@@ -127,7 +125,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope, pr
     suspend fun setGlass(value: Boolean) = change { it[Keys.glass] = value }
     suspend fun setOnlineImages(value: Boolean) = change { it[Keys.online] = value }
     suspend fun setRepeatAnimations(value: Boolean) = change { it[Keys.repeatAnimations] = value }
-    suspend fun setByPart(value: Boolean) = change { it[Keys.byPart] = value }
     suspend fun setKeepBackups(value: Int) = change { it[Keys.keepBackups] = value }
     suspend fun setOnboarded() = context.dataStore.edit { it[Keys.onboarded] = true }
     suspend fun setCatalogUpdated(time: Long) = context.dataStore.edit { it[Keys.catalogUpdate] = time }

@@ -16,8 +16,6 @@ import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.library.LibraryMod
-import org.qaqrevival.amr.library.PartChange
-import org.qaqrevival.amr.library.PartOption
 import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -30,6 +28,7 @@ import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
+import org.qaqrevival.amr.work.UsableImport
 import java.io.File
 
 /** Build and device facts shown on the about page. */
@@ -55,6 +54,8 @@ interface AmrController {
     val access: StateFlow<AccessState>
     val mods: StateFlow<List<LibraryMod>>
     val libraryLoaded: StateFlow<Boolean>
+    /** Why an older library is not converted yet, until [upgradeLibrary] is tried again. */
+    val upgradeStopped: StateFlow<String?>
     val operators: StateFlow<List<Operator>>
     val resources: org.qaqrevival.amr.catalog.ResourceCatalog
     val catalogDate: StateFlow<String>
@@ -64,13 +65,15 @@ interface AmrController {
     val progress: StateFlow<OperationProgress?>
     val results: SharedFlow<OperationResult>
     val password: StateFlow<PasswordRequest?>
-    /** What was picked to import, until its mods are named or the import is called off. */
+    /** What was picked to import, until it is named or the import is called off. */
     val importRequest: StateFlow<ImportRequest?>
     /** Files the last import held back because they are the game's own, until [answerHeld]. */
     val held: StateFlow<HeldImport?>
-    /** Switched-on mods that change nothing in the game, until they are kept or deleted. */
+    /** Versions the last import brought, until the user uses them all or leaves them; asked once. */
+    val usable: StateFlow<UsableImport?>
+    /** Versions in use that change nothing in the game, until they are kept or deleted. */
     val redundant: StateFlow<List<LibraryMod>>
-    /** Switched-on mods for a file the current game does not have, until they are kept or deleted. */
+    /** Versions in use for a file the current game does not have, until they are kept or deleted. */
     val absent: StateFlow<List<LibraryMod>>
     /** Whether the app is on screen; what it would ask is left for the user to open while it is not. */
     val visible: Boolean
@@ -102,6 +105,7 @@ interface AmrController {
     fun stopArtwork()
 
     // ---- library -------------------------------------------------------------------------------
+    fun upgradeLibrary()
     /** Opens the system picker: files and archives, or one folder when [folder]. */
     fun pickImport(folder: Boolean)
     fun scanDownloads()
@@ -111,21 +115,22 @@ interface AmrController {
     fun cancelImport()
     /** Imports the held files all the same, or lets them go. */
     fun answerHeld(import: Boolean)
-    /** Keeps mods that were asked about ([redundant], [absent]); they are not asked about again. */
+    fun answerUsable(use: Boolean)
+    /** Keeps versions that were asked about ([redundant], [absent]); they are not asked about again. */
     fun keep(ids: Collection<String>)
     fun dismissFound()
     fun answerPasswords(answers: Map<Int, String>)
-    fun setEnabled(changes: Map<String, Boolean>)
-    fun setEnabled(ids: Collection<String>, enabled: Boolean) = setEnabled(ids.associateWith { enabled })
-    fun bringToFront(id: String)
+    /**
+     * Has the game use the versions [use] for the parts they are for, in place of what those parts
+     * have now, and its own files for the parts of [drop].
+     */
+    fun choose(use: Collection<String>, drop: Collection<String> = emptyList())
     /** Saves what the user typed as [id]'s name and description; a blank name keeps the old one. */
     suspend fun pickPreviewImages(): List<String>
     suspend fun edit(id: String, name: String, description: String, previews: List<String>)
     fun refreshMod(id: String)
-    suspend fun modParts(mod: LibraryMod): List<PartOption>
-    fun applyParts(changes: Map<String, PartChange>)
     /**
-     * A small still of the part [key] of the game file [logical]: as mod [modId] has it, or the
+     * A small still of the part [key] of the game file [logical]: as version [modId] has it, or the
      * game's own when null. Null when there is nothing to draw or the file cannot be read.
      */
     suspend fun partThumbnail(modId: String?, logical: String, key: String): File?
@@ -170,15 +175,19 @@ interface AmrController {
     fun setGlass(value: Boolean)
     fun setOnlineImages(value: Boolean)
     fun setRepeatAnimations(value: Boolean)
-    /** Whether operator and story pages list single parts (the default) or whole mods. */
-    fun setByPart(value: Boolean)
     fun setLanguage(language: AppLanguage)
     fun setScanFolders(folders: Set<String>)
 
     // ---- data ----------------------------------------------------------------------------------
     suspend fun backupSize(): Long
-    /** Drops backups no enabled mod needs; returns the bytes freed. */
+    /** Drops backups nothing in use needs; returns the bytes freed. */
     suspend fun clearBackups(): Long
+    /** Bytes kept of the library as an older version of the app had it; 0 without any. */
+    suspend fun libraryBackupSize(): Long
+    /** Puts the older library back and closes the app. */
+    fun restoreLibrary()
+    /** The older library can not be put back after this. */
+    suspend fun deleteLibraryBackup()
     suspend fun refreshCatalog(): Result<Int>
     suspend fun checkAppUpdate(): Result<AppRelease?>
     fun clearLogs()

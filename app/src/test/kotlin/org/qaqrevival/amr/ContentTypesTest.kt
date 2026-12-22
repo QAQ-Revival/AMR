@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.qaqrevival.amr.library.ContentTypes
-import org.qaqrevival.amr.library.ModFile
 
 /** Bundle paths as the Android client lists them in `hot_update_list.json`. */
 class ContentTypesTest {
@@ -31,11 +30,9 @@ class ContentTypesTest {
     }
 
     @Test
-    fun namesVoiceFolderAndOrdersTypes() {
+    fun namesVoiceFolder() {
         assertEquals("voice", ContentTypes.voiceFolder("audio/sound_beta_2/voice/char_002_amiya.ab"))
         assertEquals("voice_custom", ContentTypes.voiceFolder("audio/sound_beta_2/voice_custom/char_010_chen_cn_topolect.ab"))
         assertNull(ContentTypes.voiceFolder("skinpack/char_002_amiya.ab"))
-        val files = listOf("arts/dynchars/char_002_amiya_2.ab", "skinpack/char_002_amiya.ab", "skinpack/char_103_angel.ab").map { ModFile(path = it, logical = it) }
-        assertEquals(listOf(ContentTypes.SKIN, ContentTypes.DYNAMIC), ContentTypes.of(files))
     }
 }

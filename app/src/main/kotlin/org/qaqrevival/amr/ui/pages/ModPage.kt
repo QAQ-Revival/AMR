@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,7 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,7 +44,6 @@ import coil3.compose.AsyncImage
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.core.formatBytes
-import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.FileKind
 import org.qaqrevival.amr.ui.viewer.FullscreenHost
@@ -57,10 +54,10 @@ import org.qaqrevival.amr.ui.viewer.zoomable
 import org.qaqrevival.amr.ui.viewer.zoomed
 import org.qaqrevival.amr.ui.viewer.ModPreview
 import org.qaqrevival.amr.library.LibraryMod
-import org.qaqrevival.amr.library.ModInfo
-import org.qaqrevival.amr.library.partFile
-import org.qaqrevival.amr.ui.AmrButton
-import org.qaqrevival.amr.ui.Category
+import org.qaqrevival.amr.library.partSlots
+import org.qaqrevival.amr.ui.ActionTone
+import org.qaqrevival.amr.ui.InlineAction
+import org.qaqrevival.amr.ui.partLabel
 import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
@@ -84,8 +81,6 @@ import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.storyIds
 import org.qaqrevival.amr.ui.storyTitle
-import org.qaqrevival.amr.ui.conflictHighlight
-import org.qaqrevival.amr.ui.ConflictTags
 import org.qaqrevival.amr.ui.warningText
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -94,14 +89,13 @@ import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
 fun ModPage(id: String) {
-    val storyActions = LocalStoryActions.current
+    val actions = LocalStoryActions.current
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val mods by amr.mods.collectAsState()
@@ -123,13 +117,12 @@ fun ModPage(id: String) {
     val info = mod.info
     val stories = remember(info, amr.resources) { amr.resources.storyIds(info) }
     val status = statusOf(mod, applied, update)
-    val conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied)
-    val supportsParts = mod.partFile() != null
+    val busy by amr.progress.collectAsState()
 
     FullscreenHost {
         PageScaffold(
             title = info.name,
-            // Mods of one import share the name; this says which of them this is.
+            // Versions of one import share the name; this says which of them this is.
             subtitle = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() && it != info.name }.joinToString(" · "),
             onBack = { navigator.pop() },
             actions = {
@@ -138,35 +131,29 @@ fun ModPage(id: String) {
             },
         ) { padding, modifier ->
             LazyColumn(modifier = modifier, contentPadding = padding) {
-                if (info.files.any { it.kind == FileKind.BUNDLE }) {
+                if (info.file.kind == FileKind.BUNDLE) {
                     // The bundle itself, played and shown; the saved pictures stand in while it is read.
                     item("preview") { ModPreview(mod) { if (info.previews.isNotEmpty()) Previews(mod) } }
                 } else if (info.previews.isNotEmpty()) {
                     item("previews") { Previews(mod) }
                 }
-                item("switch") {
+                item("use") {
                     Section {
-                        Column(Modifier.fillMaxWidth().conflictHighlight(conflict)) {
-                            SwitchPreference(
-                                checked = mod.enabled,
-                                onCheckedChange = { storyActions.setEnabled(listOf(id), it) },
-                                title = if (mod.partial) stringResource(R.string.parts_count, mod.state.parts.orEmpty().size) else stringResource(R.string.action_enable),
-                                summary = stringResource(status?.detail ?: R.string.mod_status_off),
-                                enabled = status != ModStatus.UNRESOLVED || mod.enabled,
-                                endActions = { ConflictTags(conflict, status == ModStatus.ACTIVE) },
-                            )
-                            if (mod.partial) ArrowPreference(
-                                title = stringResource(R.string.parts_whole_on),
-                                onClick = { storyActions.setEnabled(listOf(id), true) },
-                            )
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(if (mod.inUse) R.string.parts_in_use else R.string.parts_not_in_use), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium)
+                                Text(stringResource(status?.detail ?: R.string.mod_status_off), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            }
+                            if (mod.inUse) InlineAction(stringResource(R.string.parts_restore), { actions.choose(emptyList(), listOf(id)) }, enabled = busy == null)
+                            else InlineAction(stringResource(R.string.parts_use), { actions.choose(listOf(id)) }, enabled = busy == null && !info.unresolved, tone = ActionTone.Primary)
                         }
                     }
                 }
-                // What the mod changes, part by part: each opens the page that compares its versions.
-                for (logical in info.files.mapNotNull { it.logical }.distinct()) {
-                    item("quality:$logical") { TextureQualityAction(logical, source = ViewerTarget.mod(id), active = mod.enabled) }
+                info.file.logical?.let { logical ->
+                    item("quality") { TextureQualityAction(logical, info.parts.singleOrNull(), ViewerTarget.mod(id), active = mod.inUse) }
+                    // Where it goes: the page of each part compares it with the other versions.
+                    item("parts") { VersionParts(mod) }
                 }
-                if (supportsParts) item("parts") { ModParts(mod) }
                 if (info.warnings.isNotEmpty()) {
                     item("warnings") {
                         Section(stringResource(R.string.tag_attention)) {
@@ -222,22 +209,19 @@ fun ModPage(id: String) {
                                 InfoRow(stringResource(R.string.password_label), key.password)
                             }
                             InfoRow(stringResource(R.string.mod_imported), remember(info.importedAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.importedAt)) })
-                            InfoRow(stringResource(R.string.mod_size), formatBytes(info.totalSize))
+                            InfoRow(stringResource(R.string.mod_size), formatBytes(info.file.size))
                         }
                     }
                 }
                 item("files") {
-                    Section(stringResource(R.string.mod_files, info.files.size)) {
+                    Section(stringResource(R.string.mod_file)) {
                         Column(Modifier.padding(vertical = 5.dp)) {
-                            info.files.forEach { file ->
-                                FileRow(mod, file, applied)
-                                val path = file.logical
-                                if (path != null && ContentTypes.classify(path) in Category.STORY.types) {
-                                    ArrowPreference(
-                                        title = stringResource(R.string.viewer_game_open),
-                                        onClick = { navigator.push(Route.Viewer(ViewerTarget.bundle(path))) },
-                                    )
-                                }
+                            FileRow(mod, status)
+                            info.file.logical?.let { path ->
+                                ArrowPreference(
+                                    title = stringResource(R.string.viewer_game_open),
+                                    onClick = { navigator.push(Route.Viewer(ViewerTarget.bundle(path))) },
+                                )
                             }
                         }
                     }
@@ -337,28 +321,43 @@ private fun Previews(mod: LibraryMod) {
     }
 }
 
+/** The parts of the game this version is for. */
 @Composable
-private fun FileRow(mod: LibraryMod, file: org.qaqrevival.amr.library.ModFile, applied: AppliedState) {
-    val record = file.logical?.lowercase()?.let { applied.bundles[it] }
-    val active = record?.layers?.any { it.startsWith("${mod.id}:") } == true
-    val displayedPath = file.logical ?: file.origin.ifEmpty { file.path }
-    Column(Modifier.fillMaxWidth().copyOnHold(displayedPath).padding(horizontal = 16.dp, vertical = 9.dp)) {
-        Text(displayedPath, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
+private fun VersionParts(mod: LibraryMod) {
+    val amr = LocalAmr.current
+    val navigator = LocalNavigator.current
+    val library by amr.mods.collectAsState()
+    val logical = mod.info.file.logical?.lowercase() ?: return
+    val slots = remember(library, mod.info) { partSlots(library.filter { it.info.file.logical?.lowercase() == logical }).filter { slot -> slot.offers.any { it.id == mod.id } } }
+    Section(stringResource(R.string.parts_section)) {
+        for (slot in slots) {
+            val label = partLabel(slot.key, slot.logical)
+            val owner = partOwner(slot.logical, slot.key)
+            PartRow(slot, Modifier.fillMaxWidth(), listOf(owner, label).distinct().joinToString(" · ")) { navigator.push(Route.Part(slot.logical, slot.key)) }
+        }
+        if (mod.info.parts.size > 1) Text(
+            stringResource(R.string.parts_linked), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun FileRow(mod: LibraryMod, status: ModStatus?) {
+    val file = mod.info.file
+    val path = file.logical ?: file.origin.ifEmpty { file.path }
+    Column(Modifier.fillMaxWidth().copyOnHold(path).padding(horizontal = 16.dp, vertical = 9.dp)) {
+        Text(path, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
         val detail = buildList {
             add(formatBytes(file.size))
             when {
                 file.logical == null -> add(stringResource(R.string.status_unresolved))
-                file.delta != null -> add(stringResource(R.string.mod_file_delta, file.delta.size, file.added))
+                file.delta != null -> add(stringResource(R.string.mod_file_delta, file.delta.size))
                 else -> add(stringResource(R.string.mod_file_delta_unknown))
             }
-            if (mod.enabled && file.logical != null) add(stringResource(if (active) R.string.mod_file_active else R.string.mod_file_inactive))
-            if (record != null && active && record.layers.size > 1) add(pluralStringResource(R.plurals.mod_file_stacked, record.layers.size - 1, record.layers.size - 1))
+            if (mod.info.cut) add(stringResource(R.string.mod_file_cut))
+            if (mod.inUse) add(stringResource(if (status == ModStatus.ACTIVE) R.string.mod_file_active else R.string.mod_file_inactive))
         }
         Text(detail.joinToString(" · "), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        if (active) {
-            record.conflicts.take(3).forEach {
-                Text(it, style = MiuixTheme.textStyles.footnote1, color = AmrColors.Warning, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
     }
 }

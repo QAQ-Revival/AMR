@@ -57,12 +57,12 @@ import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.privileged.RemoteEntry
-import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDialog
 import org.qaqrevival.amr.ui.AmrSheet
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.PreviewLines
+import org.qaqrevival.amr.ui.modLine
 import org.qaqrevival.amr.ui.rememberLast
 import org.qaqrevival.amr.ui.symbol
 import org.qaqrevival.amr.work.ImportRequest
@@ -105,16 +105,14 @@ fun GlobalOverlays(bottomBar: Dp?) {
     val held by amr.held.collectAsState()
     val redundant by amr.redundant.collectAsState()
     val absent by amr.absent.collectAsState()
-    val pending = held != null || redundant.isNotEmpty() || absent.isNotEmpty()
+    val usable by amr.usable.collectAsState()
+    val pending = held != null || usable != null || redundant.isNotEmpty() || absent.isNotEmpty()
     val chrome = LocalMainChrome.current
     // Long work shows in a dialog that can be put away; the rest in a pill at the bottom.
     val detailed = progress?.detailed == true
     // A failure is reported in a dialog. What went well is a snackbar, with the way to the details
     // when something was skipped along the way.
     var failure by remember { mutableStateOf<OperationResult?>(null) }
-    var resolving by remember { mutableStateOf<List<String>?>(null) }
-    val mods by amr.mods.collectAsState()
-    val applied by amr.applied.collectAsState()
     val snackbars = remember { SnackbarHostState() }
     val joiner = stringResource(R.string.item_detail, "", "")
     val detailsLabel = stringResource(R.string.action_details)
@@ -125,15 +123,13 @@ fun GlobalOverlays(bottomBar: Dp?) {
                 failure = result
             } else {
                 launch {
-                    val detailed = result.details.isNotEmpty() || result.conflictFiles.isNotEmpty()
+                    val detailed = result.details.isNotEmpty()
                     val answer = snackbars.showSnackbar(
                         message = result.title + joiner + result.message,
                         actionLabel = detailsLabel.takeIf { detailed },
                         duration = if (detailed) SnackbarDuration.Long else SnackbarDuration.Short,
                     )
-                    if (answer == SnackbarResult.ActionPerformed) {
-                        if (result.conflictFiles.isNotEmpty()) resolving = result.conflictFiles else failure = result
-                    }
+                    if (answer == SnackbarResult.ActionPerformed) failure = result
                 }
             }
         }
@@ -184,34 +180,19 @@ fun GlobalOverlays(bottomBar: Dp?) {
     // The dialog shows the first few lines; all of them open in a sheet.
     val shownFailure = rememberLast(failure)
     val details = shownFailure?.details.orEmpty()
-    val failedConflicts = shownFailure?.conflictFiles.orEmpty()
     var allDetails by remember { mutableStateOf(false) }
     AmrDialog(
         show = failure != null && !allDetails,
         title = shownFailure?.title,
         summary = shownFailure?.message,
         onDismissRequest = { failure = null },
-        dismiss = if (failedConflicts.isNotEmpty()) stringResource(R.string.modded_conflict) else stringResource(R.string.action_details).takeIf { details.isNotEmpty() },
-        onDismissAction = {
-            if (failedConflicts.isNotEmpty()) { resolving = failedConflicts; failure = null } else allDetails = true
-        },
+        dismiss = stringResource(R.string.action_details).takeIf { details.isNotEmpty() },
+        onDismissAction = { allDetails = true },
         confirm = stringResource(R.string.action_got_it),
         onConfirm = { failure = null },
     ) {
         PreviewLines(details, max = PREVIEW_LINES)
     }
-    val conflictGroups = remember(mods, applied, resolving) {
-        if (resolving == null) emptyMap() else org.qaqrevival.amr.ui.conflictGroups(mods, applied, resolving)
-    }
-    // Where the pages list parts, a conflict is settled part by part: the mods not kept stay on
-    // for their other parts. Mods that cannot be taken apart are settled whole, as before.
-    val settings by amr.settings.collectAsState()
-    val contested = rememberPartConflicts(resolving.orEmpty())
-    val byPart = settings.byPart && contested?.second?.isNotEmpty() == true
-    // Under the report of what went wrong the sheet waits, like every question here.
-    val settling = resolving != null && failure == null && contested != null
-    org.qaqrevival.amr.ui.viewer.ModdedSheet(settling && !byPart, conflictGroups, conflictsOnly = true) { resolving = null }
-    PartConflictSheet(settling && byPart, contested?.first.orEmpty(), contested?.second.orEmpty()) { resolving = null }
     AmrSheet(
         show = failure != null && allDetails,
         title = shownFailure?.title.orEmpty(),
@@ -255,11 +236,11 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onHide = { chrome.progressHidden = true },
     )
 
-    // One question at a time: not over the report of what went wrong, nor over the sheet that
-    // settles a conflict or anything else that waits for an answer. And never while files are
-    // being written: an answer deletes or imports mods, and what it is asked about (which mods
-    // change nothing, which have no file in the game) is only settled once that is done.
-    val asking = chrome.asking && failure == null && resolving == null && progress == null &&
+    // One question at a time: not over the report of what went wrong, nor over anything else that
+    // waits for an answer. And never while files are being written: an answer deletes, imports or
+    // uses versions, and what it is asked about (which of them change nothing, which have no file
+    // in the game) is only settled once that is done.
+    val asking = chrome.asking && failure == null && progress == null &&
         password == null && importRequest == null && found.isNullOrEmpty()
     val shownHeld = rememberLast(held)
     QuestionDialog(
@@ -274,12 +255,28 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onOther = { amr.answerHeld(true) },
         onMain = { amr.answerHeld(false) },
     )
+    val offered = rememberLast(usable)?.ids.orEmpty()
+    val library by amr.mods.collectAsState()
+    QuestionDialog(
+        show = asking && held == null && usable != null,
+        title = stringResource(R.string.usable_title),
+        summary = pluralStringResource(R.plurals.usable_summary, offered.size, offered.size),
+        lines = remember(offered, library) { offered.toSet().let { ids -> library.filter { it.id in ids } } }.take(PREVIEW_LINES + 1).map { modLine(it.info) },
+        count = offered.size,
+        other = stringResource(R.string.usable_no),
+        main = stringResource(R.string.usable_yes),
+        // Not now is an answer too: each can still be used from its part's page.
+        onDismiss = { amr.answerUsable(false) },
+        onOther = { amr.answerUsable(false) },
+        onMain = { amr.answerUsable(true) },
+    )
     val shownRedundant = rememberLast(redundant.takeIf { it.isNotEmpty() }).orEmpty()
     QuestionDialog(
-        show = asking && held == null && redundant.isNotEmpty(),
+        show = asking && held == null && usable == null && redundant.isNotEmpty(),
         title = stringResource(R.string.redundant_title),
         summary = pluralStringResource(R.plurals.redundant_summary, shownRedundant.size, shownRedundant.size),
-        lines = remember(shownRedundant) { shownRedundant.map { mod -> mod.info.files.firstOrNull()?.logical ?: mod.info.name } },
+        lines = shownRedundant.take(PREVIEW_LINES + 1).map { modLine(it.info) },
+        count = shownRedundant.size,
         other = stringResource(R.string.action_keep),
         main = stringResource(R.string.action_delete),
         danger = true,
@@ -289,10 +286,11 @@ fun GlobalOverlays(bottomBar: Dp?) {
     )
     val shownAbsent = rememberLast(absent.takeIf { it.isNotEmpty() }).orEmpty()
     QuestionDialog(
-        show = asking && held == null && redundant.isEmpty() && absent.isNotEmpty(),
+        show = asking && held == null && usable == null && redundant.isEmpty() && absent.isNotEmpty(),
         title = stringResource(R.string.absent_title),
         summary = pluralStringResource(R.plurals.absent_summary, shownAbsent.size, shownAbsent.size),
-        lines = remember(shownAbsent) { shownAbsent.map { mod -> mod.info.files.firstOrNull()?.logical ?: mod.info.name } },
+        lines = shownAbsent.take(PREVIEW_LINES + 1).map { modLine(it.info) },
+        count = shownAbsent.size,
         other = stringResource(R.string.action_keep),
         main = stringResource(R.string.action_delete),
         danger = true,
@@ -312,7 +310,7 @@ fun GlobalOverlays(bottomBar: Dp?) {
 }
 
 /**
- * Something an operation left for the user to decide, with the files or mods it is about.
+ * Something an operation left for the user to decide, with the files or versions it is about.
  * Putting the dialog away decides nothing: the question stays, behind the dot on the home page.
  */
 @Composable
@@ -321,6 +319,7 @@ private fun QuestionDialog(
     title: String,
     summary: String,
     lines: List<String>,
+    count: Int = lines.size,
     other: String,
     main: String,
     danger: Boolean = false,
@@ -339,7 +338,7 @@ private fun QuestionDialog(
         danger = danger,
         onConfirm = onMain,
     ) {
-        PreviewLines(lines, max = PREVIEW_LINES)
+        PreviewLines(lines, max = PREVIEW_LINES, count = count)
     }
 }
 

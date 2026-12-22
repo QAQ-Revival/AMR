@@ -33,9 +33,7 @@ import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.library.ImportItem
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.library.ModImporter
-import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.library.LibraryMod
-import org.qaqrevival.amr.library.partFile
 import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.privileged.AccessManager
 import org.qaqrevival.amr.privileged.AccessMode
@@ -51,6 +49,7 @@ import org.qaqrevival.amr.work.ImportRequest
 import org.qaqrevival.amr.work.OperationProgress
 import org.qaqrevival.amr.work.OperationResult
 import org.qaqrevival.amr.work.PasswordRequest
+import org.qaqrevival.amr.work.UsableImport
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.FileKind
 import org.qaqrevival.amr.viewer.PartStill
@@ -93,6 +92,10 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override val access: StateFlow<AccessState> get() = graph.access.state
     override val mods: StateFlow<List<LibraryMod>> get() = graph.library.mods
     override val libraryLoaded: StateFlow<Boolean> get() = graph.library.loaded
+    override val upgradeStopped: StateFlow<String?> get() = graph.operations.stopped
+    override fun upgradeLibrary() = graph.operations.upgradeLibrary()
+    /** The app is to end: the library is the older version's again. */
+    val closing: StateFlow<Boolean> get() = graph.operations.closing
     override val operators: StateFlow<List<Operator>> get() = graph.catalog.operators
     override val resources get() = graph.catalog.resources
     override val catalogDate: StateFlow<String> get() = graph.catalog.generatedAt
@@ -116,12 +119,13 @@ class GraphController(private val graph: AppGraph) : AmrController {
         .stateIn(scope, SharingStarted.Eagerly, AppliedState())
 
     override val held: StateFlow<HeldImport?> get() = graph.operations.held
+    override val usable: StateFlow<UsableImport?> get() = graph.operations.usable
     override val redundant: StateFlow<List<LibraryMod>> = graph.library.mods
-        .map { mods -> mods.filter { it.enabled && !it.state.kept && it.info.changesNothing } }
+        .map { mods -> mods.filter { it.inUse && !it.kept && it.info.changesNothing } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     override val absent: StateFlow<List<LibraryMod>> = combine(graph.library.mods, graph.operations.update) { mods, report ->
         val gone = report?.absent.orEmpty().toSet()
-        if (gone.isEmpty()) emptyList() else mods.filter { it.enabled && !it.state.kept && it.id in gone }
+        if (gone.isEmpty()) emptyList() else mods.filter { it.inUse && !it.kept && it.id in gone }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
     override val visible: Boolean get() = AppVisibility.visible
 
@@ -209,13 +213,13 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override suspend fun viewerFiles(target: String): List<ViewerFile> = when {
         target.startsWith(ViewerTarget.MOD) -> {
-            val id = target.removePrefix(ViewerTarget.MOD)
-            graph.library.get(id)?.info?.files.orEmpty().filter { it.kind == FileKind.BUNDLE }.map { file ->
-                ViewerFile("$id/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical),
+            val info = graph.library.get(target.removePrefix(ViewerTarget.MOD))?.info
+            listOfNotNull(info?.file?.takeIf { it.kind == FileKind.BUNDLE }?.let { file ->
+                ViewerFile("${info.id}/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical),
                     file.size, file.delta.orEmpty().toSet(), textureOnly = file.textureOnly) {
-                    withContext(Dispatchers.IO) { graph.library.fileOf(id, file).readBytes() }
+                    withContext(Dispatchers.IO) { graph.library.fileOf(info).readBytes() }
                 }
-            }
+            })
         }
         target.startsWith(ViewerTarget.GAME) -> gameFiles(target.removePrefix(ViewerTarget.GAME))
         target.startsWith(ViewerTarget.BUNDLE) -> {
@@ -270,12 +274,12 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override suspend fun partThumbnail(modId: String?, logical: String, key: String): File? {
         if (modId != null) {
             val mod = graph.library.get(modId) ?: return null
-            val file = mod.partFile() ?: return null
+            val file = mod.info.file.takeIf { it.kind == FileKind.BUNDLE } ?: return null
             // Animated artwork and a story portrait are the whole bundle: the still drawn at import is this picture.
             if (key.startsWith("dynamic:") || key.startsWith("story:")) {
                 mod.info.previews.firstOrNull { it.startsWith("render") }?.let { name -> graph.library.previewOf(modId, name).takeIf { it.isFile }?.let { return it } }
             }
-            val source = graph.library.fileOf(modId, file)
+            val source = graph.library.fileOf(mod.info)
             return graph.partThumbnails.get("mod|$modId|${file.sha1}|${source.length()}", key) { source.readBytes() }
         }
         // A thumbnail never asks for access; the rows keep their icons until the game can be read.
@@ -443,19 +447,16 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override fun answerHeld(import: Boolean) = graph.operations.answerHeld(import)
 
+    override fun answerUsable(use: Boolean) = graph.operations.answerUsable(use)
+
     override fun keep(ids: Collection<String>) {
-        if (ids.isEmpty()) return
-        scope.launch { graph.library.setStates(ids.associateWith { { state: ModState -> state.copy(kept = true) } }) }
+        if (ids.isNotEmpty()) scope.launch { graph.library.keep(ids) }
     }
 
     override fun dismissFound() = graph.operations.clearFound()
     override fun answerPasswords(answers: Map<Int, String>) = graph.operations.answerPasswords(answers)
 
-    override fun setEnabled(changes: Map<String, Boolean>) {
-        if (changes.isNotEmpty()) graph.operations.setEnabled(changes)
-    }
-
-    override fun bringToFront(id: String) = graph.operations.bringToFront(id)
+    override fun choose(use: Collection<String>, drop: Collection<String>) = graph.operations.choose(use, drop)
 
     private var imagePick: CompletableDeferred<List<String>>? = null
 
@@ -486,8 +487,6 @@ class GraphController(private val graph: AppGraph) : AmrController {
     }
 
     override fun refreshMod(id: String) = graph.operations.refreshMod(id)
-    override suspend fun modParts(mod: LibraryMod) = graph.parts.options(mod)
-    override fun applyParts(changes: Map<String, org.qaqrevival.amr.library.PartChange>) = graph.operations.applyParts(changes)
 
     override fun delete(ids: Collection<String>) {
         if (ids.isNotEmpty()) graph.operations.delete(ids)
@@ -539,7 +538,6 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun setGlass(value: Boolean) { scope.launch { graph.settings.setGlass(value) } }
     override fun setOnlineImages(value: Boolean) { scope.launch { graph.settings.setOnlineImages(value) } }
     override fun setRepeatAnimations(value: Boolean) { scope.launch { graph.settings.setRepeatAnimations(value) } }
-    override fun setByPart(value: Boolean) { scope.launch { graph.settings.setByPart(value) } }
     override fun setScanFolders(folders: Set<String>) { scope.launch { graph.settings.setScanFolders(folders) } }
 
     override fun setLanguage(language: AppLanguage) {
@@ -558,6 +556,16 @@ class GraphController(private val graph: AppGraph) : AmrController {
         val freed = graph.backups.prune(server, referenced, 0)
         graph.log.info(app.getString(R.string.log_backups_cleared, formatBytes(freed)))
         freed
+    }
+
+    override suspend fun libraryBackupSize(): Long = withContext(Dispatchers.IO) { graph.upgrade.size() }
+
+    override fun restoreLibrary() = graph.operations.restoreLibrary()
+
+    override suspend fun deleteLibraryBackup() = withContext(Dispatchers.IO) {
+        val size = graph.upgrade.size()
+        graph.upgrade.delete()
+        graph.log.info(app.getString(R.string.log_library_backup_deleted, formatBytes(size)))
     }
 
     override suspend fun refreshCatalog(): Result<Int> = runCatching {

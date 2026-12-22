@@ -12,7 +12,6 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModFile
 import org.qaqrevival.amr.library.ModInfo
-import org.qaqrevival.amr.library.ModState
 import org.qaqrevival.amr.ui.Category
 import org.qaqrevival.amr.ui.CategoryCount
 import org.qaqrevival.amr.ui.StoryKind
@@ -26,9 +25,7 @@ import java.io.File
 class StoriesTest {
     private val catalog = AppJson.decodeFromString(ResourceCatalog.serializer(), File("src/main/assets/catalog/resources.json").readText())
 
-    private fun mod(id: String, vararg paths: String) = LibraryMod(
-        ModInfo(id, id, files = paths.map { ModFile(it, logical = it) }), ModState(enabled = true),
-    )
+    private fun mod(id: String, path: String) = LibraryMod(ModInfo(id, id, file = ModFile(path, logical = path)), inUse = true)
 
     @Test
     fun portraitsKeepTheirExactStoriesAndTheirOperator() {
@@ -49,14 +46,11 @@ class StoriesTest {
     }
 
     @Test
-    fun oneStoryForLooseAndPackedPicturesAndOnlyTheSameFileStacks() {
+    fun oneStoryForLooseAndPackedPictures() {
         val mods = listOf(17, 19, 2).map { mod("$it", "avg/images/pic_rogue_6_$it.ab") }
         val group = storyGroups(subjectsOf(mods, Category.STORY), catalog).single()
         assertEquals("沉沦者的黑流树海", catalog.titles[group.id])
         assertEquals(listOf("2", "17", "19"), group.mods.map { it.id })
-        assertFalse(group.stacked)
-        val both = mods + mod("duplicate", "avg/images/pic_rogue_6_17.ab")
-        assertTrue(storyGroups(subjectsOf(both, Category.STORY), catalog).single().stacked)
         assertEquals(listOf("act47side"), catalog.storyIds("avg/imgs/asp_68_0.a1b2c3.ab"))
         assertEquals("未许之地", catalog.titles["act47side"])
         assertEquals(listOf("rogue_4"), catalog.storyIds("avg/imgs/asp_rl4_6_0.ab"))
@@ -70,26 +64,25 @@ class StoriesTest {
         assertEquals(listOf("act12side"), catalog.storyIds(logical, delta))
         assertEquals(catalog.storyIds(logical), catalog.storyIds(logical, delta + 0L))
         val specific = mod("one", logical).let {
-            it.copy(info = it.info.copy(files = listOf(it.info.files.single().copy(delta = delta))))
+            it.copy(info = it.info.copy(file = it.info.file.copy(delta = delta)))
         }
         val mods = listOf(specific, mod("full", logical))
         val groups = storyGroups(subjectsOf(mods, Category.STORY), catalog)
-        assertTrue(groups.single { it.id == "act12side" }.stacked)
+        assertEquals(setOf("one", "full"), groups.single { it.id == "act12side" }.mods.map { it.id }.toSet())
         assertEquals(listOf("full"), groups.single { it.id == "act32side" }.mods.map { it.id })
         assertEquals(CategoryCount(groups.size, 2), categoryCount(mods, Category.STORY, emptySet(), catalog))
     }
 
     @Test
-    fun sharedAndLegacyModsAppearEverywhereAndCountOnce() {
-        val mixed = mod("mixed", "avg/characters/avg_1013_spchen_1.ab", "avg/imgs/avg_img_20_0.ab")
-        val mods = listOf(mixed, mod("unknown", "avg/characters/avg_npc_999999.ab"))
+    fun picturesAndPortraitsOfAStoryMeetInItAndUnknownOnesStayReachable() {
+        val portrait = mod("portrait", "avg/characters/avg_1013_spchen_1.ab")
+        val mods = listOf(portrait, mod("picture", "avg/imgs/avg_img_20_0.ab").copy(inUse = false), mod("unknown", "avg/characters/avg_npc_999999.ab"))
         val groups = storyGroups(subjectsOf(mods, Category.STORY), catalog)
         val story = groups.single { it.id == "act12side" }
         assertEquals(setOf(ContentTypes.CG, ContentTypes.STORY), story.types.keys)
-        assertEquals(1, story.enabled)
-        assertFalse(story.stacked)
+        assertEquals(1, story.used)
         assertEquals("unknown", groups.single { it.kind == StoryKind.OTHER }.mods.single().id)
-        assertEquals(catalog.storyIds(mixed.info), groups.filter { mixed in it.mods }.map { it.id })
-        assertEquals(CategoryCount(groups.size, 2), categoryCount(mods, Category.STORY, emptySet(), catalog))
+        assertEquals(catalog.storyIds(portrait.info), groups.filter { portrait in it.mods }.map { it.id })
+        assertEquals(CategoryCount(groups.size, 3), categoryCount(mods, Category.STORY, emptySet(), catalog))
     }
 }

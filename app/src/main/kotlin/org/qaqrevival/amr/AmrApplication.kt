@@ -29,9 +29,10 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
         graph.scope.launch {
             graph.catalog.load()
             graph.deviceCatalog.prepare()
-            graph.library.load()
+            graph.library.load(ready = !graph.upgrade.needed)
             launch { graph.deviceCatalog.observe() }
             graph.importer.cleanupStale()
+            launch(Dispatchers.IO) { graph.upgrade.cleanUp() }
             graph.operations.upgradeLibrary()
             graph.operations.redrawPreviews()
         }

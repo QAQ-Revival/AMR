@@ -17,27 +17,16 @@ data class AppliedBundle(
     val outputMd5: String,
     val outputSize: Long,
     val outputModified: Long = 0,
-    /** `modId:fileSha1` and optional sorted part keys, lowest priority first. */
+    /** `versionId:fileSha1` of every version the file was built from. */
     val layers: List<String>,
     val versionId: String,
     val appliedAt: Long,
-    val conflicts: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
-    /** Optional for old records; IDs involved in conflicts and IDs still contributing output. */
-    val conflictMods: List<String>? = null,
-    val activeMods: List<String>? = null,
-    /** A per-bundle choice, independent of the enabled MOD layers. */
+    /** A per-bundle choice, independent of the versions laid over the file. */
     val enhancedPages: Int = 0,
     val enhancementVersion: Int = 0,
     val excludedParts: Set<String> = emptySet(),
 )
-
-fun AppliedBundle.conflictingModIds(): List<String> = conflictMods
-    ?: if (conflicts.isNotEmpty()) layers.map { it.substringBefore(':') }.distinct() else emptyList()
-
-fun AppliedBundle.activeModIds(): List<String> = activeMods
-    ?: if (conflicts.isNotEmpty()) layers.lastOrNull()?.substringBefore(':')?.let(::listOf).orEmpty()
-    else layers.map { it.substringBefore(':') }.distinct()
 
 @Serializable
 data class AppliedState(
@@ -62,11 +51,11 @@ data class UpdateReport(
     val apkChanged: Boolean,
     /** Bundles the game replaced since this app wrote them. */
     val overwritten: List<String>,
-    /** Enabled mods whose files are not in effect. */
+    /** Versions in use whose files are not in effect. */
     val affectedMods: List<String>,
     /** Bundles this app manages that the current game no longer lists. */
     val missing: List<String>,
-    /** Switched-on mods for a bundle the current game does not have at all; they cannot take effect. */
+    /** Versions in use for a bundle the current game does not have at all; they cannot take effect. */
     val absent: List<String> = emptyList(),
     /** Identity of the check, so incremental checks cannot reuse another client's results. */
     val checkedServer: String? = null,

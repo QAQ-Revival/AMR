@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -12,6 +13,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.qaqrevival.amr.core.GraphController
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.ui.AmrRoot
@@ -57,6 +61,12 @@ class MainActivity : ComponentActivity(), GraphController.Host {
         super.onCreate(savedInstanceState)
         controller.host = this
         setContent { AmrRoot(controller) }
+        // The older library is back: this version would convert it again, so it does not stay open.
+        lifecycleScope.launch {
+            controller.closing.first { it }
+            finishAndRemoveTask()
+            Process.killProcess(Process.myPid())
+        }
         if (savedInstanceState == null) handle(intent)
     }
 

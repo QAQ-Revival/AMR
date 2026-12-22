@@ -32,6 +32,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.QualityScope
+import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.library.partSlots
 import org.qaqrevival.amr.ui.*
 import org.qaqrevival.amr.ui.viewer.ChoiceStrip
@@ -132,10 +134,13 @@ internal fun TextureComparisonPage(route: Route.Compare) {
     val installed = hd && route.active && policy.active(scope) && (record?.enhancedPages ?: 0) > 0
     var reference by rememberSaveable(route) { mutableStateOf(route.source) }
     var choosing by remember { mutableStateOf(false) }
-    val versions = if (!hd) rememberVersions(remember(route.logical) { setOf(route.logical) }) else null
-    val offers = remember(versions) { versions?.let { partSlots(it.versions).firstOrNull { slot -> slot.key == route.key }?.offers }.orEmpty() }
+    val mods by amr.mods.collectAsState()
+    val offers = remember(mods, route) {
+        val part = PartRef(route.logical.lowercase(), route.key ?: WHOLE_FILE)
+        if (hd) emptyList() else partSlots(mods.filter { it.info.file.logical.equals(part.logical, ignoreCase = true) }, listOf(part)).firstOrNull { it.ref == part }?.offers.orEmpty()
+    }
     val labels = mapOf(ViewerTarget.original(route.logical) to stringResource(R.string.parts_original)) +
-        offers.associate { ViewerTarget.mod(it.mod.id) to versionName(it.mod, offers) }
+        offers.associate { ViewerTarget.mod(it.id) to versionName(it, offers) }
     val ref = if (installed) ViewerTarget.BEFORE + route.logical else reference
     val second = if (installed) ViewerTarget.bundle(route.logical) else route.candidate
     val comparison by produceState<Result<TextureReview>?>(null, ref, second, record, busy != null) {

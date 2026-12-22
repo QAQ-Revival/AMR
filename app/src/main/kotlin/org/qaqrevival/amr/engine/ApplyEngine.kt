@@ -51,22 +51,21 @@ data class SyncReport(
     val restored: List<String> = emptyList(),
     val unchanged: Int = 0,
     val skipped: List<String> = emptyList(),
-    val conflicts: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
     /** null when a complete reconciliation was needed, otherwise the affected logical files. */
     val targets: Set<String>? = null,
-    val conflictFiles: List<String> = emptyList(),
     val rejected: Set<String> = emptySet(),
 ) {
     val ok: Boolean get() = errors.isEmpty()
 }
 
 /**
- * Brings the game files in line with the enabled mods.
+ * Brings the game files in line with the versions in use.
  *
  * Every replaced bundle is rebuilt from its pristine original (kept in [BackupStore]) plus the
- * objects each enabled mod changes. When the game updates a bundle, the new file becomes the
- * original and the mods are laid over it again, keeping what the update added.
+ * objects each version in use changes. No two are for the same part, so their order decides
+ * nothing. When the game updates a bundle, the new file becomes the original and the versions are
+ * laid over it again, keeping what the update added.
  */
 class ApplyEngine(
     private val library: ModLibrary,
@@ -78,14 +77,17 @@ class ApplyEngine(
     private val texts: Texts,
 ) {
     internal val codec by lazy(codecProvider)
-    private data class Layer(val mod: LibraryMod, val file: ModFile)
+    private val LibraryMod.file: ModFile get() = info.file
+
+    /** The parts to take from a version's file; null when the file is taken for everything it changes. */
+    private val LibraryMod.only: Set<String>? get() = info.parts.toSet().takeIf { info.cut }
 
     /** @param saved whether a copy is in the backups already; one that is not is stored before the file is replaced. */
     private class Original(val bytes: ByteArray, val md5: String, val location: OriginalLocation, val saved: Boolean)
 
     suspend fun sync(
         session: GameSession,
-        enabled: List<LibraryMod>,
+        chosen: List<LibraryMod>,
         force: Set<String> = emptySet(),
         progress: Progress = Progress { _, _, _ -> },
         targets: Set<String>? = null,
@@ -100,7 +102,7 @@ class ApplyEngine(
         val managed = state.qualityPaths.toMutableSet()
         if (clearQuality) managed.clear() else state.bundles.filterValues { it.enhancedPages > 0 }.keys.forEach { managed += it }
         // A client/resource update needs a full reconciliation. Ordinary switches only touch
-        // their own files, including all enabled layers that share any of those files.
+        // their own files, including every version in use that shares any of those files.
         // A one-bundle quality action must not reapply unrelated MODs, even if a
         // client update is pending. Leave the global version stamp for a full sync.
         val scopedQuality = quality.isNotEmpty()
@@ -110,15 +112,15 @@ class ApplyEngine(
         }
         val records = state.bundles.toMutableMap()
         val returned = state.returned.toMutableMap()
-        val desired = LinkedHashMap<String, MutableList<Layer>>()
-        for (mod in enabled) for (file in mod.info.files) {
-            val logical = file.logical ?: continue
+        val desired = LinkedHashMap<String, MutableList<LibraryMod>>()
+        for (mod in chosen) {
+            val logical = mod.file.logical ?: continue
             if (selected != null && logical.lowercase() !in selected) continue
             // A file known to change nothing (the game's own, carried along in a pack) is no layer.
-            if (file.delta?.isEmpty() == true && !needsComparison(file, session.index.versionId)) continue
-            desired.getOrPut(logical.lowercase()) { ArrayList() } += Layer(mod, file)
+            if (mod.info.changesNothing && !needsComparison(mod.file, session.index.versionId)) continue
+            desired.getOrPut(logical.lowercase()) { ArrayList() } += mod
         }
-        val modDigests = library.mods.value.flatMap { mod -> mod.info.files.map { it.md5 } }.filter { it.isNotEmpty() }.toSet()
+        val modDigests = library.mods.value.flatMap { listOfNotNull(it.file.md5, it.info.from?.md5) }.filter { it.isNotEmpty() }.toSet()
         // The game owns what it wrote. A file of another owner in its folder was put there by this
         // app's helper (shell or root) or by another tool, and that holds whatever became of the records.
         val gameUid = runCatching { fs.stat(session.paths.bundles)?.owner }.getOrNull()?.takeIf { it >= 0 }
@@ -129,8 +131,6 @@ class ApplyEngine(
         val written = ArrayList<String>()
         val restored = ArrayList<String>()
         val skipped = ArrayList<String>()
-        val conflicts = ArrayList<String>()
-        val conflictFiles = LinkedHashSet<String>()
         val errors = ArrayList<String>()
         val rejected = hashSetOf<String>()
         var unchanged = 0
@@ -160,10 +160,7 @@ class ApplyEngine(
                 fun context() = buildString {
                     append(session.server.packageName).append(" · ").append(session.index.versionId)
                     if (info != null) append("\n").append(session.paths.bundle(info.stored))
-                    for (layer in layers) {
-                        append("\n").append(library.describe(layer.mod.info))
-                        layer.mod.state.parts?.let { append("\n").append(it.joinToString()) }
-                    }
+                    for (layer in layers) append("\n").append(library.describe(layer.info))
                     if (layers.isEmpty() && record != null) append("\n").append(record.layers.joinToString())
                 }
                 if (info == null) {
@@ -200,14 +197,10 @@ class ApplyEngine(
                         records.remove(key)
                         continue
                     }
-                    val signature = layers.map { it.mod.layerKey(it.file) }
+                    val signature = layers.map { it.layerKey }
                     if (record != null && intact && record.layers == signature && key !in force &&
                         record.matchesQuality(enhance, excluded) &&
-                        layers.none { needsComparison(it.file, session.index.versionId) } && (record.layers.size < 2 || record.activeMods != null)) {
-                        if (record.conflicts.isNotEmpty()) {
-                            conflictFiles += display
-                            conflicts += record.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
-                        }
+                        layers.none { needsComparison(it.file, session.index.versionId) }) {
                         listChanges[info.logical.lowercase()] = record.outputMd5 to record.outputSize
                         unchanged++
                         continue
@@ -225,19 +218,17 @@ class ApplyEngine(
                     }
                     // A newly imported copy of an unchanged game file must not become
                     // a request to enhance the original merely because HD is on by default.
-                    if ((!enhance || key !in quality && key !in managed) && layers.none { it.mod.partial } &&
+                    if ((!enhance || key !in quality && key !in managed) && layers.none { it.info.cut } &&
                         layers.all { it.file.md5.equals(original.md5, ignoreCase = true) }) {
                         // The mod is the game's own file, byte for byte: nothing to lay over it, now or after an update.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
                         records.remove(key)
                         log.info("Skipped identical · $display\n${context()}", "Apply")
-                        learnDeltas(layers, layers.associate { it.mod.id to emptySet<Long>() }, session.index.versionId)
+                        learnDeltas(layers, layers.associate { it.id to emptySet<Long>() }, session.index.versionId)
                         unchanged++
                         continue
                     }
                     val built = build(session, original.bytes, layers, enhance, excluded)
-                    conflicts += built.conflicts.map { texts.get(R.string.sync_item_detail, display, it) }
-                    if (built.conflicts.isNotEmpty()) conflictFiles += display
                     if (built.bytes == null) {
                         // The mods change nothing here; make sure the original is in place.
                         if (record != null && intact) restore(session, info, record, listChanges, returned)
@@ -277,10 +268,7 @@ class ApplyEngine(
                         layers = signature,
                         versionId = session.index.versionId,
                         appliedAt = System.currentTimeMillis(),
-                        conflicts = built.conflicts,
                         warnings = built.warnings,
-                        conflictMods = built.conflictMods,
-                        activeMods = built.activeMods,
                         enhancedPages = built.enhanced,
                         enhancementVersion = if (enhance) 2 else 0,
                         excludedParts = excluded,
@@ -289,8 +277,7 @@ class ApplyEngine(
                     listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
                     written += display
                     log.info("${texts.get(R.string.logs_written)} · $display\n${context()}\n${built.bytes.size} bytes · $outMd5", "Apply")
-                    if (built.warnings.isNotEmpty() || built.conflicts.isNotEmpty())
-                        log.warn("$display\n${context()}\n${(built.warnings + built.conflicts).joinToString("\n")}", "Apply")
+                    if (built.warnings.isNotEmpty()) log.warn("$display\n${context()}\n${built.warnings.joinToString("\n")}", "Apply")
                     learnDeltas(layers, built.deltas, session.index.versionId)
                 } catch (e: Throwable) {
                     // Running out of memory on one large bundle is that bundle's failure, not the end of the run.
@@ -320,14 +307,14 @@ class ApplyEngine(
                 ),
             )
         }
-        SyncReport(written, restored, unchanged, skipped, conflicts.distinct(), errors, selected, conflictFiles.toList(), rejected)
+        SyncReport(written, restored, unchanged, skipped, errors, selected, rejected)
     }
 
     private fun AppliedBundle.matchesQuality(enabled: Boolean, excluded: Set<String>) =
         if (enabled) enhancementVersion >= 2 && excludedParts == excluded else enhancedPages == 0
 
     /** Compares the game with what this app last wrote. */
-    suspend fun check(session: GameSession, enabled: List<LibraryMod>, targets: Set<String>? = null, previous: UpdateReport? = null): UpdateReport = withContext(Dispatchers.IO) {
+    suspend fun check(session: GameSession, chosen: List<LibraryMod>, targets: Set<String>? = null, previous: UpdateReport? = null): UpdateReport = withContext(Dispatchers.IO) {
         val state = applied.load(session.server)
         val policy = qualityProvider()
         val selected = targets?.map { it.lowercase() }?.toSet()?.takeIf {
@@ -345,20 +332,16 @@ class ApplyEngine(
             }
             if (!isIntact(session.fs, session.paths.bundle(info.stored), info, record)) overwritten += record.logical
         }
-        val affected = enabled.filter { mod ->
-            mod.info.files.any { file ->
-                val logical = file.logical?.lowercase() ?: return@any false
-                if (file.delta?.isEmpty() == true) return@any false
-                val record = state.bundles[logical]
-                val wantsHd = file.kind == FileKind.BUNDLE && ArtworkQuality.supportsMod(logical) && policy.permits(logical)
-                session.index.resolve(logical) != null &&
-                    (record == null || record.logical in overwritten || mod.layerKey(file) !in record.layers ||
-                        !record.matchesQuality(wantsHd, policy.excluded(logical)))
-            }
+        val affected = chosen.filter { mod ->
+            val logical = mod.file.logical?.lowercase() ?: return@filter false
+            if (mod.info.changesNothing) return@filter false
+            val record = state.bundles[logical]
+            val wantsHd = mod.file.kind == FileKind.BUNDLE && ArtworkQuality.supportsMod(logical) && policy.permits(logical)
+            session.index.resolve(logical) != null &&
+                (record == null || record.logical in overwritten || mod.layerKey !in record.layers ||
+                    !record.matchesQuality(wantsHd, policy.excluded(logical)))
         }.map { it.id }
-        val absent = enabled.filter { mod ->
-            mod.info.files.any { file -> file.logical != null && session.index.resolve(file.logical) == null }
-        }.map { it.id }
+        val absent = chosen.filter { mod -> mod.file.logical?.let { session.index.resolve(it) == null } == true }.map { it.id }
         UpdateReport(
             state.versionId,
             session.index.versionId,
@@ -379,15 +362,20 @@ class ApplyEngine(
     fun appliedState(server: GameServer): AppliedState = applied.load(server)
 
     /**
-     * Renames layers in the records of every client after mods were split: [moved] maps
-     * `oldModId:fileSha1` to the layer's new name. The game files stay as they are.
+     * Rewrites the layers in the record of every replaced file, for every client: [transform] is
+     * given the file's path and its layers, and returns their new names, or null for a record that
+     * stays as it is. The game files are not touched, so the new names must stand for the same result.
      */
-    fun renameLayers(moved: Map<String, String>) {
-        if (moved.isEmpty()) return
+    fun rewriteLayers(transform: (String, List<String>) -> List<String>?) {
         for (server in GameServer.entries) {
             val state = applied.load(server)
-            if (state.bundles.values.none { bundle -> bundle.layers.any { it in moved } }) continue
-            applied.save(server, state.copy(bundles = state.bundles.mapValues { (_, bundle) -> bundle.copy(layers = bundle.layers.map { moved[it] ?: it }) }))
+            var changed = false
+            val bundles = state.bundles.mapValues { (key, bundle) ->
+                val layers = transform(key, bundle.layers)?.takeIf { it != bundle.layers } ?: return@mapValues bundle
+                changed = true
+                bundle.copy(layers = layers)
+            }
+            if (changed) applied.save(server, state.copy(bundles = bundles))
         }
     }
 
@@ -403,21 +391,19 @@ class ApplyEngine(
         }
         val bytes = session.originals.read(info) ?: return null
         val md5 = Hashes.md5(bytes)
-        if (library.mods.value.any { mod -> mod.info.files.any { it.md5 == md5 } }) return null
+        if (library.mods.value.any { it.file.md5 == md5 || it.info.from?.md5 == md5 }) return null
         if (info.md5.isNotEmpty() && !info.md5.equals(md5, true)) return null
         return bytes
     }
 
     /** Read-only A/B preview. Reuse the real merge order, never substitute a stale
-     * backup or omit an enabled layer when comparing with the installed output. */
+     * backup or omit a version in use when comparing with the installed output. */
     internal fun beforeEnhancement(session: GameSession, info: AbInfo): ByteArray? {
         val key = info.logical.lowercase()
         val record = applied.load(session.server).bundles[key] ?: return null
         if (record.enhancedPages == 0 || !isIntact(session.fs, session.paths.bundle(info.stored), info, record)) return null
-        val layers = library.enabledInOrder().flatMap { mod ->
-            mod.info.files.filter { it.logical?.lowercase() == key && it.delta?.isEmpty() != true }.map { Layer(mod, it) }
-        }
-        if (layers.map { it.mod.layerKey(it.file) } != record.layers) return null
+        val layers = library.chosen().filter { it.file.logical?.lowercase() == key && !it.info.changesNothing }
+        if (layers.map { it.layerKey } != record.layers) return null
         val pristine = pristine(session, info, record).bytes
         return if (layers.isEmpty()) pristine else build(session, pristine, layers, enhance = false).bytes ?: pristine
     }
@@ -533,7 +519,7 @@ class ApplyEngine(
         runCatching { session.fs.stat(path) }.getOrNull()?.let { returned[key] = it.modified }
     }
 
-    private class Built(val bytes: ByteArray?, val conflicts: List<String>, val warnings: List<String>, val deltas: Map<String, Set<Long>>, val conflictMods: List<String> = emptyList(), val activeMods: List<String> = emptyList(), val enhanced: Int = 0)
+    private class Built(val bytes: ByteArray?, val warnings: List<String> = emptyList(), val deltas: Map<String, Set<Long>> = emptyMap(), val enhanced: Int = 0)
 
     private fun readForApply(bytes: ByteArray, modName: String? = null): BundleFile {
         return try {
@@ -550,51 +536,42 @@ class ApplyEngine(
         !file.textureOnly && file.comparisonVersion < COMPARISON_VERSION &&
             (file.platform in setOf(5, 19) || file.platform == 13 && file.deltaVersion == version)
 
-    private fun build(session: GameSession, original: ByteArray, layers: List<Layer>, enhance: Boolean, excluded: Set<String> = emptySet()): Built {
-        val files = layers.map { it to library.fileOf(it.mod.id, it.file) }
+    private fun build(session: GameSession, original: ByteArray, layers: List<LibraryMod>, enhance: Boolean, excluded: Set<String> = emptySet()): Built {
+        val files = layers.map { it to library.fileOf(it.info) }
         // Never silently fall back to replacing a Unity bundle with raw bytes (or vice versa).
         val unity = BundleFile.isUnityFs(original)
-        if (files.any { isUnityFs(it.second) != unity } || (!unity && layers.any { it.mod.partial })) {
-            throw IOException(texts.get(R.string.parts_incompatible))
-        }
+        if (files.any { isUnityFs(it.second) != unity }) throw IOException(texts.get(R.string.parts_incompatible))
         if (!unity) {
+            // Such a file has no parts, so one version of it is in use at most.
             if (files.isEmpty()) throw IOException(texts.get(R.string.quality_unavailable))
-            val top = files.last()
-            val bytes = top.second.readBytes()
-            val ids = files.map { it.first.mod.id }.distinct()
-            val conflicts = if (ids.size > 1) listOf(texts.get(R.string.sync_whole_file, top.first.mod.info.name)) else emptyList()
-            return Built(if (bytes.contentEquals(original)) null else bytes, conflicts, emptyList(), emptyMap(), if (ids.size > 1) ids else emptyList(), listOf(top.first.mod.id))
+            val bytes = files.single().second.readBytes()
+            return Built(bytes.takeUnless { it.contentEquals(original) })
         }
         val base = readForApply(original)
-        // Each mod file is parsed and let go of at once, and the merge empties the parsed bundles as
+        // Each version's file is parsed and let go of at once, and the merge empties the parsed bundles as
         // it takes their data: a voice mod of a hundred megabytes otherwise does not fit the heap.
-        val mergeLayers = files.map { (layer, file) ->
-            MergeLayer(layer.mod.id, {
+        val mergeLayers = files.map { (mod, file) ->
+            MergeLayer(mod.id, {
                 val bytes = file.readBytes()
-                if ((layer.mod.partial || layer.file.textureOnly) && layer.file.sha1.isNotBlank() && Hashes.sha1(bytes) != layer.file.sha1) {
+                if ((mod.info.cut || mod.file.textureOnly) && mod.file.sha1.isNotBlank() && Hashes.sha1(bytes) != mod.file.sha1) {
                     throw IOException(texts.get(R.string.parts_refresh))
                 }
-                readForApply(bytes, layer.mod.info.name)
-            }, layer.file.delta?.takeUnless { needsComparison(layer.file, session.index.versionId) }?.toSet(),
-                layer.mod.state.parts, textureOnly = layer.file.textureOnly)
+                readForApply(bytes, mod.info.name)
+            }, mod.file.delta?.takeUnless { needsComparison(mod.file, session.index.versionId) }?.toSet(),
+                mod.only, textureOnly = mod.file.textureOnly)
         }
         val result = try {
             BundleMerger.merge(base, mergeLayers, consume = true, codec = codec,
                 enhance = enhance && base.serializedNodes.size == 1, excludedParts = excluded)
         } catch (e: org.qaqrevival.amr.unity.io.UnityFormatException) {
-            if (layers.none { it.mod.partial }) throw e
+            if (layers.none { it.info.cut }) throw e
             throw IOException(texts.get(R.string.parts_incompatible) + " " + e.message, e)
         }
-        val names = layers.associate { it.mod.id to it.mod.info.name }
-        val conflicts = result.conflicts.map { conflict ->
-            val who = conflict.layers.mapNotNull { names[it] }.joinToString(" / ")
-            val winner = names[conflict.layers.last()].orEmpty()
-            texts.get(R.string.sync_conflict, conflict.name.ifEmpty { texts.get(R.string.sync_object, conflict.pathId.toString()) }, who, winner)
-        }
-        val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } }
-        val deltas = result.layers.associate { it.id to it.completeDelta }
-        return Built(result.bytes, conflicts, warnings, deltas,
-            result.conflicts.flatMap { it.layers }.distinct(), layers.map { it.mod.id }.filter { it in result.activeLayers }.distinct(), result.enhancedPages)
+        val names = layers.associate { it.id to it.info.name }
+        val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } } +
+            // Two parts only meet in an object that is the same in both or that a tie was not known for.
+            result.conflicts.map { "shared object ${it.pathId} ${it.name}: ${it.layers.mapNotNull(names::get).joinToString(" / ")}" }
+        return Built(result.bytes, warnings, result.layers.associate { it.id to it.completeDelta }, result.enhancedPages)
     }
 
     private fun isUnityFs(file: java.io.File): Boolean {
@@ -602,16 +579,14 @@ class ApplyEngine(
         return file.inputStream().use { it.read(head) } == 8 && BundleFile.isUnityFs(head)
     }
 
-    /** Remembers which objects each mod changes, measured against a pristine original. */
-    private suspend fun learnDeltas(layers: List<Layer>, deltas: Map<String, Set<Long>>, versionId: String) {
+    /** Remembers which objects each version changes, measured against a pristine original. */
+    private suspend fun learnDeltas(layers: List<LibraryMod>, deltas: Map<String, Set<Long>>, versionId: String) {
         for (layer in layers) {
             if (layer.file.delta != null && !needsComparison(layer.file, versionId)) continue
-            val delta = deltas[layer.mod.id] ?: continue
-            library.update(layer.mod.id) { info ->
-                info.copy(files = info.files.map { file ->
-                    if (file.sha1 == layer.file.sha1 && (file.delta == null || needsComparison(file, versionId)))
-                        file.copy(delta = delta.sorted(), deltaVersion = versionId, comparisonVersion = COMPARISON_VERSION) else file
-                })
+            val delta = deltas[layer.id] ?: continue
+            library.update(layer.id) { info ->
+                if (info.file.sha1 != layer.file.sha1 || info.file.delta != null && !needsComparison(info.file, versionId)) info
+                else info.copy(file = info.file.copy(delta = delta.sorted(), deltaVersion = versionId, comparisonVersion = COMPARISON_VERSION))
             }
         }
     }

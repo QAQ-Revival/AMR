@@ -14,7 +14,6 @@ data class OperationResult(
     val message: String,
     val success: Boolean,
     val details: List<String> = emptyList(),
-    val conflictFiles: List<String> = emptyList(),
 )
 
 data class LockedArchive(val id: Int, val name: String, val wrong: Boolean = false)
@@ -23,5 +22,8 @@ data class PasswordRequest(val sessionId: String, val archives: List<LockedArchi
 /** Files of an import that are the game's own and were held back, until the user says whether to import them anyway. */
 data class HeldImport(val sessionId: String, val files: List<String>)
 
-/** Picked sources waiting to be imported: what each is called, and the name offered for its mods. */
+/** Versions an import brought that are not in use yet, until the user says whether to use them all. */
+data class UsableImport(val ids: List<String>)
+
+/** Picked sources waiting to be imported: what each is called, and the name offered for its versions. */
 data class ImportRequest(val sources: List<String>, val names: List<String>)

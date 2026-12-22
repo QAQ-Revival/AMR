@@ -1,8 +1,9 @@
 package org.qaqrevival.amr.library
 
 import android.content.Context
-import org.qaqrevival.amr.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,34 +11,52 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import org.qaqrevival.amr.R
 import org.qaqrevival.amr.catalog.Operator
 import org.qaqrevival.amr.catalog.ResourceCatalog
-import org.qaqrevival.amr.game.GameIndex
 import org.qaqrevival.amr.core.AppJson
+import org.qaqrevival.amr.core.OperationLog
 import org.qaqrevival.amr.core.writeTextAtomically
-import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.game.GameIndex
 import java.io.File
-
-@Serializable
-private data class StateFile(val mods: Map<String, ModState> = emptyMap())
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Imported mods live in app-specific external storage:
- * `library/<id>/mod.json`, `library/<id>/files/…`, `library/<id>/previews/…`.
- * Switch state and order are kept in internal storage.
+ * What the user chose: the version each part of the game uses, as `<game file>|<part>` to the
+ * version's id. A part that is not listed is the game's own.
  */
-class ModLibrary(val root: File, private val stateFile: File) {
+@Serializable
+internal data class Choices(val chosen: Map<String, String> = emptyMap(), val kept: Set<String> = emptySet())
+
+/**
+ * The versions there are, in app-specific external storage, each in the folder [Shelf] gives it:
+ * `version.json`, its file and `previews/`. Which of them the game uses is kept in internal storage.
+ */
+class ModLibrary(val root: File, private val choicesFile: File) {
     private var labels: Context? = null
-    private var audit: org.qaqrevival.amr.core.OperationLog? = null
-    constructor(context: Context, log: org.qaqrevival.amr.core.OperationLog) : this(
+    private var audit: OperationLog? = null
+
+    constructor(context: Context, log: OperationLog) : this(
         File(context.getExternalFilesDir(null) ?: context.filesDir, "library"),
-        File(context.filesDir, "state/mods.json"),
-    ) { audit = log; labels = context }
+        File(context.filesDir, "state/parts.json"),
+    ) {
+        audit = log
+        labels = context
+    }
+
     private val mutex = Mutex()
     private val associations = ModAssociations()
+    private val folders = ConcurrentHashMap<String, File>()
+    private var kept: Set<String> = emptySet()
+
+    private val _mods = MutableStateFlow<List<LibraryMod>>(emptyList())
+    val mods: StateFlow<List<LibraryMod>> = _mods.asStateFlow()
+    private val _loaded = MutableStateFlow(false)
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     /** Change only dependent records in the in-memory view. Game-specific associations
-     * are derived again on load, never baked into the mod as an extra source of truth. */
+     * are derived again on load, never baked into the version as an extra source of truth. */
     suspend fun configure(operators: List<Operator>, resources: ResourceCatalog, index: GameIndex?): Int = mutex.withLock {
         val affected = associations.configure(operators, resources, index)
         if (affected.isEmpty()) return@withLock 0
@@ -54,101 +73,123 @@ class ModLibrary(val root: File, private val stateFile: File) {
         changed
     }
 
-    private val _mods = MutableStateFlow<List<LibraryMod>>(emptyList())
-    val mods: StateFlow<List<LibraryMod>> = _mods.asStateFlow()
-    private val _loaded = MutableStateFlow(false)
-    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
-
-    private var states: MutableMap<String, ModState> = HashMap()
+    /** [info] with what follows from the game's own lists: whose it is and which file it replaces. */
+    internal fun derive(info: ModInfo): ModInfo = associations.attach(info)
 
     fun describe(info: ModInfo): String = buildString {
         append(info.name).append(" · ").append(info.id)
         if (info.source.isNotEmpty()) append("\n").append(info.source)
-        for (file in info.files) {
-            append("\n").append(fileOf(info.id, file))
-            if (file.logical != null) append("\n→ ").append(file.logical)
-        }
+        append("\n").append(fileOf(info))
+        for (slot in info.slots) append("\n→ ").append(slot.logical).append(" · ").append(slot.key)
     }
 
-    private fun auditStates(before: Map<String, ModState>, ids: Collection<String>) {
-        if (audit == null) return
-        for (mod in _mods.value) {
-            if (mod.id !in ids) continue
-            val previous = before[mod.id] ?: ModState()
-            val next = mod.state
-            if (previous == next) continue
-            val actionId = when {
-                previous.enabled != next.enabled -> if (next.enabled) R.string.logs_enabled else R.string.logs_disabled
-                previous.parts != next.parts -> R.string.parts_apply
-                previous.kept != next.kept -> R.string.logs_preserve
-                previous.priority != next.priority -> R.string.logs_priority
-                else -> R.string.logs_settings
-            }
-            audit?.info("${labels?.getString(actionId)} · ${describe(mod.info)}\n$previous → $next", "MOD")
-        }
-    }
-
-    fun dir(id: String): File = File(root, id)
-    fun fileOf(id: String, file: ModFile): File = File(dir(id), "files/${file.path}")
+    /** Where a version is; for one that is being put together, where it is until [store]. */
+    fun dir(id: String): File = folders[id] ?: incoming(id)
+    fun fileOf(info: ModInfo): File = File(dir(info.id), info.file.path)
     fun previewOf(id: String, name: String): File = File(dir(id), "previews/$name")
+    /** Where a version is put together before [store] moves it to its place. */
+    internal fun incoming(id: String) = File(root, "$INCOMING/$id")
 
-    suspend fun load() = withContext(Dispatchers.IO) {
+    /** Reads every record. [ready] is false while an older library still waits to be converted. */
+    suspend fun load(ready: Boolean = true) = withContext(Dispatchers.IO) {
         mutex.withLock {
             root.mkdirs()
-            states = runCatching { AppJson.decodeFromString(StateFile.serializer(), stateFile.readText()).mods.toMutableMap() }
-                .getOrDefault(HashMap())
+            File(root, INCOMING).deleteRecursively()
             associations.clear()
-            val infos = root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
-                runCatching { AppJson.decodeFromString(ModInfo.serializer(), File(dir, "mod.json").readText()) }.getOrNull()
-                    // Types follow the game paths, so mods saved under an older set of types read the current one.
-                    ?.let { info ->
-                        // Old parsers could leave a readable Unity bundle marked as a raw file.
-                        // Inspect only its header; the viewer reads the contents when opened.
-                        val files = info.files.map { file ->
-                            val bundle = file.kind == FileKind.RAW && runCatching {
-                                val header = ByteArray(8)
-                                fileOf(info.id, file).inputStream().use { it.read(header) } == header.size && BundleFile.isUnityFs(header)
-                            }.getOrDefault(false)
-                            if (bundle) file.copy(kind = FileKind.BUNDLE) else file
-                        }
-                        associations.attach(info.copy(files = files, tags = ContentTypes.of(files)))
-                    }
-            }.orEmpty()
-            states.keys.retainAll(infos.map { it.id }.toSet())
-            publish(infos)
-            _loaded.value = true
+            folders.clear()
+            val found = ArrayList<File>()
+            fun walk(dir: File, depth: Int) {
+                for (child in dir.listFiles().orEmpty()) {
+                    if (child.name == Shelf.RECORD) found += dir
+                    else if (depth < Shelf.DEPTH && child.name != PREVIEWS && '.' != child.name.first() && child.isDirectory) walk(child, depth + 1)
+                }
+            }
+            walk(root, 0)
+            val readers = Dispatchers.IO.limitedParallelism(8)
+            val infos = found.chunked(64).map { part -> async(readers) { part.mapNotNull { dir -> read(dir)?.let { it to dir } } } }.awaitAll().flatten()
+            for ((info, dir) in infos) folders[info.id] = dir
+            val saved = runCatching { AppJson.decodeFromString(Choices.serializer(), choicesFile.readText()) }.getOrDefault(Choices())
+            val listed = infos.distinctBy { it.first.id }.map { associations.attach(it.first) }
+            kept = saved.kept
+            // The map is read by its versions: one whose game file was renamed since still holds its parts.
+            publish(listed, choose(listed.map { LibraryMod(it) }, saved.chosen.values.distinct()))
+            _loaded.value = ready
         }
     }
 
-    private fun publish(infos: List<ModInfo>) {
-        _mods.value = infos.map { LibraryMod(it, states[it.id] ?: ModState()) }
-            .sortedWith(compareByDescending<LibraryMod> { it.info.importedAt })
+    // Types follow the game paths, so records saved under an older set of types read the current one.
+    private fun read(dir: File): ModInfo? = runCatching {
+        AppJson.decodeFromString(ModInfo.serializer(), File(dir, Shelf.RECORD).readText())
+    }.onFailure { audit?.warn("Unreadable record · $dir · ${it.message}", "MOD") }.getOrNull()
+        ?.let { it.copy(tags = listOf(ContentTypes.classify(it.file.logical))) }
+
+    private fun inUse(): Set<String> = _mods.value.filter { it.inUse }.mapTo(HashSet()) { it.id }
+
+    private fun publish(infos: List<ModInfo>, used: Set<String> = inUse()) {
+        _mods.value = infos.map { LibraryMod(it, it.id in used, it.id in kept) }
+            .sortedWith(compareByDescending<LibraryMod> { it.info.importedAt }.thenBy { it.info.file.logical }.thenBy { it.info.parts.firstOrNull() })
     }
 
     private fun currentInfos(): List<ModInfo> = _mods.value.map { it.info }
 
     fun get(id: String): LibraryMod? = _mods.value.firstOrNull { it.id == id }
 
+    /** The versions an imported file became, when all of them are still here; [origin] names a file no game path is known for. */
+    fun imported(logical: String?, origin: String, sha1: String): List<LibraryMod> {
+        val found = _mods.value.filter { mod ->
+            val info = mod.info
+            (info.from?.sha1 ?: info.file.sha1) == sha1 &&
+                if (logical == null) info.unresolved && info.file.origin == origin else info.file.logical.equals(logical, true)
+        }
+        return found.takeIf { it.size >= (it.firstOrNull()?.info?.from?.versions ?: 1) }.orEmpty()
+    }
+
     fun byFingerprint(fingerprint: String): LibraryMod? = _mods.value.firstOrNull { it.info.fingerprint == fingerprint }
 
-    /** Enabled mods, lowest priority first, so later layers win. */
-    fun enabledInOrder(): List<LibraryMod> = _mods.value.filter { it.enabled }
-        .sortedWith(compareBy<LibraryMod> { it.state.priority }.thenBy { it.info.importedAt })
+    /** The versions the game is to have, always in the same order: no two share a part, so the order decides nothing. */
+    fun chosen(): List<LibraryMod> = _mods.value.filter { it.inUse }.sortedWith(ORDER)
 
-    suspend fun save(info: ModInfo) = withContext(Dispatchers.IO) {
+    private fun write(dir: File, info: ModInfo) =
+        File(dir, Shelf.RECORD).writeTextAtomically(AppJson.encodeToString(ModInfo.serializer(), info))
+
+    /**
+     * Moves a version put together in its [incoming] folder to its place, record included, without
+     * listing it yet; [adopt] does. One of the same id is replaced. A run that is cut short leaves
+     * nothing half there.
+     */
+    suspend fun store(info: ModInfo): ModInfo = withContext(Dispatchers.IO) {
+        val staged = incoming(info.id)
+        write(staged, info)
+        folders.remove(info.id)?.deleteRecursively()
+        folders[info.id] = place(staged, info)
+        info
+    }
+
+    private fun place(staged: File, info: ModInfo): File {
+        val target = File(root, Shelf.path(info))
+        target.parentFile?.mkdirs()
+        if (target.isDirectory) target.deleteRecursively()
+        if (!staged.renameTo(target)) throw IOException("Cannot move $staged to $target")
+        return target
+    }
+
+    /** Saves [info] over the record it has, and moves the version to where it belongs now. */
+    internal suspend fun relocate(info: ModInfo) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            File(dir(info.id), "mod.json").writeTextAtomically(AppJson.encodeToString(ModInfo.serializer(), info))
-            publish(currentInfos().filter { it.id != info.id } + associations.attach(info))
+            val before = dir(info.id)
+            write(before, info)
+            if (before != File(root, Shelf.path(info))) {
+                folders[info.id] = place(before, info)
+                clearEmpty(before)
+            }
+            publish(currentInfos().map { if (it.id == info.id) associations.attach(info) else it })
+            writeChoices()
         }
     }
 
-    /** Writes [info] to disk without listing it yet, so long work survives being cut short; [adopt] lists it. */
-    suspend fun store(info: ModInfo) = withContext(Dispatchers.IO) {
-        File(dir(info.id), "mod.json").writeTextAtomically(AppJson.encodeToString(ModInfo.serializer(), info))
-    }
-
-    /** Lists mods that were [store]d, all at once. */
+    /** Lists versions that were [store]d, all at once. */
     suspend fun adopt(infos: List<ModInfo>) = withContext(Dispatchers.IO) {
+        if (infos.isEmpty()) return@withContext
         mutex.withLock {
             val ids = infos.mapTo(HashSet()) { it.id }
             publish(currentInfos().filter { it.id !in ids } + infos.map(associations::attach))
@@ -159,21 +200,22 @@ class ModLibrary(val root: File, private val stateFile: File) {
         mutex.withLock {
             val existing = get(id)?.info ?: return@withLock
             val updated = transform(existing)
-            store(updated)
+            if (updated == existing) return@withLock
+            write(dir(id), updated)
             publish(currentInfos().map { if (it.id == id) associations.attach(updated) else it })
         }
     }
 
     /** New images are written under fresh names before this call. Retire old files only
-     * after committing the record, and never delete outside this mod's previews. */
+     * after committing the record, and never delete outside this version's previews. */
     suspend fun commitPreviews(previous: ModInfo, updated: ModInfo) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val id = previous.id
             check(id == updated.id && get(id)?.info == previous)
-            store(updated)
+            write(dir(id), updated)
             publish(currentInfos().map { if (it.id == id) associations.attach(updated) else it })
             audit?.info("${labels?.getString(R.string.mod_edit_title)} · ${previous.name} → ${describe(updated)}\nPreviews: ${updated.previews.joinToString()}", "MOD")
-            val folder = File(dir(id), "previews")
+            val folder = File(dir(id), PREVIEWS)
             for (name in previous.previews - updated.previews.toSet()) {
                 val file = previewOf(id, name)
                 if (file.parentFile == folder && file.isFile) file.delete()
@@ -185,51 +227,66 @@ class ModLibrary(val root: File, private val stateFile: File) {
         mutex.withLock {
             val removed = _mods.value.associateBy { it.id }
             for (id in ids) {
-                val detail = removed[id]?.let { describe(it.info) } ?: dir(id).path
+                val detail = removed[id]?.let { describe(it.info) } ?: id
+                val dir = dir(id)
                 associations.forget(id)
-                if (dir(id).deleteRecursively()) audit?.info("${labels?.getString(R.string.op_delete)} · $detail", "MOD")
+                if (dir.deleteRecursively()) audit?.info("${labels?.getString(R.string.op_delete)} · $detail", "MOD")
                 else audit?.warn("Delete failed · $detail", "MOD")
+                folders.remove(id)
+                clearEmpty(dir)
             }
-            states.keys.removeAll(ids.toSet())
-            writeStates()
-            publish(currentInfos().filter { it.id !in ids })
+            kept = kept - ids.toSet()
+            publish(currentInfos().filter { it.id !in ids }, inUse() - ids.toSet())
+            writeChoices()
         }
     }
 
-    suspend fun setStates(changes: Map<String, (ModState) -> ModState>) = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val before = changes.keys.associateWith { states[it] ?: ModState() }
-            for ((id, change) in changes) states[id] = change(before.getValue(id))
-            writeStates()
-            publish(currentInfos())
-            auditStates(before, changes.keys)
-        }
+    /** Folders of parts and items go with their last version. */
+    private fun clearEmpty(gone: File) {
+        var parent = gone.parentFile
+        while (parent != null && parent != root && parent.path.startsWith(root.path) && parent.delete()) parent = parent.parentFile
     }
 
-    /** Applies a saved set of switches together, with one state write and one library update. */
-    suspend fun setEnabled(changes: Map<String, Boolean>) = withContext(Dispatchers.IO) {
-        if (changes.isEmpty()) return@withContext
+    /**
+     * Has the game use [use] for the parts they are for, and its own files for those of [drop].
+     * Returns the choice made before for every version that changed.
+     */
+    suspend fun choose(use: Collection<String>, drop: Collection<String> = emptyList(), quiet: Boolean = false): Map<String, Boolean> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val before = changes.keys.associateWith { states[it] ?: ModState() }
-            val top = (states.values.maxOfOrNull { it.priority } ?: 0) + 1
-            for ((id, enabled) in changes) {
-                val state = states[id] ?: ModState()
-                states[id] = state.copy(enabled = enabled, parts = null, priority = if (enabled && !state.enabled) top else state.priority)
+            val before = _mods.value
+            val next = choose(before, use, drop)
+            val changed = before.filter { it.inUse != (it.id in next) }
+            if (changed.isEmpty()) return@withLock emptyMap()
+            publish(currentInfos(), next)
+            writeChoices()
+            if (!quiet) for (mod in changed) {
+                audit?.info("${labels?.getString(if (mod.inUse) R.string.logs_disabled else R.string.logs_enabled)} · ${describe(mod.info)}", "MOD")
             }
-            writeStates()
-            publish(currentInfos())
-            auditStates(before, changes.keys)
+            changed.associate { it.id to it.inUse }
         }
     }
 
-    /** Puts [id] on top of the other enabled mods that touch the same bundles. */
-    suspend fun raisePriority(id: String) {
-        val top = (_mods.value.maxOfOrNull { it.state.priority } ?: 0) + 1
-        setStates(mapOf(id to { s: ModState -> s.copy(priority = top) }))
+    /** Marks versions that change nothing as kept on the user's say. */
+    suspend fun keep(ids: Collection<String>, quiet: Boolean = false) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            kept = kept + ids
+            publish(currentInfos())
+            writeChoices()
+            if (!quiet) for (mod in _mods.value) if (mod.id in ids) audit?.info("${labels?.getString(R.string.logs_preserve)} · ${describe(mod.info)}", "MOD")
+        }
     }
 
-    private fun writeStates() {
-        stateFile.parentFile?.mkdirs()
-        stateFile.writeTextAtomically(AppJson.encodeToString(StateFile.serializer(), StateFile(states.toMap())))
+    private fun writeChoices() {
+        val chosen = sortedMapOf<String, String>()
+        for (mod in _mods.value) if (mod.inUse) for (slot in mod.info.slots) chosen["${slot.logical}|${slot.key}"] = mod.id
+        choicesFile.writeTextAtomically(AppJson.encodeToString(Choices.serializer(), Choices(chosen, kept)))
+    }
+
+    companion object {
+        /** Where versions are put together, inside the library so that moving them out is a rename. */
+        internal const val INCOMING = ".incoming"
+        internal const val PREVIEWS = "previews"
+
+        internal val ORDER = compareBy<LibraryMod>({ it.info.file.logical?.lowercase() }, { it.info.parts.firstOrNull() }, { it.id })
     }
 }

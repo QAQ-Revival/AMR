@@ -21,6 +21,12 @@ import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.CancellationException
 import org.qaqrevival.amr.catalog.ResourceCatalog
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.WHOLE_FILE
+import org.qaqrevival.amr.library.hasParts
+import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.listSeparator
+import org.qaqrevival.amr.viewer.ViewerTarget
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.viewer.PartStill
 import androidx.compose.runtime.remember
@@ -34,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
-import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
@@ -46,8 +51,6 @@ import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
-import org.qaqrevival.amr.ui.ModCard
-import org.qaqrevival.amr.ui.ModCardStyle
 import org.qaqrevival.amr.ui.ModThumbnail
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
@@ -56,15 +59,9 @@ import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Subject
 import org.qaqrevival.amr.ui.Tag
-import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.subjectName
 import org.qaqrevival.amr.ui.subjectOf
 import org.qaqrevival.amr.ui.subjectsOf
-import org.qaqrevival.amr.ui.viewer.FullscreenHost
-import org.qaqrevival.amr.ui.viewer.GamePreview
-import org.qaqrevival.amr.ui.viewer.ModdedAction
-import org.qaqrevival.amr.ui.viewer.ModdedSheet
-import org.qaqrevival.amr.ui.viewer.rememberModded
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -74,12 +71,11 @@ import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
-/** What a list of the game's things shows: those mods were made for, or everything the game has. */
+/** What a list of the game's things shows: those with versions, or everything the game has. */
 internal enum class ListFilter(@StringRes val label: Int) {
     WITH_MODS(R.string.filter_with_mods),
     ALL(R.string.filter_all),
-    ENABLED(R.string.subject_filter_enabled),
-    STACKED(R.string.subject_filter_stacked),
+    USED(R.string.filter_enabled),
 }
 
 /**
@@ -182,8 +178,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
         when (filter) {
             ListFilter.WITH_MODS -> all
             ListFilter.ALL -> everything
-            ListFilter.ENABLED -> all.filter { it.enabled > 0 }
-            ListFilter.STACKED -> all.filter { it.stacked }
+            ListFilter.USED -> all.filter { it.used > 0 }
         }.filter { current == null || subjectSection(it) == current }
     }
     // The sections stand in the order the menu names them, whichever file a switch brings to the top.
@@ -232,13 +227,10 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     }
 }
 
-/**
- * A file: a mod's picture (the game's own where there is no mod), its name, how many mods there
- * are and how many are on; several on at once stand out.
- */
+/** A file: the picture of the version in use, else of one there is, else the game's own; its name, and how many versions it has. */
 @Composable
 private fun SubjectRow(subject: Subject, name: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val lead = subject.mods.firstOrNull { it.enabled } ?: subject.mods.firstOrNull()
+    val lead = subject.mods.firstOrNull { it.inUse } ?: subject.mods.firstOrNull()
     Card(
         modifier = modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
         pressFeedbackType = PressFeedbackType.Sink,
@@ -266,90 +258,51 @@ private fun SubjectPicture(subject: Subject, lead: LibraryMod?, modifier: Modifi
 }
 
 @Composable
-private fun SubjectTags(subject: Subject, type: Boolean = false) {
+private fun SubjectTags(subject: Subject) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (type) Tag(stringResource(ContentTypes.label(subject.type)))
         if (subject.mods.isEmpty()) Tag(stringResource(R.string.parts_none))
         else Tag(pluralStringResource(R.plurals.operator_mods, subject.mods.size, subject.mods.size))
-        when {
-            subject.stacked -> Tag(stringResource(R.string.subject_stacked, subject.enabled), color = AmrColors.Warning)
-            subject.enabled > 0 -> Tag(stringResource(R.string.subject_enabled, subject.enabled), color = AmrColors.Success)
-        }
+        if (subject.used == 1) Tag(stringResource(R.string.parts_in_use), color = AmrColors.Success)
+        else if (subject.used > 1) Tag(stringResource(R.string.subject_enabled, subject.used), color = AmrColors.Success)
     }
 }
 
 /**
- * One game file and every mod made for it, like an operator's page: the game's own copy to look
- * at, a warning when several mods are on at once, then the mods with their switches.
+ * One game file: the versions of it, or of each of its parts when it is made of parts. A file of
+ * the game without a version is still a page: the game's own copy to look at.
  */
 @Composable
 fun SubjectPage(key: String) {
-    val storyActions = LocalStoryActions.current
-    val showMenu = rememberModMenu()
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val mods by amr.mods.collectAsState()
-    val applied by amr.applied.collectAsState()
-    val update by amr.update.collectAsState()
-    // A file of the game without a mod is still a page: the game's own copy to look at.
     val subject = remember(mods, key) {
-        subjectOf(mods, key) ?: key.takeIf { !it.startsWith("?") }?.let { Subject(it, it, ContentTypes.classify(it), emptyList()) }
+        subjectOf(mods, key) ?: Subject(key, key.takeIf { !it.startsWith("?") }, ContentTypes.classify(key), emptyList())
     }
-    val modded = rememberModded(listOfNotNull(subject?.logical))
-    var managing by remember(key) { mutableStateOf(false) }
-    FullscreenHost {
-        PageScaffold(
-            title = subject?.let { subjectName(it) } ?: key.substringAfterLast('/'),
-            subtitle = subject?.let { stringResource(subjectSection(it)) }.orEmpty(),
-            onBack = { navigator.pop() },
-            actions = { if (modded.isNotEmpty()) ModdedAction(modded) { managing = true } },
-        ) { padding, modifier ->
-            LazyColumn(modifier = modifier, contentPadding = padding) {
-                if (subject == null) {
-                    item("gone") { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
-                    return@LazyColumn
-                }
-                item("header") { SubjectHeader(subject) }
-                subject.logical?.let { logical ->
-                    item("game") { GamePreview(logical, title = stringResource(R.string.viewer_game_open)) }
-                }
-                if (subject.mods.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
-                else item("mods") { SmallTitle(stringResource(R.string.group_count, stringResource(R.string.subject_mods), subject.mods.size)) }
-                items(subject.mods, key = { it.id }) { mod ->
-                    ModCard(
-                        mod = mod,
-                        status = statusOf(mod, applied, update),
-                        conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
-                        style = ModCardStyle.IN_TYPE,
-                        onClick = { navigator.push(Route.Mod(mod.id)) },
-                        onLongPress = { showMenu(mod.id) },
-                        onToggle = { storyActions.setEnabled(listOf(mod.id), it) },
-                        modifier = Modifier.padding(bottom = 8.dp),
+    val logical = subject.logical
+    val title = subjectName(subject)
+    val section = stringResource(subjectSection(subject))
+    if (logical != null && !hasParts(logical)) {
+        PartPage(logical, WHOLE_FILE, title, section) {
+            // What a file that holds many things has in it, by the game's own names.
+            amr.resources.members[subject.key]?.let { names -> item("members") { Footnote(names.joinToString(listSeparator()), Modifier.padding(bottom = AmrDimens.Gap)) } }
+        }
+        return
+    }
+    val parts = rememberParts(subject.mods)
+    PageScaffold(title = title, subtitle = section, onBack = { navigator.pop() }) { padding, modifier ->
+        LazyColumn(modifier = modifier, contentPadding = padding) {
+            if (logical != null) item("game-files") {
+                Section {
+                    ArrowPreference(
+                        title = stringResource(R.string.viewer_game_open),
+                        summary = stringResource(R.string.viewer_file_open_summary),
+                        onClick = { navigator.push(Route.Viewer(ViewerTarget.bundle(logical))) },
                     )
                 }
             }
-        }
-        ModdedSheet(managing, modded) { managing = false }
-    }
-}
-
-@Composable
-private fun SubjectHeader(subject: Subject) {
-    Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
-        Row(Modifier.padding(AmrDimens.Card), verticalAlignment = Alignment.CenterVertically) {
-            SubjectPicture(subject, subject.mods.firstOrNull { it.enabled } ?: subject.mods.firstOrNull(), Modifier.size(64.dp), corner = 12.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    LocalAmr.current.resources.members[subject.key]?.joinToString("、") ?: subjectName(subject),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(8.dp))
-                SubjectTags(subject, type = true)
-            }
+            if (logical != null) partSections(parts, null) else unmatchedVersions(subject.mods)
+            if (subject.mods.isEmpty()) item("none") { EmptyState(stringResource(R.string.parts_none), icon = MiuixIcons.Symbol.Backup) }
         }
     }
 }

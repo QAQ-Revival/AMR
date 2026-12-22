@@ -27,8 +27,6 @@ data class AppSettings(
     val glassEffects: Boolean = true,
     val onlineImages: Boolean = true,
     val repeatAnimations: Boolean = false,
-    /** Operator and story pages list single parts rather than whole mods; the view last picked is kept. */
-    val byPart: Boolean = true,
     val favoriteCharacters: Set<String> = emptySet(),
     val hiddenCharacters: Set<String> = emptySet(),
     val scanFolders: Set<String> = DEFAULT_SCAN_FOLDERS,

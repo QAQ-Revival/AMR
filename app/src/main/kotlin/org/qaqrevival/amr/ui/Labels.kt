@@ -11,6 +11,9 @@ import org.qaqrevival.amr.catalog.Operator
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.ModInfo
+import org.qaqrevival.amr.library.WHOLE_FILE
+import org.qaqrevival.amr.library.hasParts
+import org.qaqrevival.amr.unity.merge.BundleParts
 import org.qaqrevival.amr.library.ModWarning
 import org.qaqrevival.amr.privileged.AccessState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -128,48 +131,88 @@ fun amiyaFormLabel(id: String?): Int? = when (id?.lowercase()) {
     else -> null
 }
 
-/** Who or what a mod is for: its operators, or else the name of its bundle. */
+/** Who or what a version is for: its operators, or else the name of its bundle. */
 @Composable
 fun modSubject(info: ModInfo): String {
     val amr = LocalAmr.current
-    val logical = info.files.singleOrNull()?.logical
-    if (logical != null && ContentTypes.classify(logical) == ContentTypes.CG) {
-        val name = resourceName(logical, info.files.single().delta)
-        val title = amr.resources.storyIds(info).singleOrNull()?.let { amr.resources.titles[it] }
-        return if (title != null && !name.contains(title)) "$title · $name" else name
+    val logical = info.file.logical
+    when (ContentTypes.classify(logical).takeIf { logical != null }) {
+        ContentTypes.CG -> {
+            val name = info.parts.singleOrNull()?.let { partLabel(it, logical) } ?: resourceName(logical!!, info.file.delta)
+            val title = amr.resources.storyIds(info).singleOrNull()?.let { amr.resources.titles[it] }
+            return if (title != null && !name.contains(title)) "$title · $name" else name
+        }
+        ContentTypes.STORY -> return resourceName(logical!!)
     }
-    if (logical != null && ContentTypes.classify(logical) == ContentTypes.STORY) return resourceName(logical)
     val names = info.characters.take(2).mapNotNull { amr.operator(it) }.map { operatorName(it) }
     if (names.isNotEmpty()) return names.joinToString(listSeparator()) + if (info.characters.size > names.size) "…" else ""
-    val file = info.files.singleOrNull() ?: return info.name
-    return resourceName(file.logical ?: file.origin).ifEmpty { info.name }
+    return resourceName(logical ?: info.file.origin).ifEmpty { info.name }
 }
 
-/** What sets a mod apart from others of its type: the outfit of an animated artwork, the language of a voice bundle. */
+/** What sets a version apart from others of its type: the outfit of artwork or a model, the language of a voice bundle. */
 @Composable
 fun modVariant(info: ModInfo): String {
     val amr = LocalAmr.current
-    val file = info.files.singleOrNull() ?: return ""
-    ContentTypes.voiceFolder(file.logical)?.let { folder ->
-        // An outfit's own voice set is named after the outfit; the default one is just its language.
-        val outfit = amr.skin(resourceStem(file.logical.orEmpty()))?.takeUnless { it.isDefault }?.name?.takeIf(String::isNotEmpty)
-        return listOfNotNull(outfit, stringResource(voiceLabel(folder))).joinToString(" ")
-    }
+    ContentTypes.voiceFolder(info.file.logical)?.let { return voiceName(info.file.logical.orEmpty()) }
     return info.skins.mapNotNull { amr.skin(it)?.name?.takeIf(String::isNotEmpty) }.joinToString(listSeparator())
 }
 
-/** "Outfits · Coral Coast": a mod's types and what sets it apart. */
+/** A voice bundle by its language; an outfit's own voice set is named after the outfit too. */
 @Composable
-fun modKind(info: ModInfo): String {
-    val types = info.tags.take(3).map {
-        if (it == ContentTypes.HOME && info.files.singleOrNull()?.logical?.startsWith("arts/ui/hometheme/") == true) {
-            stringResource(R.string.resource_theme)
-        } else stringResource(ContentTypes.label(it))
-    }.joinToString(listSeparator())
-    return listOf(types, modVariant(info)).filter { it.isNotEmpty() }.joinToString(" · ")
+fun voiceName(logical: String): String {
+    val outfit = LocalAmr.current.skin(resourceStem(logical))?.takeUnless { it.isDefault }?.name?.takeIf(String::isNotEmpty)
+    return listOfNotNull(outfit, stringResource(voiceLabel(ContentTypes.voiceFolder(logical).orEmpty()))).joinToString(" ")
 }
 
-/** The name an import goes by: the one its mods were given, or the most used of several. */
+/** "Outfits · Coral Coast · Battle model": a version's type, what sets it apart, and the parts it is for. */
+@Composable
+fun modKind(info: ModInfo): String {
+    val type = info.tags.firstOrNull()?.let {
+        if (it == ContentTypes.HOME && info.file.logical?.startsWith("arts/ui/hometheme/") == true) stringResource(R.string.resource_theme)
+        else stringResource(ContentTypes.label(it))
+    }.orEmpty()
+    return listOf(type, modVariant(info), modParts(info)).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
+}
+
+/** "Amiya · Outfits · Battle model": a version in one line of a list that shows no more of it. */
+@Composable
+fun modLine(info: ModInfo): String = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() }.joinToString(" · ")
+
+/** The parts a version of an operator's looks is for; a picture and a portrait are named by [modSubject]. */
+@Composable
+fun modParts(info: ModInfo): String {
+    if (info.tags.firstOrNull() in listOf(ContentTypes.CG, ContentTypes.STORY)) return ""
+    return info.parts.map { partLabel(it, info.file.logical) }.distinct().joinToString(listSeparator())
+}
+
+/** @param logical the bundle the part is in, where a picture's folder says what it is. */
+@Composable
+fun partLabel(key: String, logical: String? = null): String {
+    val id = key.substringAfter(':')
+    return when (key.substringBefore(':')) {
+        WHOLE_FILE -> when {
+            ContentTypes.voiceFolder(logical) != null -> voiceName(logical.orEmpty())
+            hasParts(logical) -> stringResource(R.string.parts_file)
+            else -> resourceName(logical.orEmpty())
+        }
+        BundleParts.BATTLE -> stringResource(R.string.parts_battle)
+        BundleParts.BASE -> stringResource(R.string.parts_base)
+        BundleParts.DYNAMIC -> stringResource(R.string.content_dynamic)
+        BundleParts.STORY -> resourceName("avg/characters/$id.ab")
+        BundleParts.CG -> resourceName((logical?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() } ?: "avg/images") + "/$id.ab")
+        else -> {
+            val stage = when (id.substringAfterLast('_')) {
+                "1" -> R.string.viewer_stage_default
+                "1+" -> R.string.viewer_stage_elite1
+                "2" -> R.string.viewer_stage_elite2
+                else -> null
+            }
+            listOfNotNull(stage?.let { stringResource(it) }, stringResource(R.string.parts_art)).joinToString(" · ")
+        }
+    }
+}
+
+/** The name an import goes by: the one its versions were given, or the most used of several. */
 @Composable
 fun batchTitle(batch: ImportBatch): String = when (batch.names.size) {
     1 -> batch.names.first()

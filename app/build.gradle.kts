@@ -179,6 +179,7 @@ tasks.withType<Test>().configureEach {
     // ./gradlew :app:testDebugUnitTest -Pamr.bundles=<folder with Arknights bundles>
     providers.gradleProperty("amr.bundles").orNull?.let { systemProperty("amr.bundles", it) }
     providers.gradleProperty("amr.android").orNull?.let { systemProperty("amr.android", it) }
+    providers.gradleProperty("amr.cuts").orNull?.let { systemProperty("amr.cuts", it) }
     maxHeapSize = "2g"
 }
 

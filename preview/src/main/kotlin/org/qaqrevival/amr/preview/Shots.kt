@@ -200,57 +200,36 @@ object Shots {
     private val previewSwipe = PreviewSwipeSample()
     private val tabsFollowSample = TabsFollowSample()
 
-    private fun conflictSample(controller: FakeController) {
-        val paths = listOf("skinpack/char_103_angel.ab", "skinpack/char_103_angel.ab", "chararts/char_103_angel.ab")
-        val ids = listOf("conflict-old", "conflict-new", "conflict-unrelated")
-        val names = listOf("整合包", "新的皮肤 MOD", "原皮 MOD")
-        controller.settings.value = controller.settings.value.copy(onlineImages = false)
-        controller.mods.value = paths.mapIndexed { i, path ->
-            org.qaqrevival.amr.library.LibraryMod(
-                org.qaqrevival.amr.library.ModInfo(ids[i], names[i], characters = listOf("char_103_angel"),
-                    tags = listOf(if (i == 2) "original" else "skin"),
-                    importedAt = 1797699048438,
-                    files = listOf(org.qaqrevival.amr.library.ModFile(path, logical = path, size = 2_000_000, sha1 = ids[i]))),
-                org.qaqrevival.amr.library.ModState(enabled = true, priority = i + 1),
-            )
-        }
-        controller.applied.value = SampleData.applied(controller.mods.value)
-        controller.picked.value = controller.applied.value.bundles.values.map { record ->
-            org.qaqrevival.amr.viewer.ViewerFile(record.logical, record.physical, "skin", record.outputSize) { ByteArray(0) }
-        }
-    }
-
-    /** Skadi the Corrupting Heart with two packs for her default look, one for her outfits and animated artwork. */
+    /** Skadi the Corrupting Heart: a pack for each part of her default look and one redraw, her outfit's model, and animated artwork. */
     private fun partsSample(c: FakeController) {
         val id = "char_1012_skadi2"
-        val files = listOf("chararts/$id.ab", "chararts/$id.ab", "skinpack/$id.ab", "arts/dynchars/${id}_boc#4.ab")
-        val names = listOf("制冰机合集", "斯卡蒂 · 立绘重绘", "制冰机合集", "升华 · 动态效果")
-        val states = listOf(
-            org.qaqrevival.amr.library.ModState(enabled = true, priority = 1),
-            org.qaqrevival.amr.library.ModState(),
-            org.qaqrevival.amr.library.ModState(enabled = true, priority = 2, parts = setOf("battle:${id}_boc#4")),
-            org.qaqrevival.amr.library.ModState(),
+        val files = listOf(
+            Triple("制冰机合集", "chararts/$id.ab", "art:${id}_1"), Triple("制冰机合集", "chararts/$id.ab", "art:${id}_2"),
+            Triple("制冰机合集", "chararts/$id.ab", "battle:$id"), Triple("制冰机合集", "chararts/$id.ab", "base:$id"),
+            Triple("斯卡蒂 · 立绘重绘", "chararts/$id.ab", "art:${id}_2"), Triple("制冰机合集", "skinpack/$id.ab", "battle:${id}_boc#4"),
+            Triple("升华 · 动态效果", "arts/dynchars/${id}_boc#4.ab", "dynamic:${id}_boc#4"),
         )
-        c.mods.value = files.mapIndexed { i, logical ->
-            val file = org.qaqrevival.amr.library.ModFile(logical, logical, size = 7_000_000, sha1 = "parts-$i")
+        c.mods.value = files.mapIndexed { i, (name, logical, part) ->
             val sample = c.mods.value[i]
-            org.qaqrevival.amr.library.LibraryMod(
-                sample.info.copy(name = names[i], files = listOf(file), characters = listOf(id), skins = emptyList(),
-                    tags = org.qaqrevival.amr.library.ContentTypes.of(listOf(file)), warnings = emptyList(), description = ""),
-                states[i],
+            sample.copy(
+                info = sample.info.copy(
+                    name = name, file = org.qaqrevival.amr.library.ModFile(logical.substringAfterLast('/'), logical, size = 7_000_000, sha1 = "parts-$i", delta = listOf(1, 2, 3)),
+                    parts = listOf(part), cut = i < 6, characters = listOf(id), skins = emptyList(), batch = "parts-$name",
+                    tags = listOf(org.qaqrevival.amr.library.ContentTypes.classify(logical)), warnings = emptyList(), description = "",
+                ),
+                inUse = i in listOf(0, 1, 2, 5),
             )
         }
         c.settings.value = c.settings.value.copy(onlineImages = false)
         c.applied.value = SampleData.applied(c.mods.value)
     }
 
-    /** [partsSample] with both packs for the default look switched on whole: every part of it is contested. */
-    private fun partsConflict(c: FakeController) {
+    /** [partsSample] with a version that is for two parts at once, as they share what it changes. */
+    private fun linkedSample(c: FakeController) {
         partsSample(c)
         c.mods.value = c.mods.value.mapIndexed { i, mod ->
-            if (i == 1) mod.copy(state = org.qaqrevival.amr.library.ModState(enabled = true, priority = 5)) else mod
+            if (i == 2) mod.copy(info = mod.info.copy(parts = listOf("base:char_1012_skadi2", "battle:char_1012_skadi2"))) else mod
         }
-        c.applied.value = SampleData.applied(c.mods.value)
     }
 
     private fun angelSample(controller: FakeController, dynamic: Boolean) {
@@ -261,24 +240,13 @@ object Shots {
             org.qaqrevival.amr.library.ModInfo(
                 id, "寻翼之歌", characters = listOf("char_1041_angel2"), skins = listOf("char_1041_angel2@iteration#6"),
                 tags = listOf(if (dynamic) "dynamic" else "skin"),
-                files = listOf(org.qaqrevival.amr.library.ModFile(logical, logical = logical)),
+                file = org.qaqrevival.amr.library.ModFile(logical.substringAfterLast('/'), logical = logical),
+                parts = listOf((if (dynamic) "dynamic" else "art") + ":char_1041_angel2_iteration#6"),
             ),
-            org.qaqrevival.amr.library.ModState(),
         )
     }
 
     private val shots = listOf(
-        Shot("conflict-operator", routes = listOf(Route.Operator("char_103_angel")), prepare = ::conflictSample),
-        Shot("conflict-mod", routes = listOf(Route.Mod("conflict-new")), prepare = ::conflictSample),
-        Shot("conflict-overridden", routes = listOf(Route.Mod("conflict-old")), prepare = ::conflictSample),
-        Shot("enabled-mods-sheet", routes = listOf(Route.Viewer("picked")), prepare = ::conflictSample) { settle(400) },
-        Shot("conflict-result", routes = listOf(Route.Operator("char_103_angel")), prepare = ::conflictSample) {
-            controller.results.emit(org.qaqrevival.amr.work.OperationResult("应用 MOD", "替换 1 个文件，1 处冲突", true,
-                details = listOf("skinpack/char_103_angel.ab"), conflictFiles = listOf("skinpack/char_103_angel.ab")))
-            settle(300)
-            snap("conflict-snackbar")
-            tap(365, 858)
-        },
         Shot("preview-tab-follow", content = { tabsFollowSample.Content(it) }) {
             scroll(220)
             snap("preview-tab-follow-start")
@@ -376,24 +344,12 @@ object Shots {
             tap(128, 70)
         },
         Shot("stories", tab = MainTab.OPERATORS) { tap(70, 76); tap(120, 208) },
-        Shot("story-mixed", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }),
-        Shot("story-rogue", routes = listOf(Route.Story("rogue_6")), prepare = { it.setByPart(false) }),
+        Shot("story-rogue", routes = listOf(Route.Story("rogue_6"))),
         Shot("story-links", pick = { c -> listOf(Route.Mod(c.mods.value.first { "char_1013_chen2" in it.info.characters && "story" in it.info.tags }.id)) }),
         Shot("story-expanded", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "kalts-story" }.id)) }) {
             snap("story-folded")
             tap(180, 798)
             scroll(510)
-        },
-        Shot("story-confirm", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) {
-            val before = controller.mods.value
-            tap(360, 445)
-            check(controller.mods.value == before)
-            snap("story-confirm-dialog")
-            tap(90, 827)
-            check(controller.mods.value == before)
-            tap(360, 445)
-            tap(300, 827)
-            check(controller.mods.value.any { it.enabled && "char_1013_chen2" in it.info.characters && "story" in it.info.tags })
         },
         Shot("story-single", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "rogue" }.id)) }) {
             tap(180, 498)
@@ -457,10 +413,9 @@ object Shots {
         },
         Shot("professions-menu", tab = MainTab.OPERATORS) { tap(350, 130) },
         Shot("operators-filter-edge", tab = MainTab.OPERATORS) { swipe(245, 130, 40, 130) },
-        Shot("subject-stacked", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },
+        Shot("subject-npc", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },
         Shot("operators-all", tab = MainTab.OPERATORS) { tap(128, 191) },
         Shot("operators-empty", Scenario.EMPTY, tab = MainTab.OPERATORS),
-        Shot("operator", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }),
         Shot("parts-operator", routes = listOf(Route.Operator("char_002_amiya"))) { settle(1500) },
         Shot("parts-list", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) { settle(2500) },
         // An operator without a single mod still lists what the game has, as what is left to do.
@@ -476,31 +431,11 @@ object Shots {
         // A portrait with a single expression is one picture, and is shown as that.
         Shot("parts-portrait-single", routes = listOf(Route.Part("avg/characters/avg_npc_005.ab", "story:avg_npc_005"))) { settle(3000) },
         Shot("parts-original", routes = listOf(Route.Part("skinpack/char_1014_nearl2.ab", "battle:char_1014_nearl2_epoque#17"))) { settle(3000) },
-        Shot("parts-conflict", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsConflict) {
-            settle(2500)
-            snap("parts-conflict-list")
-            tap(362, 361)
-            settle(1500)
-            snap("parts-conflict-sheet")
-            // Keeps the older pack for the first part only and saves: that part alone changes hands.
-            tap(350, 274)
-            tap(379, 132)
-            settle(800)
-            val id = "char_1012_skadi2"
-            val list = controller.mods.value
-            check(list[0].state.parts == setOf("art:${id}_1")) { "${list[0].state}" }
-            check(list[1].state.parts == setOf("art:${id}_2", "battle:$id", "base:$id")) { "${list[1].state}" }
-        },
-        Shot("parts-conflict-page", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "battle:char_1012_skadi2")), prepare = ::partsConflict) {
+        // Two parts that share what a version changes say so, and change hands together.
+        Shot("parts-linked", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "battle:char_1012_skadi2")), prepare = ::linkedSample) {
             settle(3000)
-        },
-        Shot("parts-toggle", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) {
-            settle(1500)
-            tap(360, 116)
-            check(!controller.settings.value.byPart)
-            snap("parts-toggle-whole")
-            tap(360, 116)
-            check(controller.settings.value.byPart)
+            snap("parts-linked-top")
+            scroll(700)
         },
         Shot("parts-art", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "art:char_1012_skadi2_2")), prepare = ::partsSample) {
             settle(3000)
@@ -558,7 +493,7 @@ object Shots {
             scroll(430)
             settle(1500)
         },
-        Shot("operator-scrolled", routes = listOf(Route.Operator("char_103_angel")), prepare = { it.setByPart(false) }) { scroll(300) },
+        Shot("operator-scrolled", routes = listOf(Route.Operator("char_103_angel"))) { settle(1000); scroll(300) },
         Shot("mods", tab = MainTab.MODS),
         Shot("mods-scrolled", tab = MainTab.MODS) { scroll(900) },
         Shot("mods-empty", Scenario.EMPTY, tab = MainTab.MODS),
@@ -570,35 +505,10 @@ object Shots {
         Shot("import-chooser", tab = MainTab.MODS) { tap(325, 26) },
         Shot("mod", routes = listOf(Route.Mod("mod000"))),
         Shot("mod-scrolled", routes = listOf(Route.Mod("mod000"))) { scroll(520) },
-        Shot("mod-warning", routes = listOf(Route.Mod("mod037"))),
-        Shot("mod-unresolved", routes = listOf(Route.Mod("mod038"))),
+        Shot("mod-warning", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.batch == "pc" }.id)) }),
+        Shot("mod-unresolved", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.unresolved }.id)) }),
         Shot("mod-deleted", routes = listOf(Route.Mod("gone"))),
         Shot("mod-delete-dialog", routes = listOf(Route.Mod("mod000"))) { tap(386, 26) },
-        Shot("operator-mod-menu", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) { hold(142, 425) },
-        Shot("story-mod-menu", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) { hold(160, 435) },
-        Shot("preview-edit-save", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) {
-            val old = controller.mods.value.first { it.id == "mod000" }
-            hold(142, 425)
-            tap(135, 797)
-            tap(348, 525)
-            snap("preview-edit-added")
-            swipe(350, 700, 40, 700)
-            snap("preview-edit-last")
-            tap(50, 585)
-            snap("preview-edit-cover")
-            swipe(350, 700, 40, 700)
-            tap(360, 585)
-            snap("preview-edit-removed")
-            tap(379, 292)
-            val saved = controller.mods.value.first { it.id == old.id }
-            check(saved.state == old.state && saved.info.previews.size == 2 && saved.info.previews.first() != old.info.previews.first())
-        },
-        Shot("story-delete-confirm", routes = listOf(Route.Story("act12side")), prepare = { it.setByPart(false) }) {
-            val before = controller.mods.value
-            hold(160, 435)
-            tap(150, 846)
-            check(controller.mods.value == before)
-        },
         Shot("preview-fullscreen-nav", pick = { c -> listOf(Route.Mod(c.mods.value.first { it.info.previews.size > 1 }.id)) }) {
             tap(165, 227)
             settle(420)
@@ -614,7 +524,6 @@ object Shots {
         Shot("tab-switch") { tap(258, 850) },
         Shot("open-mod", tab = MainTab.MODS) { tap(200, 321) },
         Shot("open-mod-back", tab = MainTab.MODS) { tap(200, 321); back() },
-        Shot("open-operator-mod-operator", routes = listOf(Route.Operator("char_002_amiya")), prepare = { it.setByPart(false) }) { tap(200, 514); tap(200, 754) },
         Shot("back-from-tab", tab = MainTab.MODS) { back() },
         Shot("back-from-home") { back() },
         Shot("back-twice-from-mod", tab = MainTab.OPERATORS, routes = listOf(Route.Operator("char_002_amiya"), Route.Mod("mod000"))) { back(); back() },
@@ -643,6 +552,14 @@ object Shots {
         Shot("import-progress-hidden", prepare = { it.progress.value = OperationProgress("导入 MOD", "skinpack/char_002_amiya.ab", 128, 2140, detailed = true) }) { tap(205, 840) },
         Shot("import-names", prepare = { it.importFound(SampleData.found.map { f -> f.path }) }),
         Shot("imports", routes = listOf(Route.Imports)),
+        Shot("home-upgrade-stopped", prepare = { it.upgradeStopped.value = "可用空间不足" }),
+        Shot("question-usable", prepare = { it.askUsable(6) }) { tap(325, 26) },
+        Shot("settings-library-backup", tab = MainTab.SETTINGS) {
+            scroll(700)
+            tap(180, 520)
+            snap("settings-library-backup-dialog")
+            tap(290, 836)
+        },
         Shot("home-pending", prepare = { it.makeRedundant(6) }),
         Shot("question-redundant", prepare = { it.makeRedundant(6) }) { tap(325, 26) },
         Shot("question-absent", prepare = { it.makeAbsent(2) }) { tap(325, 26) },
@@ -662,26 +579,17 @@ object Shots {
         Shot("viewer-game", routes = listOf(Route.Viewer("game:char_002_amiya"))) { settle(2500) },
         Shot("viewer-picked", routes = listOf(Route.Viewer("picked"))),
         Shot("viewer-mod-indicators", routes = listOf(Route.Viewer("picked")), prepare = { controller ->
-            val ids = controller.mods.value.take(2).map { it.id }
-            controller.mods.value = controller.mods.value.map { if (it.id in ids) it.copy(state = it.state.copy(enabled = true)) else it }
             val record = controller.applied.value.bundles.values.first()
-            val modified = "skinpack/modded.ab"
-            val conflict = "arts/dynchars/conflict.ab"
-            controller.applied.value = controller.applied.value.copy(bundles = mapOf(
-                modified to record.copy(logical = modified, physical = "modded.ab", outputSize = 8, layers = listOf("${ids[0]}:a")),
-                conflict to record.copy(logical = conflict, physical = "conflict.ab", outputSize = 8, layers = ids.map { "$it:b" }),
-            ))
-            controller.picked.value = listOf("original.ab" to "original", "modded.ab" to "skin", "conflict.ab" to "dynamic").map { (name, type) ->
+            controller.picked.value = listOf(record.logical to "skin", "original.ab" to "original").map { (name, type) ->
                 org.qaqrevival.amr.viewer.ViewerFile(name, name, type, 8) { ByteArray(0) }
             }
         }) {
             settle(400)
-            back()
-            snap("viewer-mod-indicators-header")
             tap(125, 114)
         },
         Shot("modded-long-list", routes = listOf(Route.Viewer("picked")), prepare = { controller ->
-            controller.mods.value = controller.mods.value.map { it.copy(state = it.state.copy(enabled = true)) }
+            val chosen = org.qaqrevival.amr.library.choose(controller.mods.value, controller.mods.value.map { it.id })
+            controller.mods.value = controller.mods.value.map { it.copy(inUse = it.id in chosen) }
             controller.applied.value = SampleData.applied(controller.mods.value)
             controller.picked.value = controller.applied.value.bundles.values.take(8).map { record ->
                 org.qaqrevival.amr.viewer.ViewerFile(record.logical, record.physical, "other", record.outputSize) { ByteArray(0) }

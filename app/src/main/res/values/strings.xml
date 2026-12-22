@@ -21,8 +21,6 @@
     <string name="action_ok">OK</string>
     <string name="action_clear">Clear</string>
     <string name="action_delete">Delete</string>
-    <string name="action_enable">Enable</string>
-    <string name="action_disable">Disable</string>
     <string name="action_favorite">Favorite</string>
     <string name="action_got_it">Got it</string>
     <string name="action_hide">Hide</string>
@@ -33,6 +31,7 @@
     <string name="action_refresh">Refresh</string>
     <string name="action_rename">Rename</string>
     <string name="action_repair_now">Repair now</string>
+    <string name="action_retry">Try again</string>
     <string name="action_restore">Restore</string>
     <string name="action_select_all">All</string>
     <string name="tag_attention">Attention</string>
@@ -49,8 +48,8 @@
     <string name="version_with_code">%1$s (%2$d)</string>
     <string name="filter_all">All</string>
     <string name="filter_with_mods">With mods</string>
-    <string name="filter_enabled">Enabled</string>
-    <string name="filter_disabled">Disabled</string>
+    <string name="filter_enabled">In use</string>
+    <string name="filter_disabled">Not in use</string>
     <string name="filter_favorites">Favorites</string>
     <string name="filter_hidden">Hidden</string>
     <string name="filter_issues">Needs attention</string>
@@ -169,36 +168,35 @@
     <string name="group_count">%1$s (%2$d)</string>
     <string name="operator_mods_empty">No mods</string>
     <string name="operator_mods_empty_hint">Mods are placed here by the operator code names inside their bundles</string>
-    <string name="mods_subtitle">%1$d · %2$d enabled</string>
+    <string name="mods_subtitle">%1$d versions · %2$d in use</string>
     <string name="mods_search_hint">Name, author or operator</string>
     <string name="mods_empty">No mods yet</string>
     <string name="mods_empty_filtered">No matching mods</string>
     <string name="mods_empty_hint">Tap + to import archives or .ab files, or share them to AMR from QQ or a file manager</string>
-    <string name="mods_delete_message">Enabled mods are first removed from the game, then deleted from the library. This cannot be undone.</string>
-    <string name="mod_deleted">This mod was deleted</string>
+    <string name="mods_delete_message">Those in use are replaced by the game\'s own files first, then deleted from the library. This cannot be undone.</string>
+    <string name="mod_deleted">This version was deleted</string>
     <string name="mod_status_active">In effect in the game</string>
     <string name="mod_status_pending">Waiting to be written to the game</string>
     <string name="mod_status_broken">Reverted by a game update; use Repair on the home page</string>
-    <string name="mod_status_unresolved">No matching game file, cannot be enabled</string>
-    <string name="mod_status_absent">The game in its current version has no such file, so this mod cannot take effect</string>
-    <string name="mod_status_off">Replaces game files when on, stacked with other mods on the same bundle</string>
-    <string name="mod_priority">Make top priority</string>
-    <string name="mod_priority_summary">Wins when several mods change the same object</string>
+    <string name="mod_status_unresolved">No matching game file, cannot be used</string>
+    <string name="mod_status_absent">The game in its current version has no such file, so this cannot take effect</string>
+    <string name="mod_status_off">Takes the place of what the game has there once used</string>
     <string name="mod_info">Details</string>
     <string name="mod_author">Author</string>
     <string name="mod_source">Source</string>
     <string name="mod_imported">Imported</string>
     <string name="mod_size">Size</string>
     <string name="mod_type">Type</string>
-    <string name="mod_files">Files (%1$d)</string>
-    <string name="mod_file_delta">Changes %1$d objects (%2$d new)</string>
-    <string name="mod_file_delta_unknown">Compared when first enabled</string>
+    <string name="mod_file">File</string>
+    <string name="mod_file_delta">Changes %1$d objects</string>
+    <string name="mod_file_delta_unknown">Compared when first used</string>
     <string name="mod_file_active">Active</string>
     <string name="mod_file_inactive">Not active</string>
+    <string name="mod_file_cut">This part only</string>
     <string name="mod_description">Notes</string>
     <string name="mod_name">Name</string>
     <string name="mod_delete_title">Delete “%1$s”?</string>
-    <string name="mod_delete_enabled">The files this mod replaced are restored first, then it is deleted.</string>
+    <string name="mod_delete_enabled">The game\'s own file is put back first, then this is deleted. This cannot be undone.</string>
     <string name="mod_delete_disabled">Deletes it from the library. This cannot be undone.</string>
     <string name="warning_platform">%1$s is a %2$s bundle and may not display correctly on a phone</string>
     <string name="warning_unresolved">%1$s does not match any game file</string>
@@ -216,7 +214,7 @@
     <string name="settings_game">Game</string>
     <string name="settings_server">Server</string>
     <string name="settings_stop_game">Close the game before replacing files</string>
-    <string name="settings_restore_all_summary">Turn every mod off and put the originals back</string>
+    <string name="settings_restore_all_summary">Put the game\'s own files back everywhere</string>
     <string name="settings_updates">Updates and repair</string>
     <string name="settings_background_check">Check for game updates in the background</string>
     <string name="settings_background_check_summary">Shizuku has to keep running</string>
@@ -241,6 +239,15 @@
     <string name="settings_catalog_fallback">Fallback · %1$d operators · %2$d stories · %3$s</string>
     <string name="settings_backups">Original file backups</string>
     <string name="settings_backups_summary">Clear backups of old game versions</string>
+    <string name="library_backup">Old mod library</string>
+    <string name="library_backup_summary">The original files from before mods were split into parts</string>
+    <string name="library_backup_message">Takes %1$s. Restore it to go back to an older AMR, or delete it to free the space; the old library cannot be restored after that.</string>
+    <string name="library_backup_restore">Restore</string>
+    <string name="library_backup_delete">Delete</string>
+    <string name="library_backup_restore_title">Restore the old mod library?</string>
+    <string name="library_backup_restore_message">The library goes back to how it was and AMR closes, ready for the older version. Opening this version again converts it once more.</string>
+    <string name="library_backup_delete_title">Delete the old mod library?</string>
+    <string name="library_backup_delete_message">Frees %1$s. The old library cannot be restored after that; the mods you have now are not affected.</string>
     <string name="settings_scan_folders">Scan folders</string>
     <string name="settings_add_folder">Add folder</string>
     <string name="settings_add_folder_summary">Relative to internal storage, e.g. Download/Mods</string>
@@ -251,11 +258,11 @@
     <string name="backups_clear_title">Clear old backups?</string>
     <string name="backups_clear_message">Keeps the originals in use and deletes backups from older game versions.</string>
     <string name="restore_all_title">Restore all game files?</string>
-    <string name="restore_all_message">Every mod is turned off and the game files go back to the originals. The mods stay in the library.</string>
+    <string name="restore_all_message">Every part goes back to the game\'s own. The mods stay in the library.</string>
     <string name="applied_title">Replaced files</string>
     <string name="applied_subtitle">Resources %1$s</string>
     <string name="applied_empty">Nothing has been replaced</string>
-    <string name="applied_empty_hint">Each replaced bundle is listed here once mods are enabled</string>
+    <string name="applied_empty_hint">Each replaced bundle is listed here once a mod is used</string>
     <string name="applied_deleted_mod">Deleted mod</string>
     <string name="applied_sizes">%1$s → %2$s · based on %3$s</string>
     <string name="applied_original_in_apk"> · original is inside the APK</string>
@@ -290,7 +297,6 @@
     <string name="logs_failed">Log operation failed. %1$s</string>
     <string name="logs_disabled">Disable</string>
     <string name="logs_enabled">Enable</string>
-    <string name="logs_priority">Prioritize</string>
     <string name="logs_skipped">Skipped</string>
     <string name="logs_restored">Restored</string>
     <string name="logs_written">Written</string>
@@ -302,6 +308,7 @@
     <string name="log_catalog_failed">Could not sync game resources</string>
     <string name="log_app_update_failed">Checking for updates failed: %1$s</string>
     <string name="log_backups_cleared">Cleared %1$s of backups</string>
+    <string name="log_library_backup_deleted">Deleted the old mod library, %1$s</string>
     <string name="about_title">About</string>
     <string name="about_version">Version</string>
     <string name="about_commit">Commit</string>
@@ -315,20 +322,26 @@
     <string name="op_delete">Delete mods</string>
     <string name="op_import">Import mods</string>
     <string name="op_upgrade">Updating the mod library</string>
+    <string name="op_restore_library">Restoring the old mod library</string>
+    <string name="upgrade_unfinished">The mod library is not converted yet</string>
+    <string name="upgrade_stopped">The mod library is not converted yet: %1$s</string>
+    <string name="upgrade_space">Converting needs %1$s of free space and %2$s is left. Make room and try again; what is done is kept.</string>
     <string name="held_title">Skipped the game\'s own files</string>
     <string name="held_no">Leave out</string>
     <string name="held_yes">Import anyway</string>
-    <string name="redundant_title">Mods that change nothing</string>
+    <string name="usable_title">Import finished</string>
+    <string name="usable_yes">Use all</string>
+    <string name="usable_no">Not now</string>
+    <string name="redundant_title">Versions that change nothing</string>
     <string name="absent_title">Files the game does not have</string>
     <string name="action_keep">Keep</string>
     <string name="list_more">and %1$d more</string>
     <string name="action_pending">Something needs your answer</string>
-    <string name="upgrade_done_log">Library updated: %1$d more mods, one per bundle</string>
     <string name="action_hide_progress">Hide</string>
     <string name="progress_hide_hint">You can put this away: progress stays in the notification and at the top of the home page.</string>
     <string name="action_show_progress">Show progress</string>
     <string name="home_shortcuts">Shortcuts</string>
-    <string name="home_stat_total">Mods</string>
+    <string name="home_stat_total">Versions</string>
     <string name="op_scan">Scan</string>
     <string name="op_launch">Launch game</string>
     <string name="result_failed">Failed</string>
@@ -348,11 +361,8 @@
     <string name="sync_step_check_lists">Updating resource lists</string>
     <string name="sync_check_lists">Resource lists</string>
     <string name="sync_check_lists_failed">Updating the resource lists failed</string>
-    <string name="sync_backup_missing">The backup of the original file is missing; repair the resources in the game, then enable again</string>
+    <string name="sync_backup_missing">The backup of the original file is missing; repair the resources in the game, then choose again</string>
     <string name="sync_original_missing">Original file %1$s not found</string>
-    <string name="sync_whole_file">Whole-file replacement, only “%1$s” applies</string>
-    <string name="sync_conflict">%1$s is changed by %2$s; using %3$s</string>
-    <string name="sync_object">object %1$s</string>
     <string name="extract_not_archive">Not a supported archive</string>
     <string name="extract_too_many_files">The archive contains too many files</string>
     <string name="extract_too_large">The archive is too large when extracted</string>
@@ -399,7 +409,7 @@
     <string name="home_access_action">Set up access</string>
     <string name="home_not_installed_hint">This client is not installed. Pick another one in Settings.</string>
     <string name="home_versions">Client %1$s · resources %2$s</string>
-    <string name="home_stat_enabled">Mods on</string>
+    <string name="home_stat_enabled">In use</string>
     <string name="home_stat_replaced">Files replaced</string>
     <string name="operators_show_all">Show all operators</string>
     <string name="settings_library">Mod library</string>
@@ -415,16 +425,16 @@
     <string name="scan_folders_hint">Scan looks in these folders of internal storage, three levels deep, for zip, 7z, rar and .ab files.</string>
     <string name="scan_folders_empty">No folder to scan</string>
     <plurals name="upgrade_done">
-        <item quantity="one">Split into %1$d more mod</item>
-        <item quantity="other">Split into %1$d more mods</item>
+        <item quantity="one">Sorted by part: %1$d version</item>
+        <item quantity="other">Sorted by part: %1$d versions</item>
     </plurals>
     <plurals name="deleted_mods">
-        <item quantity="one">Deleted %1$d mod</item>
-        <item quantity="other">Deleted %1$d mods</item>
+        <item quantity="one">Deleted %1$d version</item>
+        <item quantity="other">Deleted %1$d versions</item>
     </plurals>
     <plurals name="home_affected">
-        <item quantity="one">%1$d enabled mod needs to be applied again</item>
-        <item quantity="other">%1$d enabled mods need to be applied again</item>
+        <item quantity="one">%1$d version in use needs to be applied again</item>
+        <item quantity="other">%1$d versions in use need to be applied again</item>
     </plurals>
     <plurals name="home_overwritten">
         <item quantity="one">%1$d replaced file was reverted by the game</item>
@@ -438,13 +448,17 @@
         <item quantity="one">%1$d file is byte for byte what the game already has, so importing it would change nothing. Import it anyway?</item>
         <item quantity="other">%1$d files are byte for byte what the game already has, so importing them would change nothing. Import them anyway?</item>
     </plurals>
+    <plurals name="usable_summary">
+        <item quantity="one">%1$d version was imported. Use it now? It takes the place of what its part has.</item>
+        <item quantity="other">%1$d versions were imported. Use them all? They take the place of what those parts have now.</item>
+    </plurals>
     <plurals name="absent_summary">
-        <item quantity="one">%1$d mod that is switched on is for a file the game in its current version no longer has, so it cannot take effect. Delete it?</item>
-        <item quantity="other">%1$d mods that are switched on are for files the game in its current version no longer has, so they cannot take effect. Delete them?</item>
+        <item quantity="one">%1$d version in use is for a file the game in its current version no longer has, so it cannot take effect. Delete it?</item>
+        <item quantity="other">%1$d versions in use are for files the game in its current version no longer has, so they cannot take effect. Delete them?</item>
     </plurals>
     <plurals name="redundant_summary">
-        <item quantity="one">%1$d mod that is switched on is the same as the game\'s own file. Keeping it has no effect. Delete it?</item>
-        <item quantity="other">%1$d mods that are switched on are the same as the game\'s own files. Keeping them has no effect. Delete them?</item>
+        <item quantity="one">%1$d version in use is the same as the game\'s own file. Keeping it has no effect. Delete it?</item>
+        <item quantity="other">%1$d versions in use are the same as the game\'s own files. Keeping them has no effect. Delete them?</item>
     </plurals>
     <plurals name="import_duplicates">
         <item quantity="one">%1$d already imported</item>
@@ -455,20 +469,16 @@
         <item quantity="other">%1$d failed</item>
     </plurals>
     <plurals name="import_imported">
-        <item quantity="one">Imported %1$d</item>
-        <item quantity="other">Imported %1$d</item>
+        <item quantity="one">Imported %1$d version</item>
+        <item quantity="other">Imported %1$d versions</item>
     </plurals>
     <plurals name="interval_hours">
         <item quantity="one">Every hour</item>
         <item quantity="other">Every %1$d hours</item>
     </plurals>
-    <plurals name="mod_file_stacked">
-        <item quantity="one">Stacked with %1$d other mod</item>
-        <item quantity="other">Stacked with %1$d other mods</item>
-    </plurals>
     <plurals name="mods_delete_title">
-        <item quantity="one">Delete %1$d mod?</item>
-        <item quantity="other">Delete %1$d mods?</item>
+        <item quantity="one">Delete %1$d version?</item>
+        <item quantity="other">Delete %1$d versions?</item>
     </plurals>
     <plurals name="scan_found">
         <item quantity="one">Found %1$d file</item>
@@ -477,10 +487,6 @@
     <plurals name="scan_import">
         <item quantity="one">Import %1$d</item>
         <item quantity="other">Import %1$d</item>
-    </plurals>
-    <plurals name="sync_conflicts">
-        <item quantity="one">%1$d conflict</item>
-        <item quantity="other">%1$d conflicts</item>
     </plurals>
     <plurals name="sync_skipped">
         <item quantity="one">%1$d skipped</item>
@@ -507,8 +513,8 @@
         <item quantity="other">Resources %1$s, %2$d files applied again</item>
     </plurals>
     <plurals name="operator_mods">
-        <item quantity="one">%1$d mod</item>
-        <item quantity="other">%1$d mods</item>
+        <item quantity="one">%1$d version</item>
+        <item quantity="other">%1$d versions</item>
     </plurals>
     <plurals name="mods_selected">
         <item quantity="one">%1$d selected</item>
@@ -552,6 +558,7 @@
     <string name="viewer_game_open">In-game files</string>
     <string name="viewer_game_open_summary">This operator\'s artwork, models, animation and voice as the game has them</string>
     <string name="viewer_story_open_summary">This story\'s pictures, backgrounds and portraits as the game has them now</string>
+    <string name="viewer_file_open_summary">This file as the game uses it now</string>
     <string name="viewer_open_files">Open bundle files</string>
     <string name="viewer_role_entrance">Entrance</string>
     <string name="viewer_role_portrait">Portrait</string>
@@ -615,42 +622,32 @@
     <string name="preview_add">Add images</string>
     <string name="preview_cover">Cover</string>
     <string name="preview_as_cover">Set cover</string>
-    <string name="parts_whole">Whole mod</string>
-    <string name="parts_by">By part</string>
-    <string name="parts_whole_on">Enable whole mod</string>
-    <string name="parts_count">%1$d parts selected</string>
-    <string name="parts_apply">Apply changes</string>
     <string name="parts_original">Game original</string>
-    <string name="parts_restore">Reset all</string>
+    <string name="parts_restore">Use original</string>
+    <string name="parts_restore_all">Reset all</string>
     <string name="parts_section">Parts</string>
     <string name="parts_in_use">In use</string>
+    <string name="parts_not_in_use">Not in use</string>
     <string name="parts_use">Use</string>
-    <string name="parts_current">Now: %1$s</string>
     <string name="parts_original_summary">As the game ships it</string>
     <string name="parts_original_missing">The game\'s own copy of this part could not be read</string>
     <string name="parts_linked_with">Shares assets with %1$s; they switch together</string>
+    <string name="parts_linked">These parts share assets and switch together</string>
     <string name="parts_none">No mods yet</string>
     <string name="resource_scene">Background %1$s</string>
     <string name="content_scene">Story backgrounds</string>
-    <string name="parts_conflict">Part conflicts</string>
-    <string name="parts_conflict_summary">Several mods are on for these parts. Keep one for each; the others give that part up.</string>
-    <string name="parts_conflict_count">%1$d parts have several mods on</string>
-    <string name="parts_conflict_hint">%1$d mods are on for this part, and the one switched on last shows. Keep one; the others give this part up.</string>
-    <string name="parts_keep">Keep this</string>
-    <string name="parts_resolve">Resolve</string>
-    <string name="parts_versions">%1$d options</string>
     <string name="parts_art">Artwork</string>
     <string name="parts_battle">Battle model</string>
     <string name="parts_base">Base model</string>
+    <string name="parts_file">Whole file</string>
     <string name="parts_incompatible">Incompatible game resources. This file was skipped.</string>
     <string name="parts_refresh">Mod file changed. Refresh it before selecting parts.</string>
-    <string name="parts_stale">This mod was switched just now. Choose again.</string>
     <string name="mod_edit_title">Edit mod</string>
     <string name="action_save">Save</string>
     <string name="tab_categories">Categories</string>
     <string name="category_operators">Operators</string>
     <string name="category_story">Stories</string>
-    <string name="stories_subtitle">%1$d stories · %2$d mods</string>
+    <string name="stories_subtitle">%1$d stories · %2$d versions</string>
     <string name="stories_all_subtitle">%1$d stories · %2$d with mods</string>
     <string name="stories_search">Search stories, characters, mods or files</string>
     <string name="story_main">Main story</string>
@@ -663,7 +660,7 @@
     <string name="story_expand">Show all %1$d stories</string>
     <string name="story_collapse">Show less</string>
     <string name="story_shared_title">Resources shared by %1$d stories</string>
-    <string name="story_shared_hint">These stories use shared resources. Enabling or disabling mods can affect all of them.</string>
+    <string name="story_shared_hint">These stories use the same resources, so switching versions changes all of them.</string>
     <string name="resource_theme">Home themes</string>
     <string name="resource_portrait">Operator portraits</string>
     <string name="resource_story_effect">Story effects</string>
@@ -687,30 +684,15 @@
     <string name="category_audio">Music &amp; sound</string>
     <string name="category_interface">Interface</string>
     <string name="category_other">Other</string>
-    <string name="subjects_subtitle">%1$d files · %2$d mods</string>
+    <string name="subjects_subtitle">%1$d files · %2$d versions</string>
     <string name="subjects_all_subtitle">%1$d files · %2$d with mods</string>
-    <string name="operators_category_subtitle">%1$d operators · %2$d mods</string>
+    <string name="operators_category_subtitle">%1$d operators · %2$d versions</string>
     <string name="subjects_search_empty">No matching subjects</string>
     <string name="subjects_search_hint">Search files</string>
     <string name="subjects_empty">No mods of this kind yet</string>
-    <string name="subject_filter_all">All</string>
-    <string name="subject_filter_enabled">On</string>
-    <string name="subject_filter_stacked">Conflicts</string>
-    <string name="subject_enabled">%1$d on</string>
-    <string name="subject_stacked">%1$d on at once</string>
-    <string name="subject_stacked_hint">%1$d mods are on for this file. They are laid over each other in order; if you want only one, switch the others off.</string>
-    <string name="subject_mods">Mods</string>
-    <string name="modded_title">Enabled mods</string>
-    <string name="modded_summary">Game file paths and details of the mods currently enabled for this character.</string>
-    <string name="modded_conflict_summary">These mods conflict. Choose which one to keep.</string>
-    <string name="mod_conflict_tag">Conflict</string>
-    <string name="mod_active">Enabled</string>
-    <string name="mod_inactive">Not enabled</string>
-    <string name="mod_status_overridden">Overridden by another mod</string>
-    <string name="modded_conflict">Mod conflict</string>
-    <string name="modded_conflict_notice">Mod conflict: %1$d mods change the same file</string>
-    <string name="modded_notice">Changed by %1$d mods in the game</string>
-    <string name="action_manage">Manage</string>
+    <string name="subject_enabled">%1$d in use</string>
+    <string name="modded_title">Versions in use</string>
+    <string name="modded_notice">%1$d mod versions in the game</string>
     <string name="resource_kind_summons">Summons</string>
     <string name="resource_kind_devices">Devices and traps</string>
     <string name="resource_kind_enemies">Enemies</string>
@@ -746,7 +728,7 @@
     <string name="quality_off">Remove in-game enhancement</string>
     <string name="quality_count">%1$s · %2$d enhanced pages</string>
     <string name="quality_explain">Rebuild %1$s using the original and enabled mods. Smooth edges and sharpen compatible pages, enlarging small textures up to 2× when safe. This uses extra storage and memory. You can undo it here.</string>
-    <string name="quality_restore">Rebuild %1$s without enhancement. Enabled mods stay in place.</string>
+    <string name="quality_restore">Rebuild %1$s without enhancement. Mods in use stay in place.</string>
     <string name="quality_unavailable">No compatible low-resolution textures could be enhanced in this bundle.</string>
     <string name="compare_textures">Compare textures</string>
     <string name="compare_choose">Choose a reference for %1$s</string>

@@ -19,7 +19,7 @@ class ModAssociationsTest {
 
     private fun portrait(key: String, name: String, stale: String) = ModInfo(
         key, key, characters = listOf(stale),
-        files = listOf(ModFile("$name.ab", logical = "avg/characters/$name.ab")),
+        file = ModFile("$name.ab", logical = "avg/characters/$name.ab"),
     )
 
     @Test
@@ -46,13 +46,13 @@ class ModAssociationsTest {
         val dir = createTempDirectory("amr-lookup").toFile()
         try {
             val library = ModLibrary(File(dir, "library"), File(dir, "state.json"))
-            val mod = ModInfo("later", "Later", files = listOf(ModFile("missing.ab", origin = "pack/avg_1013_spchen_1.ab")),
+            val mod = ModInfo("later", "Later", file = ModFile("missing.ab", origin = "pack/avg_1013_spchen_1.ab"),
                 warnings = listOf(ModWarning(ModWarning.UNRESOLVED)))
             val empty = GameIndex("v", null, emptyMap())
             library.configure(roster, fallback, empty)
-            library.save(mod)
-            library.save(portrait("other", "avg_1012_skadisp_1", chen.id))
-            library.setEnabled(mapOf("other" to true))
+            library.add(mod)
+            library.add(portrait("other", "avg_1012_skadisp_1", chen.id))
+            library.choose(listOf("other"))
             val other = library.get("other")
             val path = "avg/characters/avg_1013_spchen_1.ab"
             val next = GameIndex("v2", null, mapOf(path to AbInfo(path, "m", 3)))
@@ -61,10 +61,9 @@ class ModAssociationsTest {
             val fixed = library.get("later")!!.info
             assertEquals(listOf(chen.id), fixed.characters)
             assertEquals(listOf(ContentTypes.STORY), fixed.tags)
-            assertEquals(path, fixed.files.single().logical)
+            assertEquals(path, fixed.file.logical)
             assertTrue(fixed.warnings.isEmpty())
             assertEquals(0, library.configure(roster, fallback, next))
-            assertFalse(library.fileOf("later", mod.files.first()).exists())
         } finally {
             dir.deleteRecursively()
         }

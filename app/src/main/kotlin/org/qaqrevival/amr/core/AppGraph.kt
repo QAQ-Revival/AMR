@@ -10,6 +10,7 @@ import org.qaqrevival.amr.engine.AppliedStore
 import org.qaqrevival.amr.engine.ApplyEngine
 import org.qaqrevival.amr.engine.BackupStore
 import org.qaqrevival.amr.game.GameRepository
+import org.qaqrevival.amr.library.LibraryUpgrade
 import org.qaqrevival.amr.library.ModImporter
 import org.qaqrevival.amr.library.ModLibrary
 import org.qaqrevival.amr.privileged.AccessManager
@@ -43,7 +44,7 @@ class AppGraph(val app: Application) {
     val access = AccessManager(app, settings, log)
     val catalog = CharacterCatalog(app)
     val library = ModLibrary(app, log)
-    val parts = org.qaqrevival.amr.library.PartCatalog(library, File(app.cacheDir, "parts"))
+    val parts = org.qaqrevival.amr.library.PartCatalog(File(app.cacheDir, "parts"))
     val backups = BackupStore(app)
     val applied = AppliedStore(app)
     val media = org.qaqrevival.amr.library.AndroidViewerMedia(app)
@@ -54,6 +55,10 @@ class AppGraph(val app: Application) {
             media.decode(texture, maxOf(texture.width, texture.height))?.argb
         }
     }, qualityProvider = settings::readQuality, texts = ContextTexts(app))
+    val upgrade = LibraryUpgrade(
+        library, File(app.filesDir, "state/mods.json"),
+        File(app.getExternalFilesDir(null) ?: app.filesDir, "library-backup"), log, engine::rewriteLayers,
+    )
     val importer = ModImporter(app, library, catalog, engine, log, media)
     val partThumbnails = org.qaqrevival.amr.library.PartThumbnails(File(app.cacheDir, "part-thumbnails"), media, scope)
     val games = GameRepository(app, settings, access)

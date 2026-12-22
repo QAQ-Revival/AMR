@@ -37,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -65,7 +64,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private enum class ModAction { Menu, Edit, Delete }
 
-/** One menu per page, so filtering or recycling a card cannot move an action onto another mod. */
+/** One menu per page, so filtering or recycling a card cannot move an action onto another version. */
 @Composable
 internal fun rememberModMenu(): (String) -> Unit {
     val amr = LocalAmr.current
@@ -99,7 +98,7 @@ internal fun DeleteModDialog(show: Boolean, mod: LibraryMod, onDismiss: () -> Un
     ConfirmDialog(
         show = show,
         title = stringResource(R.string.mod_delete_title, mod.info.name),
-        message = stringResource(if (mod.enabled) R.string.mod_delete_enabled else R.string.mod_delete_disabled),
+        message = stringResource(if (mod.inUse) R.string.mod_delete_enabled else R.string.mod_delete_disabled),
         confirm = stringResource(R.string.action_delete),
         danger = true,
         onDismiss = onDismiss,

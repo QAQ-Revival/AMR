@@ -3,6 +3,7 @@ package org.qaqrevival.amr.work
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +22,7 @@ import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.AppGraph
 import org.qaqrevival.amr.core.ArtworkQuality
 import org.qaqrevival.amr.core.QualityScope
+import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.engine.GameSession
 import org.qaqrevival.amr.engine.Progress
 import org.qaqrevival.amr.engine.SyncReport
@@ -26,9 +30,7 @@ import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameInstalls
 import org.qaqrevival.amr.library.ImportItem
 import org.qaqrevival.amr.library.ImportSource
-import org.qaqrevival.amr.library.PartChange
-import org.qaqrevival.amr.library.partFile
-import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.LibrarySpaceException
 import org.qaqrevival.amr.privileged.RemoteEntry
 
 /**
@@ -55,15 +57,24 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private val _held = MutableStateFlow<HeldImport?>(null)
     val held: StateFlow<HeldImport?> = _held.asStateFlow()
 
-    private val applyQueue = ApplyQueue(scope,
-        save = { changes ->
-            val targets = graph.library.mods.value.filter { it.id in changes }.flatMap { mod -> mod.info.files.mapNotNull { it.logical?.lowercase() } }.toSet()
-            graph.library.setEnabled(changes)
-            targets
-        },
-        apply = ::apply,
-        failed = { failure(t(R.string.op_apply), it) },
-    )
+    private val _usable = MutableStateFlow<UsableImport?>(null)
+    val usable: StateFlow<UsableImport?> = _usable.asStateFlow()
+
+    /** Set once the older library is back in its place: this version of the app has nothing to work with. */
+    private val _closing = MutableStateFlow(false)
+    val closing: StateFlow<Boolean> = _closing.asStateFlow()
+
+    /** Why the older library could not be converted; nothing that needs the library runs until it is. */
+    private val _stopped = MutableStateFlow<String?>(null)
+    val stopped: StateFlow<String?> = _stopped.asStateFlow()
+
+    private val applyQueue: ApplyQueue = ApplyQueue(scope, save = ::choose, apply = ::apply, failed = { failure(t(R.string.op_apply), it) })
+
+    /**
+     * What was in use for each game file before the choices that have not reached the game yet. A
+     * file the game cannot take gets that back, so what is shown as in use is what the game has.
+     */
+    private val undo = HashMap<String, Set<String>>()
 
     val busy: Boolean get() = _progress.value != null
 
@@ -76,7 +87,18 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    private suspend fun <T> exclusive(title: String, detailed: Boolean = false, block: suspend (Progress) -> T): T = mutex.withLock {
+    /** The library is read, and an older one converted, before anything works with it. */
+    private suspend fun awaitLibrary() {
+        val reason = combine(graph.library.loaded, stopped) { loaded, reason -> if (loaded) "" else reason }.first { it != null }
+        if (!reason.isNullOrEmpty()) throw IllegalStateException(t(R.string.upgrade_stopped, reason))
+    }
+
+    private suspend fun <T> exclusive(title: String, detailed: Boolean = false, block: suspend (Progress) -> T): T {
+        awaitLibrary()
+        return alone(title, detailed, block)
+    }
+
+    private suspend fun <T> alone(title: String, detailed: Boolean, block: suspend (Progress) -> T): T = mutex.withLock {
         _progress.value = OperationProgress(title, detailed = detailed)
         startService()
         graph.log.info(title, "Start")
@@ -99,20 +121,41 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         if (!AppVisibility.visible) Notifications.result(context, title, error.message ?: t(R.string.result_failed))
     }
 
-    // ---- switching -------------------------------------------------------------------------
+    // ---- choosing --------------------------------------------------------------------------
 
-    fun setEnabled(changes: Map<String, Boolean>) {
-        applyQueue.setEnabled(changes)
+    /**
+     * Has the game use the versions [use] for their parts, and its own files for the parts of
+     * [drop]. Choices show at once and are written together shortly after.
+     */
+    fun choose(use: Collection<String>, drop: Collection<String> = emptyList()): Unit = applyQueue.choose(use, drop)
+
+    private suspend fun choose(choice: Choice): Set<String> {
+        awaitLibrary()
+        val before = graph.library.choose(choice.use, choice.drop)
+        val named = choice.use + choice.drop
+        val files = HashSet<String>()
+        val held = HashMap<String, HashSet<String>>()
+        for (mod in graph.library.mods.value) {
+            val logical = mod.info.file.logical?.lowercase() ?: continue
+            if (mod.id in before || mod.id in named) files += logical
+            if (before[mod.id] ?: mod.inUse) held.getOrPut(logical) { HashSet() } += mod.id
+        }
+        synchronized(undo) { for (file in files) undo.putIfAbsent(file, held[file].orEmpty()) }
+        return files
     }
 
-    /** Lets [id] win over other enabled mods on shared objects. */
-    fun bringToFront(id: String) {
-        scope.launch {
-            graph.library.raisePriority(id)
-            graph.library.get(id)?.takeIf { it.enabled }?.let { mod ->
-                applyQueue.request(mod.info.files.mapNotNull { it.logical?.lowercase() }.toSet())
-            }
+    /** Gives [files] back what they had, unless something else has been chosen for them since. */
+    private suspend fun revert(files: Map<String, Set<String>>) {
+        val back = synchronized(undo) {
+            // The later choice is still to be written; if that fails too, this is what it falls back to.
+            val (later, last) = files.entries.partition { it.key in undo }
+            for ((file, held) in later) undo[file] = held
+            last.associate { it.toPair() }
         }
+        if (back.isEmpty()) return
+        val now = graph.library.mods.value.filter { it.inUse && it.info.file.logical?.lowercase() in back }.map { it.id }
+        val held = back.values.flatten()
+        graph.library.choose(held, now - held.toSet())
     }
 
     fun requestApply() {
@@ -130,73 +173,30 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    /** Stage all choices, build each affected game AB once and commit only accepted files.
-     * A failed compatibility check leaves that AB and its previous switches alone. */
-    fun applyParts(changes: Map<String, PartChange>) {
-        if (changes.isEmpty()) return
-        scope.launch {
-            val title = t(R.string.parts_apply)
-            runCatching {
-                exclusive(title) { progress ->
-                    val session = graph.games.session()
-                    val mods = graph.library.mods.value
-                    val indexed = mods.associateBy { it.id }
-                    val paths = changes.mapValues { (id, change) ->
-                        val mod = indexed[id]
-                        val file = mod?.partFile()
-                        check(mod != null && file != null && file.sha1 == change.fileSha1) { t(R.string.parts_refresh) }
-                        // Worked out before another switch of this mod landed: applying it would undo that switch.
-                        if (change.from != null) {
-                            val now = if (!mod.enabled) emptySet() else mod.state.parts ?: graph.parts.options(mod).flatMapTo(hashSetOf()) { it.linked }
-                            check(now == change.from) { t(R.string.parts_stale) }
-                        }
-                        file.logical!!.lowercase()
-                    }
-                    val top = (mods.maxOfOrNull { it.state.priority } ?: 0) + 1
-                    val projected = mods.map { mod ->
-                        val choice = changes[mod.id] ?: return@map mod
-                        mod.copy(state = mod.state.copy(
-                            enabled = choice.keys.isNotEmpty(), parts = choice.keys.takeIf { it.isNotEmpty() },
-                            priority = if (mod.enabled) mod.state.priority else top,
-                        ))
-                    }
-                    val enabled = projected.filter { it.enabled }.sortedWith(compareBy<LibraryMod> { it.state.priority }.thenBy { it.info.importedAt })
-                    prepare(session)
-                    val report = graph.engine.sync(session, enabled, progress = progress, targets = paths.values.toSet())
-                    val accepted = projected.filter { it.id in changes && paths[it.id] !in report.rejected }
-                    // A switch made while the files were written stands: this one is not laid over it,
-                    // and the files are brought in line with it right after.
-                    fun switches(state: org.qaqrevival.amr.library.ModState) = Triple(state.enabled, state.parts, state.priority)
-                    val overtaken = hashSetOf<String>()
-                    if (accepted.isNotEmpty()) graph.library.setStates(accepted.associate { mod ->
-                        mod.id to { state: org.qaqrevival.amr.library.ModState ->
-                            if (indexed[mod.id]?.let { switches(it.state) } == switches(state)) {
-                                state.copy(enabled = mod.enabled, parts = mod.state.parts, priority = mod.state.priority)
-                            } else {
-                                paths[mod.id]?.let { overtaken += it }
-                                state
-                            }
-                        }
-                    })
-                    if (overtaken.isNotEmpty()) applyQueue.request(overtaken)
-                    _update.value = graph.engine.check(session, graph.library.enabledInOrder(), report.targets, _update.value)
-                    report
-                }
-            }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
+    private suspend fun apply(targets: Set<String>?) {
+        val title = t(R.string.op_apply)
+        var open = emptyMap<String, Set<String>>()
+        runCatching {
+            exclusive(title) { progress ->
+                open = synchronized(undo) { undo.toMap().also { undo.clear() } }
+                val session = graph.games.session()
+                prepare(session)
+                settle(session, progress)
+                val report = graph.engine.sync(session, graph.library.chosen(), progress = progress, targets = targets)
+                revert(open.filterKeys { it in report.rejected })
+                open = emptyMap()
+                _update.value = graph.engine.check(session, graph.library.chosen(), targets = report.targets, previous = _update.value)
+                report
+            }
+        }.onSuccess { emit(summary(title, it)) }.onFailure {
+            revert(open)
+            failure(title, it)
         }
     }
 
-    private suspend fun apply(targets: Set<String>?) {
-        val title = t(R.string.op_apply)
-        runCatching {
-            exclusive(title) { progress ->
-                val session = graph.games.session()
-                prepare(session)
-                val report = graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress, targets = targets)
-                _update.value = graph.engine.check(session, graph.library.enabledInOrder(), targets = report.targets, previous = _update.value)
-                report
-            }
-        }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
+    /** Files imported before the game could be read are cut into their parts now that it can. */
+    private suspend fun settle(session: GameSession, progress: Progress) {
+        if (graph.importer.unsettled(session).isNotEmpty()) graph.importer.settle(session, progress, graph.upgrade::keep)
     }
 
     private fun summary(title: String, report: SyncReport): OperationResult {
@@ -204,11 +204,10 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             if (report.written.isNotEmpty()) add(q(R.plurals.sync_written, report.written.size))
             if (report.restored.isNotEmpty()) add(q(R.plurals.sync_restored, report.restored.size))
             if (report.ok && report.written.isEmpty() && report.restored.isEmpty() && report.skipped.isEmpty()) add(t(R.string.sync_nothing))
-            if (report.conflicts.isNotEmpty()) add(q(R.plurals.sync_conflicts, report.conflicts.size))
             if (report.skipped.isNotEmpty()) add(q(R.plurals.sync_skipped, report.skipped.size))
             if (report.errors.isNotEmpty()) add(q(R.plurals.sync_errors, report.errors.size))
         }
-        return OperationResult(title, parts.joinToString(t(R.string.list_separator)), report.ok, report.errors + report.conflicts + report.skipped, report.conflictFiles)
+        return OperationResult(title, parts.joinToString(t(R.string.list_separator)), report.ok, report.errors + report.skipped)
     }
 
     // ---- updates & repair ------------------------------------------------------------------
@@ -217,7 +216,9 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         scope.launch {
             runCatching {
                 val session = graph.games.session(askPermission = false)
-                graph.engine.check(session, graph.library.enabledInOrder())
+                if (!graph.library.loaded.value) return@launch
+                if (graph.importer.unsettled(session).isNotEmpty() && !busy) exclusive(t(R.string.op_import)) { settle(session, it) }
+                graph.engine.check(session, graph.library.chosen())
             }.onSuccess { _update.value = it }.onFailure { graph.log.warn("Update check · ${it.message}", "Access") }
         }
     }
@@ -231,32 +232,36 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    /** Re-lays every enabled mod over the current game files. Used by the UI and the background worker. */
+    /** Re-lays every version in use over the current game files. Used by the UI and the background worker. */
     suspend fun repairNow(progress: Progress): SyncReport {
         val session = graph.games.session(askPermission = false)
         prepare(session)
-        val enabled = graph.library.enabledInOrder()
-        val before = graph.engine.check(session, enabled)
+        settle(session, progress)
+        val chosen = graph.library.chosen()
+        val before = graph.engine.check(session, chosen)
         val force = before.overwritten.map { it.lowercase() }.toSet()
-        val report = graph.engine.sync(session, enabled, force, progress)
-        // The run teaches the library what each mod changes, so the mods are read again for the check.
-        _update.value = graph.engine.check(session, graph.library.enabledInOrder())
+        val report = graph.engine.sync(session, chosen, force, progress)
+        // The run teaches the library what each version changes, so they are read again for the check.
+        _update.value = graph.engine.check(session, graph.library.chosen())
         Notifications.cancel(context, Notifications.ID_UPDATE)
         return report
     }
 
     /** Called by the worker: run [repairNow] under the shared lock. */
-    suspend fun repairExclusive(progress: (OperationProgress) -> Unit): SyncReport = mutex.withLock {
-        val title = t(R.string.op_repair)
-        _progress.value = OperationProgress(title)
-        try {
-            repairNow { step, done, total ->
-                val p = OperationProgress(title, step, done, total)
-                _progress.value = p
-                progress(p)
+    suspend fun repairExclusive(progress: (OperationProgress) -> Unit): SyncReport {
+        awaitLibrary()
+        return mutex.withLock {
+            val title = t(R.string.op_repair)
+            _progress.value = OperationProgress(title)
+            try {
+                repairNow { step, done, total ->
+                    val p = OperationProgress(title, step, done, total)
+                    _progress.value = p
+                    progress(p)
+                }
+            } finally {
+                _progress.value = null
             }
-        } finally {
-            _progress.value = null
         }
     }
 
@@ -279,12 +284,12 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     val policy = graph.settings.readQuality()
                     val session = graph.games.session()
                     val previous = graph.engine.appliedState(session.server)
-                    val mods = graph.library.enabledInOrder()
+                    val mods = graph.library.chosen()
                     val keys = linkedSetOf<String>()
                     keys += previous.qualityPaths
                     keys += previous.bundles.keys
-                    for (mod in mods) for (file in mod.info.files) if (file.kind == org.qaqrevival.amr.library.FileKind.BUNDLE)
-                        file.logical?.lowercase()?.let(keys::add)
+                    for (mod in mods) if (mod.info.file.kind == org.qaqrevival.amr.library.FileKind.BUNDLE)
+                        mod.info.file.logical?.lowercase()?.let(keys::add)
                     if (choice == null || enabled && choice.operators.isNotEmpty()) {
                         for (info in session.index.all) {
                             if (stopHd) break
@@ -302,7 +307,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     if (target.isEmpty()) return@exclusive SyncReport()
                     prepare(session)
                     val report = graph.engine.sync(session, mods, progress = progress, quality = target, stopRequested = { stopHd })
-                    _update.value = graph.engine.check(session, graph.library.enabledInOrder(), targets = report.targets, previous = _update.value)
+                    _update.value = graph.engine.check(session, graph.library.chosen(), targets = report.targets, previous = _update.value)
                     report
                 }
             }.onSuccess { report ->
@@ -320,8 +325,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 exclusive(title) { progress ->
                     val session = graph.games.session()
                     prepare(session)
-                    val ids = graph.library.mods.value.filter { it.enabled }.map { it.id }
-                    graph.library.setStates(ids.associateWith { { s: org.qaqrevival.amr.library.ModState -> s.copy(enabled = false) } })
+                    graph.library.choose(emptyList(), graph.library.chosen().map { it.id })
+                    synchronized(undo) { undo.clear() }
                     graph.engine.restoreAll(session, progress)
                 }
             }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
@@ -347,9 +352,9 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     }
 
     /**
-     * Takes mods out of the game's files and then out of the library, in the one turn every
+     * Takes versions out of the game's files and then out of the library, in the one turn every
      * operation takes: nothing can lay them back in between, and a deletion that cannot reach the
-     * game leaves the mods as they were rather than files changed by mods that no longer exist.
+     * game leaves them as they were rather than files changed by versions that no longer exist.
      */
     fun delete(ids: Collection<String>) {
         scope.launch {
@@ -358,20 +363,20 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             runCatching {
                 exclusive(title) { progress ->
                     val mods = graph.library.mods.value.filter { it.id in gone }
-                    val files = mods.flatMap { mod -> mod.info.files.mapNotNull { it.logical?.lowercase() } }.toSet()
-                    // Also a mod switched off whose files have not been put back yet. With the game
+                    val files = mods.mapNotNull { it.info.file.logical?.lowercase() }.toSet()
+                    // Also one no longer in use whose files have not been put back yet. With the game
                     // gone from the device there are no files of its to keep right.
                     val server = graph.games.selectedServer()
-                    val laid = GameInstalls.find(context, server) != null && (mods.any { it.enabled } ||
+                    val laid = GameInstalls.find(context, server) != null && (mods.any { it.inUse } ||
                         graph.engine.appliedState(server).bundles.values.any { record -> record.layers.any { it.substringBefore(':') in gone } })
                     if (laid) {
                         val session = graph.games.session()
                         prepare(session)
-                        val staying = graph.library.enabledInOrder().filter { it.id !in gone }
+                        val staying = graph.library.chosen().filter { it.id !in gone }
                         graph.engine.sync(session, staying, progress = progress, targets = files.takeIf { it.isNotEmpty() })
                     }
                     graph.library.delete(ids)
-                    // What the last check said about these mods went with them.
+                    // What the last check said about them went with them.
                     _update.value = _update.value?.let { it.copy(affectedMods = it.affectedMods - gone, absent = it.absent - gone) }
                 }
             }.onSuccess { emit(OperationResult(title, q(R.plurals.deleted_mods, ids.size), true)) }
@@ -381,15 +386,55 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     fun import(items: List<ImportItem>) = runImport(items, null, null)
 
-    /** Splits mods saved by older versions into one mod per bundle. A library without any is left alone. */
+    /**
+     * Converts the library of an older version, once, as soon as the app is opened with it. What
+     * it could not finish, because it was stopped or space ran out, is taken up the next time.
+     */
     fun upgradeLibrary() {
+        if (graph.library.loaded.value) return
         scope.launch {
-            if (graph.library.mods.value.none { it.info.files.size > 1 }) return@launch
             val title = t(R.string.op_upgrade)
-            runCatching { exclusive(title, detailed = true) { progress -> graph.importer.splitLegacy(progress) } }
-                .onSuccess { gained -> if (gained > 0) emit(OperationResult(title, q(R.plurals.upgrade_done, gained), true)) }
-                .onFailure { failure(title, it) }
+            _stopped.value = null
+            runCatching { alone(title, detailed = true) { progress -> graph.upgrade.run(progress) } }
+                .onSuccess { count ->
+                    emit(OperationResult(title, q(R.plurals.upgrade_done, count), true))
+                }
+                .onFailure { error ->
+                    val reason = if (error is LibrarySpaceException) t(R.string.upgrade_space, formatBytes(error.needed), formatBytes(error.free))
+                        else error.message ?: error.javaClass.simpleName
+                    graph.log.error(title, error, "Operation")
+                    emit(OperationResult(title, reason, false))
+                    _stopped.value = reason
+                }
         }
+    }
+
+    /** Puts the library back as the older version kept it, and closes the app, which would convert it again. */
+    fun restoreLibrary() {
+        scope.launch {
+            val title = t(R.string.op_restore_library)
+            runCatching { exclusive(title, detailed = true) { progress -> graph.upgrade.restore(progress) } }
+                .onSuccess { count ->
+                    graph.log.info("$title · $count", "Result")
+                    _closing.value = true
+                }
+                .onFailure {
+                    if (!graph.library.loaded.value) _stopped.value = it.message ?: it.javaClass.simpleName
+                    failure(title, it)
+                }
+        }
+    }
+
+    /** The versions the last import brought are used, or stay as they are; it is asked once. */
+    fun answerUsable(use: Boolean) {
+        val import = _usable.value ?: return
+        _usable.value = null
+        if (use) choose(import.ids)
+    }
+
+    private fun offer(ids: List<String>) {
+        val idle = ids.filter { id -> graph.library.get(id)?.inUse == false }
+        if (idle.isNotEmpty()) _usable.value = UsableImport(idle)
     }
 
     fun answerPasswords(answers: Map<Int, String>) {
@@ -404,6 +449,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
      */
     fun redrawPreviews() {
         scope.launch {
+            // An older library is converted first; why it is not is reported there.
+            runCatching { awaitLibrary() }.onFailure { if (it is CancellationException) throw it else return@launch }
             val mods = graph.importer.previewsToRedraw()
             if (mods.isEmpty()) return@launch
             val title = t(R.string.op_redraw_previews)
@@ -468,6 +515,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 val fine = outcome.imported.isNotEmpty() || (outcome.failures.isEmpty() && (outcome.identical.isNotEmpty() || outcome.skipped.isNotEmpty()))
                 emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates + outcome.skipped))
                 if (outcome.identical.isNotEmpty() && outcome.sessionId != null) _held.value = HeldImport(outcome.sessionId, outcome.identical)
+                offer(outcome.usable)
             }.onFailure { failure(title, it) }
         }
     }
@@ -510,10 +558,13 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 _results.tryEmit(OperationResult(t(R.string.op_launch), t(R.string.error_not_installed, t(server.label)), false))
                 return@launch
             }
-            // Make sure the mods are in place first when access is available without prompting.
+            if (!graph.library.loaded.value) {
+                runCatching { awaitLibrary() }.onFailure { failure(t(R.string.op_launch), it); return@launch }
+            }
+            // Make sure what is in use is in place first when access is available without prompting.
             val report = runCatching {
                 val session = graph.games.session(askPermission = false)
-                graph.engine.check(session, graph.library.enabledInOrder())
+                graph.engine.check(session, graph.library.chosen())
             }.getOrNull()
             if (report != null) {
                 _update.value = report

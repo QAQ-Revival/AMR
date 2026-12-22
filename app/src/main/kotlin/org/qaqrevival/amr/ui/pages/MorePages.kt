@@ -26,12 +26,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.ui.modParts
 import org.qaqrevival.amr.core.AppSettings
 import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.engine.OriginalLocation
@@ -39,7 +38,6 @@ import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.AmrIcons
-import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.InfoRow
@@ -71,7 +69,7 @@ fun AppliedPage() {
     val mods by amr.mods.collectAsState()
     val update by amr.update.collectAsState()
     val applied by amr.applied.collectAsState()
-    val names = remember(mods) { mods.associate { it.id to it.info.name } }
+    val versions = remember(mods) { mods.associateBy { it.id } }
     val records = remember(applied) { applied.bundles.values.sortedBy { it.logical } }
     val overwritten = remember(update) { update?.overwritten?.map { it.lowercase() }?.toSet().orEmpty() }
 
@@ -92,18 +90,15 @@ fun AppliedPage() {
                         Text(record.logical, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(6.dp))
                         val deleted = stringResource(R.string.applied_deleted_mod)
-                        record.layers.forEachIndexed { index, layer ->
+                        record.layers.forEach { layer ->
                             val modId = layer.substringBefore(':')
-                            val name = names[modId]
+                            val name = versions[modId]?.let { mod -> listOf(modParts(mod.info), mod.info.name).filter { it.isNotEmpty() }.joinToString(" · ") }
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                                     .then(if (name != null) Modifier.clickable { navigator.push(org.qaqrevival.amr.ui.Route.Mod(modId)) } else Modifier)
                                     .padding(vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (record.layers.size > 1) {
-                                    Text("${index + 1}", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantActions, modifier = Modifier.width(18.dp))
-                                }
                                 Text(
                                     name ?: deleted,
                                     style = MiuixTheme.textStyles.body2,
@@ -122,9 +117,6 @@ fun AppliedPage() {
                         if (record.logical.lowercase() in overwritten) {
                             Spacer(Modifier.height(6.dp))
                             Tag(stringResource(R.string.applied_overwritten), color = AmrColors.Danger)
-                        }
-                        record.conflicts.forEach {
-                            Text(it, style = MiuixTheme.textStyles.footnote1, color = AmrColors.Warning, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
                 }

@@ -90,6 +90,7 @@ import coil3.compose.AsyncImage
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.catalog.OperatorImages
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.ui.pages.PartThumbnail
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -470,29 +471,6 @@ fun PageFilters(
 }
 
 /**
- * A switch between two views of a page, after its row of tabs and drawn like [PageChoice]: an
- * icon and the view shown now. Tapping turns to the other one.
- *
- * @param rule sets it apart from tabs before it.
- */
-@Composable
-fun PageToggle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector = AmrIcons.Swap, rule: Boolean = true) {
-    val scheme = MiuixTheme.colorScheme
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (rule) Box(Modifier.padding(end = 6.dp).width(1.dp).height(18.dp).background(scheme.dividerLine))
-        Row(
-            Modifier.height(TabHeightNeutral).clip(RoundedCornerShape(10.dp)).background(scheme.primary.copy(alpha = 0.12f))
-                .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = scheme.primary, maxLines = 1)
-        }
-    }
-}
-
-/**
  * Glass pill tabs across the page, for the filters a page pins under its title.
  *
  * @param neutral the quieter set, for a second row under an accented one.
@@ -606,16 +584,27 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
 
 // ---- pictures ------------------------------------------------------------------------------------
 
-/** First stored picture of a mod; without one (voices, sounds) its operator's portrait, over an icon of its type. */
+/**
+ * What a version is known by: a picture that came with it, else its own part as it draws it.
+ * Voices and sounds have neither and show their operator, over an icon of their type.
+ */
 @Composable
 fun ModThumbnail(mod: LibraryMod, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
     val amr = LocalAmr.current
-    val preview = mod.info.previews.firstOrNull()
+    val info = mod.info
+    val logical = info.file.logical
+    val part = info.parts.firstOrNull()
+    val supplied = info.previews.firstOrNull { !it.startsWith("render") }
+    if (supplied == null && part != null && logical != null) {
+        PartThumbnail(mod.id, logical.lowercase(), part, modifier, corner)
+        return
+    }
+    val preview = supplied ?: info.previews.firstOrNull()
     Box(
         modifier.clip(RoundedCornerShape(corner)).background(MiuixTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(symbol(typeIcon(mod.info.tags.firstOrNull())), contentDescription = null, modifier = Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceContainerHigh)
+        Icon(symbol(typeIcon(info.tags.firstOrNull())), contentDescription = null, modifier = Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceContainerHigh)
         if (preview != null) {
             AsyncImage(
                 model = remember(mod.id, preview) { amr.preview(mod.id, preview) },
@@ -625,7 +614,7 @@ fun ModThumbnail(mod: LibraryMod, modifier: Modifier = Modifier, corner: Dp = 12
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            val operator = mod.info.characters.singleOrNull()
+            val operator = info.characters.singleOrNull()
             if (operator != null && amr.settings.collectAsState().value.onlineImages) {
                 AsyncImage(model = remember(operator) { OperatorImages.avatarUrl(operator) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
@@ -841,9 +830,11 @@ fun InputDialog(
 /**
  * The first few of [lines] as small print, and how many more there are: what a dialog shows of a
  * list, so it stays short and never scrolls.
+ *
+ * @param count how many there are in all, when [lines] are only the first of them.
  */
 @Composable
-fun PreviewLines(lines: List<String>, modifier: Modifier = Modifier, max: Int = 3) {
+fun PreviewLines(lines: List<String>, modifier: Modifier = Modifier, max: Int = 3, count: Int = lines.size) {
     if (lines.isEmpty()) return
     val scheme = MiuixTheme.colorScheme
     val shown = if (lines.size > max) lines.take(max - 1) else lines
@@ -855,8 +846,8 @@ fun PreviewLines(lines: List<String>, modifier: Modifier = Modifier, max: Int = 
             Text(line, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary,
                 maxLines = if (shown.size == 1) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
-        if (lines.size > shown.size) {
-            Text(stringResource(R.string.list_more, lines.size - shown.size), style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary)
+        if (count > shown.size) {
+            Text(stringResource(R.string.list_more, count - shown.size), style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary)
         }
     }
 }

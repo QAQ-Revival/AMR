@@ -54,8 +54,7 @@ import org.qaqrevival.amr.ui.ImportBatch
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.LocalNavigator
-import org.qaqrevival.amr.ui.ModCard
-import org.qaqrevival.amr.ui.ModCardStyle
+import org.qaqrevival.amr.ui.VersionRow
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageTabs
@@ -78,27 +77,28 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private enum class ModFilter(@StringRes val label: Int) {
     ALL(R.string.filter_all),
-    ENABLED(R.string.filter_enabled),
-    DISABLED(R.string.filter_disabled),
+    USED(R.string.filter_enabled),
+    IDLE(R.string.filter_disabled),
     ISSUES(R.string.filter_issues),
 }
 
-/** A line of the list: the header of an import with several mods, or a mod. */
+/** A line of the list: the header of an import with several versions, or a version. */
 private sealed interface ModRow {
     class Header(val batch: ImportBatch, val collapsed: Boolean) : ModRow
-    class Item(val mod: LibraryMod, val style: ModCardStyle) : ModRow
+    class Item(val mod: LibraryMod, val named: Boolean) : ModRow
 }
 
+/** Everything the library has, by the import that brought it: to find a version again, and to use or delete many at once. */
 @Composable
 fun ModsPage() {
-    val storyActions = LocalStoryActions.current
+    val actions = LocalStoryActions.current
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val chrome = LocalMainChrome.current
@@ -122,37 +122,37 @@ fun ModsPage() {
     val types = remember(mods) { ContentTypes.ALL.filter { t -> mods.any { t in it.info.tags } } }
     val currentType = type?.takeIf { it in types }
     LaunchedEffect(types) { if (type !in types) type = null }
-    val visible = remember(mods, filter, currentType, statuses, applied) {
+    val visible = remember(mods, filter, currentType, statuses) {
         mods.filter { mod ->
             when (filter) {
-                ModFilter.ENABLED -> mod.enabled
-                ModFilter.DISABLED -> !mod.enabled
-                ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || org.qaqrevival.amr.ui.hasConflict(mod, applied) || mod.info.warnings.isNotEmpty()
+                ModFilter.USED -> mod.inUse
+                ModFilter.IDLE -> !mod.inUse
+                ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || mod.info.warnings.isNotEmpty()
                 ModFilter.ALL -> true
             }
         }.filter { currentType == null || currentType in it.info.tags }
     }
-    // Mods of one import share a name, so the list is laid out by import: a header, then who each mod is for.
+    // Versions of one import share a name, so the list is laid out by import: a header, then what each is for.
     val rows = remember(visible, collapsed.toList()) {
         buildList {
             for (batch in importBatches(visible)) {
                 if (batch.mods.size == 1) {
-                    add(ModRow.Item(batch.mods.single(), ModCardStyle.FULL))
+                    add(ModRow.Item(batch.mods.single(), named = true))
                     continue
                 }
                 val folded = batch.id in collapsed
                 add(ModRow.Header(batch, folded))
-                if (!folded) batch.mods.forEach { add(ModRow.Item(it, if (batch.names.size > 1) ModCardStyle.FULL else ModCardStyle.IN_IMPORT)) }
+                if (!folded) batch.mods.forEach { add(ModRow.Item(it, named = batch.names.size > 1)) }
             }
         }
     }
-    val enabledCount = remember(mods) { mods.count { it.enabled } }
+    val used = remember(mods) { mods.count { it.inUse } }
 
     fun stopSelecting() {
         selecting = false
         selected.clear()
     }
-    // Mods can disappear while they are ticked (deleted from another page, library reload).
+    // Versions can disappear while they are ticked (deleted from another page, library reload).
     val chosen = remember(selected.toList(), mods) { val ids = mods.mapTo(HashSet()) { it.id }; selected.filter { it in ids } }
 
     DisposableEffect(selecting) {
@@ -162,13 +162,12 @@ fun ModsPage() {
     BackHandler(enabled = selecting) { stopSelecting() }
 
     @Composable
-    fun Entry(mod: LibraryMod, style: ModCardStyle) {
+    fun Entry(mod: LibraryMod, named: Boolean) {
         val ticked = mod.id in selected
-        ModCard(
+        VersionRow(
             mod = mod,
             status = statuses[mod.id],
-            conflict = org.qaqrevival.amr.ui.hasConflict(mod, applied),
-            style = style,
+            named = named,
             onClick = {
                 if (!selecting) {
                     navigator.push(Route.Mod(mod.id))
@@ -178,7 +177,6 @@ fun ModsPage() {
                     selected.add(mod.id)
                 }
             },
-            onToggle = { storyActions.setEnabled(listOf(mod.id), it) },
             selected = if (selecting) ticked else null,
             onLongPress = {
                 if (!selecting) {
@@ -196,11 +194,11 @@ fun ModsPage() {
         val found = mods.filter { mod ->
             mod.info.name.lowercase().contains(q) || mod.info.author.lowercase().contains(q) ||
                 mod.info.characters.any { it in names || it.contains(q) } ||
-                mod.info.files.any { it.logical?.contains(q, ignoreCase = true) == true } ||
+                mod.info.file.logical?.contains(q, ignoreCase = true) == true ||
                 amr.resources.storyIds(mod.info).any { amr.resources.titles[it]?.contains(q, ignoreCase = true) == true }
         }
         if (found.isEmpty()) item("empty") { EmptyState(title = stringResource(R.string.mods_empty_filtered), icon = MiuixIcons.Symbol.Backup) }
-        items(found, key = { it.id }) { Entry(it, ModCardStyle.FULL) }
+        items(found, key = { it.id }) { Entry(it, named = true) }
     }
     val menu = listOf(
         DropdownItem(text = stringResource(R.string.action_multiselect), enabled = mods.isNotEmpty(), onClick = { selecting = true }),
@@ -210,7 +208,7 @@ fun ModsPage() {
 
     PageScaffold(
         title = if (selecting) pluralStringResource(R.plurals.mods_selected, chosen.size, chosen.size) else stringResource(R.string.tab_mods),
-        subtitle = if (selecting) "" else stringResource(R.string.mods_subtitle, mods.size, enabledCount),
+        subtitle = if (selecting) "" else stringResource(R.string.mods_subtitle, mods.size, used),
         main = true,
         scrollKey = filter to currentType,
         search = search.takeIf { !selecting && mods.isNotEmpty() },
@@ -249,12 +247,12 @@ fun ModsPage() {
                             selected.clear()
                             selected.addAll(next)
                         }
-                        ToolbarAction(MiuixIcons.Symbol.Ok, stringResource(R.string.action_enable), enabled = chosen.isNotEmpty()) {
-                            storyActions.setEnabled(chosen, true)
+                        ToolbarAction(MiuixIcons.Symbol.Ok, stringResource(R.string.parts_use), enabled = chosen.isNotEmpty()) {
+                            actions.choose(chosen)
                             stopSelecting()
                         }
-                        ToolbarAction(MiuixIcons.Symbol.Prohibit, stringResource(R.string.action_disable), enabled = chosen.isNotEmpty()) {
-                            storyActions.setEnabled(chosen, false)
+                        ToolbarAction(MiuixIcons.Symbol.Reset, stringResource(R.string.parts_restore), enabled = chosen.isNotEmpty()) {
+                            actions.choose(emptyList(), chosen)
                             stopSelecting()
                         }
                         ToolbarAction(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), enabled = chosen.isNotEmpty(), tint = AmrColors.Danger) {
@@ -289,7 +287,7 @@ fun ModsPage() {
                     is ModRow.Header -> ImportHeader(row.batch, row.collapsed) {
                         if (row.collapsed) collapsed.remove(row.batch.id) else collapsed.add(row.batch.id)
                     }
-                    is ModRow.Item -> Entry(row.mod, row.style)
+                    is ModRow.Item -> Entry(row.mod, row.named)
                 }
             }
         }
@@ -308,7 +306,7 @@ fun ModsPage() {
     )
 }
 
-/** Heads the mods of one import: what it was called, when it came, how many of its mods are listed and on. */
+/** Heads the versions of one import: what it was called, when it came, how many of its versions are listed and in use. */
 @Composable
 private fun ImportHeader(batch: ImportBatch, collapsed: Boolean, onToggle: () -> Unit) {
     val turn by animateFloatAsState(if (collapsed) 0f else 90f)
@@ -320,7 +318,7 @@ private fun ImportHeader(batch: ImportBatch, collapsed: Boolean, onToggle: () ->
         Column(Modifier.weight(1f)) {
             Text(batchTitle(batch), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOf(dateTime(batch.importedAt), stringResource(R.string.mods_subtitle, batch.mods.size, batch.enabled)).joinToString(" · "),
+                listOf(dateTime(batch.importedAt), stringResource(R.string.mods_subtitle, batch.mods.size, batch.used)).joinToString(" · "),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,

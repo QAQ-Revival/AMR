@@ -20,8 +20,6 @@
     <string name="action_ok">确定</string>
     <string name="action_clear">清理</string>
     <string name="action_delete">删除</string>
-    <string name="action_enable">启用</string>
-    <string name="action_disable">停用</string>
     <string name="action_favorite">收藏</string>
     <string name="action_got_it">知道了</string>
     <string name="action_hide">隐藏</string>
@@ -32,6 +30,7 @@
     <string name="action_refresh">刷新</string>
     <string name="action_rename">重命名</string>
     <string name="action_repair_now">立即恢复</string>
+    <string name="action_retry">重试</string>
     <string name="action_restore">还原</string>
     <string name="action_select_all">全选</string>
     <string name="tag_attention">注意</string>
@@ -48,8 +47,8 @@
     <string name="version_with_code">%1$s（%2$d）</string>
     <string name="filter_all">全部</string>
     <string name="filter_with_mods">有 MOD</string>
-    <string name="filter_enabled">已启用</string>
-    <string name="filter_disabled">未启用</string>
+    <string name="filter_enabled">使用中</string>
+    <string name="filter_disabled">未使用</string>
     <string name="filter_favorites">收藏</string>
     <string name="filter_hidden">已隐藏</string>
     <string name="filter_issues">需处理</string>
@@ -168,36 +167,35 @@
     <string name="group_count">%1$s（%2$d）</string>
     <string name="operator_mods_empty">暂无 MOD</string>
     <string name="operator_mods_empty_hint">导入的 MOD 会根据资源包里的干员代号自动归到这里</string>
-    <string name="mods_subtitle">%1$d 个 · 已启用 %2$d 个</string>
+    <string name="mods_subtitle">%1$d 个版本 · %2$d 个使用中</string>
     <string name="mods_search_hint">名称、作者或干员</string>
     <string name="mods_empty">还没有 MOD</string>
     <string name="mods_empty_filtered">没有符合条件的 MOD</string>
     <string name="mods_empty_hint">点右上角 + 导入压缩包或 .ab 文件，也可以从 QQ、文件管理器分享到 AMR</string>
-    <string name="mods_delete_message">已启用的会先从游戏中还原，然后从库中删除，无法撤销。</string>
-    <string name="mod_deleted">这个 MOD 已被删除</string>
+    <string name="mods_delete_message">使用中的会先换回游戏原版，然后从库中删除，无法撤销。</string>
+    <string name="mod_deleted">这个版本已被删除</string>
     <string name="mod_status_active">已在游戏中生效</string>
     <string name="mod_status_pending">等待写入游戏文件</string>
     <string name="mod_status_broken">游戏更新后被还原，点首页「一键恢复」重新应用</string>
-    <string name="mod_status_unresolved">没有对应的游戏文件，无法启用</string>
-    <string name="mod_status_absent">当前游戏版本没有这个文件，这个 MOD 无法生效</string>
-    <string name="mod_status_off">打开后替换游戏文件，与其他 MOD 叠加在同一资源包上</string>
-    <string name="mod_priority">设为最高优先级</string>
-    <string name="mod_priority_summary">与其他 MOD 改动同一对象时，以这个为准</string>
+    <string name="mod_status_unresolved">没有对应的游戏文件，无法使用</string>
+    <string name="mod_status_absent">当前游戏版本没有这个文件，无法生效</string>
+    <string name="mod_status_off">使用后替换游戏里的对应部位</string>
     <string name="mod_info">信息</string>
     <string name="mod_author">作者</string>
     <string name="mod_source">来源</string>
     <string name="mod_imported">导入时间</string>
     <string name="mod_size">大小</string>
     <string name="mod_type">类型</string>
-    <string name="mod_files">文件（%1$d）</string>
-    <string name="mod_file_delta">改动 %1$d 个对象（新增 %2$d）</string>
-    <string name="mod_file_delta_unknown">首次启用时比较</string>
+    <string name="mod_file">文件</string>
+    <string name="mod_file_delta">改动 %1$d 个对象</string>
+    <string name="mod_file_delta_unknown">首次使用时比较</string>
     <string name="mod_file_active">已生效</string>
     <string name="mod_file_inactive">未生效</string>
+    <string name="mod_file_cut">只含这个部位</string>
     <string name="mod_description">说明</string>
     <string name="mod_name">名称</string>
     <string name="mod_delete_title">删除「%1$s」？</string>
-    <string name="mod_delete_enabled">会先从游戏中还原这个 MOD 替换的文件，然后删除。</string>
+    <string name="mod_delete_enabled">会先换回游戏原版，然后从库中删除，无法撤销。</string>
     <string name="mod_delete_disabled">从库中删除，无法撤销。</string>
     <string name="warning_platform">%1$s 是 %2$s 平台的资源，手机上可能无法正常显示</string>
     <string name="warning_unresolved">%1$s 没有对应到游戏文件</string>
@@ -215,7 +213,7 @@
     <string name="settings_game">游戏</string>
     <string name="settings_server">服务器</string>
     <string name="settings_stop_game">替换前自动结束游戏</string>
-    <string name="settings_restore_all_summary">停用所有 MOD，并把原始文件放回游戏</string>
+    <string name="settings_restore_all_summary">所有部位都换回游戏原版</string>
     <string name="settings_updates">更新与自动恢复</string>
     <string name="settings_background_check">后台检查游戏更新</string>
     <string name="settings_background_check_summary">Shizuku 需保持运行</string>
@@ -240,6 +238,15 @@
     <string name="settings_catalog_fallback">备用 · %1$d 名干员 · %2$d 组剧情 · %3$s</string>
     <string name="settings_backups">原始文件备份</string>
     <string name="settings_backups_summary">清理旧版本游戏的备份</string>
+    <string name="library_backup">旧 MOD 库备份</string>
+    <string name="library_backup_summary">按部位整理前的原始文件</string>
+    <string name="library_backup_message">占用 %1$s。恢复旧库后可以换回旧版 AMR；删除备份会释放空间，之后无法再恢复旧库。</string>
+    <string name="library_backup_restore">恢复旧库</string>
+    <string name="library_backup_delete">删除备份</string>
+    <string name="library_backup_restore_title">恢复旧 MOD 库？</string>
+    <string name="library_backup_restore_message">MOD 库会回到整理前的样子，AMR 随后关闭，请安装旧版使用。再次打开这个版本会重新整理。</string>
+    <string name="library_backup_delete_title">删除旧 MOD 库备份？</string>
+    <string name="library_backup_delete_message">释放 %1$s。之后无法再恢复旧 MOD 库，现在的 MOD 不受影响。</string>
     <string name="settings_scan_folders">扫描目录</string>
     <string name="settings_add_folder">添加目录</string>
     <string name="settings_add_folder_summary">相对于内部存储根目录，例如 Download/Mods</string>
@@ -250,11 +257,11 @@
     <string name="backups_clear_title">清理旧备份？</string>
     <string name="backups_clear_message">只保留正在使用的原始文件，删除旧版本游戏的备份。</string>
     <string name="restore_all_title">还原全部游戏文件？</string>
-    <string name="restore_all_message">所有 MOD 会被停用，游戏文件恢复为原版。MOD 仍保留在库中。</string>
+    <string name="restore_all_message">所有部位都会换回游戏原版。MOD 仍保留在库中。</string>
     <string name="applied_title">已替换的文件</string>
     <string name="applied_subtitle">资源版本 %1$s</string>
     <string name="applied_empty">还没有替换任何文件</string>
-    <string name="applied_empty_hint">启用 MOD 后，这里会列出每个被替换的资源包</string>
+    <string name="applied_empty_hint">使用 MOD 后，这里会列出每个被替换的资源包</string>
     <string name="applied_deleted_mod">已删除的 MOD</string>
     <string name="applied_sizes">%1$s → %2$s · 基于 %3$s</string>
     <string name="applied_original_in_apk"> · 原文件在安装包内</string>
@@ -289,7 +296,6 @@
     <string name="logs_failed">日志操作失败，%1$s</string>
     <string name="logs_disabled">禁用</string>
     <string name="logs_enabled">启用</string>
-    <string name="logs_priority">优先使用</string>
     <string name="logs_skipped">跳过</string>
     <string name="logs_restored">已还原</string>
     <string name="logs_written">已写入</string>
@@ -301,6 +307,7 @@
     <string name="log_catalog_failed">同步游戏资源索引失败</string>
     <string name="log_app_update_failed">检查更新失败：%1$s</string>
     <string name="log_backups_cleared">清理备份 %1$s</string>
+    <string name="log_library_backup_deleted">删除旧 MOD 库备份 %1$s</string>
     <string name="about_title">关于</string>
     <string name="about_version">版本</string>
     <string name="about_commit">提交</string>
@@ -314,20 +321,26 @@
     <string name="op_delete">删除 MOD</string>
     <string name="op_import">导入 MOD</string>
     <string name="op_upgrade">整理 MOD 库</string>
+    <string name="op_restore_library">恢复旧 MOD 库</string>
+    <string name="upgrade_unfinished">MOD 库还没有整理完</string>
+    <string name="upgrade_stopped">MOD 库还没有整理完：%1$s</string>
+    <string name="upgrade_space">整理需要 %1$s 可用空间，目前剩余 %2$s。清出空间后重试，已整理的部分会保留。</string>
     <string name="held_title">已跳过游戏原文件</string>
     <string name="held_no">不导入</string>
     <string name="held_yes">仍然导入</string>
-    <string name="redundant_title">这些 MOD 不改变任何内容</string>
+    <string name="usable_title">导入完成</string>
+    <string name="usable_yes">全部使用</string>
+    <string name="usable_no">暂不使用</string>
+    <string name="redundant_title">这些版本不改变任何内容</string>
     <string name="absent_title">游戏里没有这些文件</string>
     <string name="action_keep">保留</string>
     <string name="list_more">等 %1$d 个</string>
     <string name="action_pending">有事项需要你确认</string>
-    <string name="upgrade_done_log">MOD 库已整理：按每个资源包拆分，多出 %1$d 个 MOD</string>
     <string name="action_hide_progress">收起</string>
     <string name="progress_hide_hint">可以先收起，进度会继续显示在通知和首页右上角。</string>
     <string name="action_show_progress">查看进度</string>
     <string name="home_shortcuts">快捷操作</string>
-    <string name="home_stat_total">MOD 总数</string>
+    <string name="home_stat_total">版本总数</string>
     <string name="op_scan">扫描</string>
     <string name="op_launch">启动游戏</string>
     <string name="result_failed">失败</string>
@@ -347,11 +360,8 @@
     <string name="sync_step_check_lists">更新校验清单</string>
     <string name="sync_check_lists">校验清单</string>
     <string name="sync_check_lists_failed">更新校验清单失败</string>
-    <string name="sync_backup_missing">原始文件的备份丢失，请在游戏内「修复资源」后重新启用</string>
+    <string name="sync_backup_missing">原始文件的备份丢失，请在游戏内「修复资源」后重新选择</string>
     <string name="sync_original_missing">找不到原始文件 %1$s</string>
-    <string name="sync_whole_file">整文件替换，仅「%1$s」生效</string>
-    <string name="sync_conflict">%1$s 同时被 %2$s 修改，生效：%3$s</string>
-    <string name="sync_object">对象 %1$s</string>
     <string name="extract_not_archive">不是支持的压缩包</string>
     <string name="extract_too_many_files">压缩包内文件过多</string>
     <string name="extract_too_large">压缩包解压后过大</string>
@@ -398,7 +408,7 @@
     <string name="home_access_action">去授权</string>
     <string name="home_not_installed_hint">没有安装这个客户端，可在设置中切换服务器。</string>
     <string name="home_versions">客户端 %1$s · 资源 %2$s</string>
-    <string name="home_stat_enabled">已启用 MOD</string>
+    <string name="home_stat_enabled">使用中</string>
     <string name="home_stat_replaced">已替换文件</string>
     <string name="operators_show_all">查看全部干员</string>
     <string name="settings_library">MOD 库</string>
@@ -414,13 +424,13 @@
     <string name="scan_folders_hint">「扫描」会在内部存储的这些目录里向下查找三层，寻找 zip、7z、rar 和 .ab 文件。</string>
     <string name="scan_folders_empty">没有要扫描的目录</string>
     <plurals name="upgrade_done">
-        <item quantity="other">已按资源包拆分，多出 %1$d 个 MOD</item>
+        <item quantity="other">已按部位整理，共 %1$d 个版本</item>
     </plurals>
     <plurals name="deleted_mods">
-        <item quantity="other">已删除 %1$d 个 MOD</item>
+        <item quantity="other">已删除 %1$d 个版本</item>
     </plurals>
     <plurals name="home_affected">
-        <item quantity="other">%1$d 个已启用的 MOD 需要重新应用</item>
+        <item quantity="other">%1$d 个使用中的版本需要重新应用</item>
     </plurals>
     <plurals name="home_overwritten">
         <item quantity="other">%1$d 个被替换的文件已被游戏还原</item>
@@ -431,11 +441,14 @@
     <plurals name="held_summary">
         <item quantity="other">%1$d 个文件和游戏里的原文件完全相同，导入后不会有任何效果。仍要导入吗？</item>
     </plurals>
+    <plurals name="usable_summary">
+        <item quantity="other">新导入了 %1$d 个版本。要全部用上吗？同一部位现在的版本会被换下。</item>
+    </plurals>
     <plurals name="absent_summary">
-        <item quantity="other">%1$d 个已启用的 MOD 对应的文件在当前游戏版本里已经不存在，无法生效。要删除吗？</item>
+        <item quantity="other">%1$d 个使用中的版本对应的文件在当前游戏版本里已经不存在，无法生效。要删除吗？</item>
     </plurals>
     <plurals name="redundant_summary">
-        <item quantity="other">%1$d 个已启用的 MOD 和游戏原文件相同，保留它们没有效果。要删除吗？</item>
+        <item quantity="other">%1$d 个使用中的版本和游戏原文件相同，保留它们没有效果。要删除吗？</item>
     </plurals>
     <plurals name="import_duplicates">
         <item quantity="other">%1$d 个已存在</item>
@@ -444,25 +457,19 @@
         <item quantity="other">%1$d 个失败</item>
     </plurals>
     <plurals name="import_imported">
-        <item quantity="other">导入 %1$d 个</item>
+        <item quantity="other">导入 %1$d 个版本</item>
     </plurals>
     <plurals name="interval_hours">
         <item quantity="other">每 %1$d 小时</item>
     </plurals>
-    <plurals name="mod_file_stacked">
-        <item quantity="other">与 %1$d 个 MOD 叠加</item>
-    </plurals>
     <plurals name="mods_delete_title">
-        <item quantity="other">删除 %1$d 个 MOD？</item>
+        <item quantity="other">删除 %1$d 个版本？</item>
     </plurals>
     <plurals name="scan_found">
         <item quantity="other">找到 %1$d 个文件</item>
     </plurals>
     <plurals name="scan_import">
         <item quantity="other">导入 %1$d 个</item>
-    </plurals>
-    <plurals name="sync_conflicts">
-        <item quantity="other">%1$d 处冲突</item>
     </plurals>
     <plurals name="sync_skipped">
         <item quantity="other">跳过 %1$d 个</item>
@@ -477,13 +484,13 @@
         <item quantity="other">替换 %1$d 个文件</item>
     </plurals>
     <plurals name="notify_mods_need_repair">
-        <item quantity="other">%1$d 个 MOD 需要恢复（资源版本 %2$s）</item>
+        <item quantity="other">%1$d 个版本需要恢复（资源版本 %2$s）</item>
     </plurals>
     <plurals name="notify_repaired_detail">
         <item quantity="other">游戏资源版本 %1$s，已重新应用 %2$d 个文件</item>
     </plurals>
     <plurals name="operator_mods">
-        <item quantity="other">%1$d 个 MOD</item>
+        <item quantity="other">%1$d 个版本</item>
     </plurals>
     <plurals name="mods_selected">
         <item quantity="other">已选择 %1$d 项</item>
@@ -526,6 +533,7 @@
     <string name="viewer_game_open">游戏内资源</string>
     <string name="viewer_game_open_summary">游戏里这名干员的立绘、小人、动态立绘和语音</string>
     <string name="viewer_story_open_summary">游戏里这组剧情现在的 CG、背景和立绘</string>
+    <string name="viewer_file_open_summary">游戏现在使用的这个文件</string>
     <string name="viewer_open_files">打开 AB 文件</string>
     <string name="viewer_role_entrance">登场</string>
     <string name="viewer_role_portrait">半身像</string>
@@ -589,42 +597,32 @@
     <string name="preview_add">添加图片</string>
     <string name="preview_cover">封面</string>
     <string name="preview_as_cover">设为封面</string>
-    <string name="parts_whole">整包</string>
-    <string name="parts_by">按部位</string>
-    <string name="parts_whole_on">启用整包</string>
-    <string name="parts_count">已选 %1$d 个部位</string>
-    <string name="parts_apply">应用更改</string>
     <string name="parts_original">游戏原版</string>
-    <string name="parts_restore">全部还原</string>
+    <string name="parts_restore">换回原版</string>
+    <string name="parts_restore_all">全部还原</string>
     <string name="parts_section">部位</string>
     <string name="parts_in_use">使用中</string>
+    <string name="parts_not_in_use">未使用</string>
     <string name="parts_use">使用</string>
-    <string name="parts_current">当前：%1$s</string>
     <string name="parts_original_summary">游戏自带的版本</string>
     <string name="parts_original_missing">读不到游戏原版的这个部位</string>
     <string name="parts_linked_with">与%1$s共用资源，会一起切换</string>
+    <string name="parts_linked">这些部位共用资源，会一起切换</string>
     <string name="parts_none">暂无 MOD</string>
     <string name="resource_scene">背景 %1$s</string>
     <string name="content_scene">剧情背景</string>
-    <string name="parts_conflict">部位冲突</string>
-    <string name="parts_conflict_summary">这些部位同时启用了多个 MOD。为每个部位选一个保留，其余的会让出这个部位。</string>
-    <string name="parts_conflict_count">%1$d 个部位同时启用了多个 MOD</string>
-    <string name="parts_conflict_hint">这个部位同时启用了 %1$d 个 MOD，后启用的生效。点「只用这个」保留一个，其余的让出这个部位。</string>
-    <string name="parts_keep">只用这个</string>
-    <string name="parts_resolve">处理</string>
-    <string name="parts_versions">%1$d 个版本</string>
     <string name="parts_art">静态立绘</string>
     <string name="parts_battle">战斗小人</string>
     <string name="parts_base">基建小人</string>
+    <string name="parts_file">整个文件</string>
     <string name="parts_incompatible">所选部位与当前游戏资源不兼容，已跳过此文件。</string>
     <string name="parts_refresh">MOD 文件已变化，请刷新 MOD 后再选择。</string>
-    <string name="parts_stale">这个 MOD 的启用状态刚刚变了，请重新选择。</string>
     <string name="mod_edit_title">编辑 MOD</string>
     <string name="action_save">保存</string>
     <string name="tab_categories">分类</string>
     <string name="category_operators">干员</string>
     <string name="category_story">剧情</string>
-    <string name="stories_subtitle">%1$d 组剧情 · %2$d 个 MOD</string>
+    <string name="stories_subtitle">%1$d 组剧情 · %2$d 个版本</string>
     <string name="stories_all_subtitle">%1$d 组剧情 · %2$d 组有 MOD</string>
     <string name="stories_search">搜索剧情、人物、MOD 或文件名</string>
     <string name="story_main">主线</string>
@@ -637,7 +635,7 @@
     <string name="story_expand">展开全部（%1$d）</string>
     <string name="story_collapse">收起</string>
     <string name="story_shared_title">%1$d 个剧情共用资源</string>
-    <string name="story_shared_hint">以下剧情使用了相同的资源。启用或停用 MOD 可能同时影响这些剧情。</string>
+    <string name="story_shared_hint">以下剧情使用了相同的资源，切换版本会同时影响这些剧情。</string>
     <string name="resource_theme">主页主题</string>
     <string name="resource_portrait">干员半身像</string>
     <string name="resource_story_effect">剧情特效</string>
@@ -661,30 +659,15 @@
     <string name="category_audio">音乐音效</string>
     <string name="category_interface">界面主题</string>
     <string name="category_other">其他</string>
-    <string name="subjects_subtitle">%1$d 个对象 · %2$d 个 MOD</string>
+    <string name="subjects_subtitle">%1$d 个对象 · %2$d 个版本</string>
     <string name="subjects_all_subtitle">%1$d 个对象 · %2$d 个有 MOD</string>
-    <string name="operators_category_subtitle">%1$d 名干员 · %2$d 个 MOD</string>
+    <string name="operators_category_subtitle">%1$d 名干员 · %2$d 个版本</string>
     <string name="subjects_search_empty">没有匹配的对象</string>
     <string name="subjects_search_hint">搜索对象</string>
     <string name="subjects_empty">这个分类还没有 MOD</string>
-    <string name="subject_filter_all">全部</string>
-    <string name="subject_filter_enabled">已启用</string>
-    <string name="subject_filter_stacked">有冲突</string>
-    <string name="subject_enabled">%1$d 个已启用</string>
-    <string name="subject_stacked">%1$d 个同时启用</string>
-    <string name="subject_stacked_hint">这个文件同时启用了 %1$d 个 MOD，会按顺序叠加；只想要其中一个时，把其他的关掉。</string>
-    <string name="subject_mods">MOD</string>
-    <string name="modded_title">已启用 MOD</string>
-    <string name="modded_summary">此角色目前已启用 MOD 的文件路径与详情。</string>
-    <string name="modded_conflict_summary">当前 MOD 存在冲突，请选择保留的 MOD。</string>
-    <string name="mod_conflict_tag">冲突</string>
-    <string name="mod_active">已启用</string>
-    <string name="mod_inactive">未启用</string>
-    <string name="mod_status_overridden">已被其他 MOD 覆盖</string>
-    <string name="modded_conflict">MOD 冲突</string>
-    <string name="modded_conflict_notice">MOD 冲突：%1$d 个 MOD 改了同一个文件</string>
-    <string name="modded_notice">游戏里已被 %1$d 个 MOD 替换</string>
-    <string name="action_manage">管理</string>
+    <string name="subject_enabled">%1$d 个使用中</string>
+    <string name="modded_title">使用中的版本</string>
+    <string name="modded_notice">游戏里正在使用 %1$d 个 MOD 版本</string>
     <string name="resource_kind_summons">召唤物</string>
     <string name="resource_kind_devices">装置与陷阱</string>
     <string name="resource_kind_enemies">敌人</string>
@@ -720,7 +703,7 @@
     <string name="quality_off">撤销游戏内增强</string>
     <string name="quality_count">%1$s · 已增强 %2$d 张贴图</string>
     <string name="quality_explain">将从原版和已启用的 MOD 重建整个 %1$s，对符合条件的贴图平滑边缘并锐化，能安全放大的小图最多放大 2 倍。会增加存储和内存用量，可在这里撤销。</string>
-    <string name="quality_restore">将从原版和已启用的 MOD 重建 %1$s，移除贴图增强，保留 MOD。</string>
+    <string name="quality_restore">将从原版和使用中的 MOD 重建 %1$s，移除贴图增强，保留 MOD。</string>
     <string name="quality_unavailable">此资源包没有可安全增强的低分辨率贴图。</string>
     <string name="compare_textures">对比贴图</string>
     <string name="compare_choose">选择与「%1$s」对比的版本</string>

@@ -9,7 +9,7 @@ internal const val COMPARISON_VERSION = 2
 
 @Serializable
 data class ModFile(
-    /** Path inside the mod's `files/` folder. */
+    /** Name of the file in its version's folder. */
     val path: String,
     /** Logical game path (`chararts/char_002_amiya.ab`); null until it could be resolved. */
     val logical: String? = null,
@@ -49,6 +49,14 @@ data class ModWarning(val code: String, val file: String = "", val detail: Strin
 @Serializable
 data class ArchiveKey(val archive: String, val password: String)
 
+/** The bundle a version was taken from, as it was imported. [versions] is how many it was cut into. */
+@Serializable
+data class ImportedFile(val sha1: String, val md5: String, val size: Long, val versions: Int = 1)
+
+/**
+ * One version of one part of the game, kept in a folder of its own. It holds a single file: the
+ * part cut out of an imported bundle, or the whole bundle when that has no parts to tell apart.
+ */
 @Serializable
 data class ModInfo(
     val id: String,
@@ -60,7 +68,17 @@ data class ModInfo(
     val characters: List<String> = emptyList(),
     val skins: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
-    val files: List<ModFile> = emptyList(),
+    val file: ModFile,
+    /**
+     * The parts this version is for, by their keys in [org.qaqrevival.amr.unity.merge.BundleParts].
+     * Several are tied together by an object they share and switch as one; none: the file has no parts.
+     */
+    val parts: List<String> = emptyList(),
+    /** The file holds these parts and nothing else, rather than being the bundle as it was imported. */
+    val cut: Boolean = false,
+    /** What the bundle changes was not known when it was stored, so it is still in one piece. */
+    val pending: Boolean = false,
+    val from: ImportedFile? = null,
     val previews: List<String> = emptyList(),
     val warnings: List<ModWarning> = emptyList(),
     val fingerprint: String = "",
@@ -71,27 +89,25 @@ data class ModInfo(
     val previewVersion: Int = 0,
     val archiveKeys: List<ArchiveKey> = emptyList(),
 ) {
-    val totalSize: Long get() = files.sumOf { it.size }
+    /** The file is known to change no object of the game's: the game's own, carried along in a pack. */
+    val changesNothing: Boolean get() = file.delta?.isEmpty() == true
+    val unresolved: Boolean get() = file.logical == null
 
-    /** Every file is known to change no object of the game's: the game's own files, carried along in a pack. */
-    val changesNothing: Boolean get() = files.isNotEmpty() && files.all { it.delta?.isEmpty() == true }
-    val unresolved: List<ModFile> get() = files.filter { it.logical == null }
+    /** The places in the game this version takes when it is used; none while its game file is unknown. */
+    val slots: List<PartRef> get() {
+        val logical = file.logical?.lowercase() ?: return emptyList()
+        return if (parts.isEmpty()) listOf(PartRef(logical, WHOLE_FILE)) else parts.map { PartRef(logical, it) }
+    }
 }
 
-/** @param kept the user chose to keep this mod though it changes nothing, and is not asked again. */
-@Serializable
-data class ModState(
-    val enabled: Boolean = false, val priority: Int = 0, val favorite: Boolean = false, val kept: Boolean = false,
-    /** null means the whole mod (including pre-existing records); otherwise game asset keys. */
-    val parts: Set<String>? = null,
-)
-
-/** A mod with its switch state. */
-data class LibraryMod(val info: ModInfo, val state: ModState) {
+/**
+ * A version and whether the game uses it.
+ *
+ * @param kept the user chose to keep it though it changes nothing, and is not asked again.
+ */
+data class LibraryMod(val info: ModInfo, val inUse: Boolean = false, val kept: Boolean = false) {
     val id: String get() = info.id
-    val enabled: Boolean get() = state.enabled
-    val partial: Boolean get() = enabled && state.parts != null
 
-    /** Keep old signatures valid. A selection change must invalidate an otherwise intact build. */
-    fun layerKey(file: ModFile): String = "$id:${file.sha1}" + (state.parts?.sorted()?.joinToString("|", ":") ?: "")
+    /** Names this version's bytes in the record of what a game file was built from. */
+    val layerKey: String get() = "$id:${info.file.sha1}"
 }

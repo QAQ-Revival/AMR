@@ -74,9 +74,6 @@ object ContentTypes {
         }
     }
 
-    /** The types of [files], in display order. */
-    fun of(files: List<ModFile>): List<String> = files.map { classify(it.logical) }.distinct().sortedBy { ALL.indexOf(it) }
-
     /** Folder of a voice bundle (`voice`, `voice_cn`, …), which names its language; null for other bundles. */
     fun voiceFolder(logical: String?): String? {
         val parts = logical?.lowercase()?.split('/') ?: return null

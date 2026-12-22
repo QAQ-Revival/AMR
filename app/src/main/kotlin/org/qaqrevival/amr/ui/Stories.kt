@@ -8,7 +8,9 @@ import org.qaqrevival.amr.catalog.ResourceCatalog
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModInfo
+import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.unity.ark.LogicalPath
+import org.qaqrevival.amr.unity.merge.BundleParts
 
 enum class StoryKind(@StringRes val label: Int) {
     MAIN(R.string.story_main), ACTIVITY(R.string.story_activity), ROGUE(R.string.story_rogue),
@@ -42,17 +44,23 @@ fun ResourceCatalog.storyIds(logical: String?, delta: List<Long>? = null): List<
 }
 
 fun ResourceCatalog.storyIds(mod: ModInfo): List<String> =
-    mod.files.flatMap { storyIds(it.logical, it.delta) }.distinct().sortedWith(storyOrder)
+    storyIds(mod.file.logical, mod.file.delta).distinct().sortedWith(storyOrder)
+
+/** The stories that show a part; a picture several stories share changes in all of them. */
+internal fun keyStories(amr: AmrController, logical: String, key: String): List<String> = when (key.substringBefore(':')) {
+    BundleParts.CG -> amr.resources.pictureStories(key.substringAfter(':')).ifEmpty { amr.resources.storyIds(logical) }
+    BundleParts.STORY, WHOLE_FILE -> amr.resources.storyIds(logical)
+    else -> emptyList()
+}
 
 @Composable
 fun storyTitle(id: String): String = LocalAmr.current.resources.titles[id] ?: stringResource(R.string.story_unknown)
 
-/** A story is a view over the files. Nothing about ownership, switches or conflicts is copied. */
+/** A story is a view over the files. Nothing about ownership or what is in use is copied. */
 class StoryGroup(val id: String, val files: List<Subject>) {
     val kind = storyKind(id)
     val mods = files.flatMap { it.mods }.distinctBy { it.id }
-    val enabled = mods.count { it.enabled }
-    val stacked = files.any { it.stacked }
+    val used = mods.count { it.inUse }
     val types = files.groupBy { it.type }.mapValues { (_, subjects) ->
         subjects.flatMap { it.mods }.distinctBy { it.id }
     }
@@ -70,8 +78,7 @@ fun storyGroups(subjects: List<Subject>, catalog: ResourceCatalog): List<StoryGr
     for ((_, subject) in ordered) {
         val byStory = mutableMapOf<String, MutableList<LibraryMod>>()
         for (mod in subject.mods) {
-            val delta = mod.info.files.firstOrNull { it.logical.equals(subject.logical, true) }?.delta
-            for (id in catalog.storyIds(subject.logical, delta).ifEmpty { listOf(UNASSIGNED) }) {
+            for (id in catalog.storyIds(subject.logical, mod.info.file.delta).ifEmpty { listOf(UNASSIGNED) }) {
                 byStory.getOrPut(id) { ArrayList() } += mod
             }
         }

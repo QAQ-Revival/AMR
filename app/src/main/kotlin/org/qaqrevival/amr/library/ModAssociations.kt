@@ -85,19 +85,17 @@ internal class ModAssociations {
         val ids = linkedSetOf<String>()
         val outfits = linkedSetOf<String>()
         var named = false
-        var hasDynamic = false
-        val files = info.files.map { original ->
-            val file = if (ready) resolve(original) else original
-            val path = file.logical
-            val origin = file.origin.ifEmpty { file.path }
-            keys += fileKey(origin)
-            file.assetBundleName?.let { keys += fileKey(it) }
-            if (path != null) keys += fileKey(path)
-            if (path == null || ContentTypes.classify(path) == ContentTypes.OTHER || (file.assetBundleName != null && !LogicalPath.of(file.assetBundleName).equals(path, true))) {
-                pending += info.id
-            }
-            if (path == null) return@map file
-            val type = ContentTypes.classify(path)
+        val file = if (ready) resolve(info.file) else info.file
+        val path = file.logical
+        val type = ContentTypes.classify(path)
+        val dynamic = type == ContentTypes.DYNAMIC
+        keys += fileKey(file.origin.ifEmpty { file.path })
+        file.assetBundleName?.let { keys += fileKey(it) }
+        if (path == null || type == ContentTypes.OTHER || (file.assetBundleName != null && !LogicalPath.of(file.assetBundleName).equals(path, true))) {
+            pending += info.id
+        }
+        if (path != null) {
+            keys += fileKey(path)
             val references = when (type) {
                 ContentTypes.STORY -> {
                     named = true
@@ -113,17 +111,15 @@ internal class ModAssociations {
                 else -> LogicalPath.characterIds(path).toList()
             }
             if (references.isNotEmpty()) named = true
-            if (type == ContentTypes.DYNAMIC) hasDynamic = true
             for (ref in references) {
                 keys += ref
                 val op = operators[ref] ?: continue
                 ids += op.id
-                if (type == ContentTypes.DYNAMIC) {
+                if (dynamic) {
                     val lower = path.lowercase()
                     for (skin in op.skins) if (!skin.isDefault && skin.aliases.any { it in lower }) outfits += skin.id
                 }
             }
-            file
         }
         // Opaque packs may only name an operator inside the bundle. Preserve that evidence
         // when no path describes the owner. Never union a stale owner with an exact match.
@@ -134,14 +130,16 @@ internal class ModAssociations {
         dependencies[info.id] = keys
         for (key in keys) dependents.getOrPut(key) { mutableSetOf() } += info.id
         if (!ready) return info
-        val moved = files != info.files
-        val skins = if (hasDynamic) outfits.toList() else info.skins
+        val moved = file != info.file
+        val skins = if (dynamic) outfits.toList() else info.skins
         if (!moved && info.characters == ids.toList() && info.skins == skins) return info
         return info.copy(
-            characters = ids.toList(), skins = skins, files = files,
-            tags = if (moved) ContentTypes.of(files) else info.tags,
-            warnings = if (moved && files.all { it.logical != null }) info.warnings.filterNot { it.code == ModWarning.UNRESOLVED } else info.warnings,
-            fingerprint = if (moved && files.size == 1) Hashes.sha256("${files.single().logical}|${files.single().sha1}") else info.fingerprint,
+            characters = ids.toList(), skins = skins, file = file,
+            tags = if (moved) listOf(type) else info.tags,
+            // Its parts are read once the file it replaces can be compared with.
+            pending = info.pending || moved && info.parts.isEmpty() && hasParts(path),
+            warnings = if (moved && path != null) info.warnings.filterNot { it.code == ModWarning.UNRESOLVED } else info.warnings,
+            fingerprint = if (moved) Hashes.sha256("$path|${file.sha1}") else info.fingerprint,
         )
     }
 }

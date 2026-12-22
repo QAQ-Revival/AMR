@@ -23,6 +23,7 @@ import org.qaqrevival.amr.core.formatBytes
 import org.qaqrevival.amr.core.isNewerVersion
 import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.ui.AmrColors
+import org.qaqrevival.amr.ui.AmrDialog
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
@@ -54,6 +55,10 @@ fun SettingsPage() {
     val language by amr.language.collectAsState()
     var backupSize by remember { mutableLongStateOf(-1L) }
     var clearBackups by remember { mutableStateOf(false) }
+    var librarySize by remember { mutableLongStateOf(0L) }
+    var libraryBackup by remember { mutableStateOf(false) }
+    var libraryRestore by remember { mutableStateOf(false) }
+    var libraryDelete by remember { mutableStateOf(false) }
     var restoreAll by remember { mutableStateOf(false) }
     var qualityAll by remember { mutableStateOf(false) }
     var catalogNote by remember { mutableStateOf<String?>(null) }
@@ -63,7 +68,10 @@ fun SettingsPage() {
     val busy = progress != null
     // Backups change with every operation, so the figure is re-read whenever one ends.
     LaunchedEffect(game.server, busy) {
-        if (!busy) backupSize = amr.backupSize()
+        if (!busy) {
+            backupSize = amr.backupSize()
+            librarySize = amr.libraryBackupSize()
+        }
     }
 
     val current = amr.info.versionName
@@ -160,6 +168,14 @@ fun SettingsPage() {
                         endActions = { if (backupSize >= 0) EndText(formatBytes(backupSize)) },
                         enabled = !busy,
                         onClick = { clearBackups = true },
+                    )
+                    // Only there after an older library was converted, until it is deleted.
+                    if (librarySize > 0) ArrowPreference(
+                        title = stringResource(R.string.library_backup),
+                        summary = stringResource(R.string.library_backup_summary),
+                        endActions = { EndText(formatBytes(librarySize)) },
+                        enabled = !busy,
+                        onClick = { libraryBackup = true },
                     )
                 }
             }
@@ -295,6 +311,47 @@ fun SettingsPage() {
             scope.launch {
                 amr.clearBackups()
                 backupSize = amr.backupSize()
+            }
+        },
+    )
+    // Restoring and deleting are each asked once more: neither can be taken back.
+    AmrDialog(
+        show = libraryBackup,
+        title = stringResource(R.string.library_backup),
+        summary = stringResource(R.string.library_backup_message, formatBytes(librarySize)),
+        onDismissRequest = { libraryBackup = false },
+        dismiss = stringResource(R.string.library_backup_restore),
+        onDismissAction = {
+            libraryBackup = false
+            libraryRestore = true
+        },
+        confirm = stringResource(R.string.library_backup_delete),
+        danger = true,
+        onConfirm = {
+            libraryBackup = false
+            libraryDelete = true
+        },
+    )
+    ConfirmDialog(
+        show = libraryRestore,
+        title = stringResource(R.string.library_backup_restore_title),
+        message = stringResource(R.string.library_backup_restore_message),
+        confirm = stringResource(R.string.action_restore),
+        danger = true,
+        onDismiss = { libraryRestore = false },
+        onConfirm = { amr.restoreLibrary() },
+    )
+    ConfirmDialog(
+        show = libraryDelete,
+        title = stringResource(R.string.library_backup_delete_title),
+        message = stringResource(R.string.library_backup_delete_message, formatBytes(librarySize)),
+        confirm = stringResource(R.string.action_delete),
+        danger = true,
+        onDismiss = { libraryDelete = false },
+        onConfirm = {
+            scope.launch {
+                amr.deleteLibraryBackup()
+                librarySize = amr.libraryBackupSize()
             }
         },
     )

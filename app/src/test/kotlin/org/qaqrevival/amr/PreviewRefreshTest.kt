@@ -11,7 +11,7 @@ import org.qaqrevival.amr.library.ModInfo
 
 class PreviewRefreshTest {
     private val old = ModInfo("old", "Old skin", tags = listOf(ContentTypes.SKIN),
-        files = listOf(ModFile("skinpack/char_1014_nearl2.ab", kind = FileKind.BUNDLE, size = 4_634_153)),
+        file = ModFile("skinpack/char_1014_nearl2.ab", kind = FileKind.BUNDLE, size = 4_634_153),
         previews = listOf("render0.webp"))
 
     @Test
@@ -23,6 +23,8 @@ class PreviewRefreshTest {
         assertFalse(ModImporter.needsPreviewRedraw(old.copy(previews = listOf("image0.webp"))))
         assertFalse(ModImporter.needsPreviewRedraw(old.copy(previews = listOf("image0.webp", "render0.webp"))))
         assertFalse(ModImporter.needsPreviewRedraw(old.copy(previewVersion = ModImporter.PREVIEW_VERSION)))
+        // A cut version is drawn from its part when it is shown.
+        assertFalse(ModImporter.needsPreviewRedraw(old.copy(cut = true, previews = emptyList())))
     }
 
     @Test
@@ -39,6 +41,6 @@ class PreviewRefreshTest {
             assertTrue(ModImporter.needsPreviewRedraw(old.copy(tags = listOf(type), previewVersion = 2)))
             assertFalse(ModImporter.needsPreviewRedraw(old.copy(tags = listOf(type), previewVersion = 3)))
         }
-        assertFalse(ModImporter.needsPreviewRedraw(old.copy(files = old.files.map { it.copy(size = 100L * 1024 * 1024) })))
+        assertFalse(ModImporter.needsPreviewRedraw(old.copy(file = old.file.copy(size = 100L * 1024 * 1024))))
     }
 }

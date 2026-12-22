@@ -1,118 +1,82 @@
 package org.qaqrevival.amr.library
 
-import kotlinx.serialization.Serializable
 import org.qaqrevival.amr.unity.merge.BundleParts
 
-/** The UI never stores object IDs as an instruction to the merger. Only stable keys are saved. */
-@Serializable
-data class PartOption(val key: String, val linked: Set<String> = setOf(key)) {
-    val kind get() = key.substringBefore(':')
-    val subject get() = key.substringAfter(':')
+/** The key of a file that has no parts: it is replaced as a whole. */
+const val WHOLE_FILE = "*"
+
+/** One part of a game file: the place a version takes. At most one version holds it, none leaves the game's own. */
+data class PartRef(val logical: String, val key: String) {
+    val kind: String get() = if (key == WHOLE_FILE) "" else key.substringBefore(':')
+    val subject: String get() = key.substringAfter(':')
+
+    /** The two cannot be held by different versions: they are the same part, or one is the whole file. */
+    fun overlaps(other: PartRef): Boolean =
+        logical == other.logical && (key == other.key || key == WHOLE_FILE || other.key == WHOLE_FILE)
 }
-
-/**
- * The parts of one mod to have in use from now on.
- *
- * @param from the parts it had in use when this was worked out. A change made from a state that
- * is no longer the mod's is not applied: it would undo what was switched meanwhile.
- */
-data class PartChange(val fileSha1: String, val keys: Set<String>, val from: Set<String>? = null)
-
-/** One part of a game file, named as [PartOption] names it. */
-data class PartRef(val logical: String, val key: String)
 
 private val partTypes = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.CG, ContentTypes.STORY)
 
-fun LibraryMod.partFile(): ModFile? = info.files.singleOrNull()?.takeIf {
-    it.kind == FileKind.BUNDLE && it.logical != null &&
-        ContentTypes.classify(it.logical) in partTypes
-}
+/** Whether game files of this kind are made of parts. */
+fun hasParts(logical: String?): Boolean = ContentTypes.classify(logical) in partTypes
 
-/** A shared changed object makes two otherwise separate choices inseparable. */
-fun groupParts(objects: Map<String, Set<Long>>): List<PartOption> {
-    val group = objects.keys.associateWith { linkedSetOf(it) }.toMutableMap()
-    val first = mutableMapOf<Long, String>()
-    for ((key, ids) in objects) for (id in ids) {
-        val other = first.putIfAbsent(id, key) ?: continue
-        val a = group.getValue(key)
-        val b = group.getValue(other)
-        if (a === b) continue
-        a.addAll(b)
-        for (member in b) group[member] = a
+/** The key of a file that is one part by itself, told from its path; null for a file that must be read to know. */
+fun onlyPart(logical: String): String? {
+    val path = logical.lowercase()
+    val stem = path.substringAfterLast('/').removeSuffix(".ab")
+    return when {
+        path.startsWith("avg/characters/") -> "${BundleParts.STORY}:$stem"
+        path.startsWith("avg/images/") || path.startsWith("avg/backgrounds/") -> "${BundleParts.CG}:$stem"
+        ContentTypes.classify(path) == ContentTypes.DYNAMIC -> "${BundleParts.DYNAMIC}:$stem"
+        else -> null
     }
-    return group.values.distinct().map { PartOption(it.min(), it) }
 }
 
-class PartVersion(val mod: LibraryMod, val part: PartOption, val all: Set<String>) {
-    val logical = mod.info.files.single().logical!!.lowercase()
-    val slot = "$logical|${part.key}"
-    val active: Set<String> get() = if (!mod.enabled) emptySet() else mod.state.parts ?: all
-    fun selected(draft: Map<String, Set<String>>) = (draft[mod.id] ?: active).containsAll(part.linked)
-}
+/** One part of a game file and every version there is of it. */
+class PartSlot(val ref: PartRef, val offers: List<LibraryMod>) {
+    val logical: String get() = ref.logical
+    val key: String get() = ref.key
 
-/** One selected version per part. Leave every other part and every unrelated file as it was. */
-fun selectPart(
-    draft: Map<String, Set<String>>, versions: List<PartVersion>, chosen: PartVersion, enabled: Boolean,
-): Map<String, Set<String>> {
-    val next = draft.toMutableMap()
-    for (version in versions) {
-        if (version.logical != chosen.logical || version.part.linked.none { it in chosen.part.linked }) continue
-        if (!enabled && version.mod.id != chosen.mod.id) continue
-        val id = version.mod.id
-        val before = next[id] ?: version.active
-        val after = if (enabled && id == chosen.mod.id) before + version.part.linked else before - version.part.linked
-        if (after == version.active) next.remove(id) else next[id] = after
-    }
-    return next
+    /** The version in use; null: the game's own. */
+    val chosen: LibraryMod? = offers.firstOrNull { it.inUse }
 }
 
 /**
- * One asset of the game and every version mods offer of it. A version whose mod changed objects
- * that parts share carries those parts too, and they switch together.
+ * The parts [mods] have versions of, and those of [known] that have none. A version tied to
+ * several parts is offered by each of them, and one that is still the whole of a file with parts
+ * by every part of it.
  */
-class PartSlot(val logical: String, val key: String, val offers: List<PartVersion>) {
-    val kind: String get() = key.substringBefore(':')
-    val subject: String get() = key.substringAfter(':')
-
-    /** The versions in use; none means the game's own. */
-    val selected: List<PartVersion> get() = offers.filter { it.selected(emptyMap()) }
-
-    /** Several versions are in use at once: they are laid over each other and only one shows. */
-    val conflicting: Boolean get() = selected.size > 1
-
-    /** The version that shows: of several in use, the one laid on last. */
-    val effective: PartVersion? get() = selected.maxWithOrNull(compareBy({ it.mod.state.priority }, { it.mod.info.importedAt }))
-}
-
-fun partSlots(versions: List<PartVersion>): List<PartSlot> {
-    val offers = LinkedHashMap<Pair<String, String>, MutableList<PartVersion>>()
-    for (version in versions) for (key in version.part.linked) offers.getOrPut(version.logical to key) { ArrayList() } += version
-    return offers.map { (id, list) -> PartSlot(id.first, id.second, list) }
-}
-
-/** Switches [chosen] on or off, as one change: other versions of the parts it carries give way. */
-fun partChanges(versions: List<PartVersion>, chosen: PartVersion, enabled: Boolean): Map<String, PartChange> =
-    changesOf(versions, selectPart(emptyMap(), versions, chosen, enabled))
-
-/** Gives [slots] back to the game: every version in use for them is switched off. */
-fun restoreChanges(versions: List<PartVersion>, slots: Collection<PartSlot>): Map<String, PartChange> {
-    var draft = emptyMap<String, Set<String>>()
-    for (slot in slots) for (version in slot.offers) {
-        if (version.selected(draft)) draft = selectPart(draft, versions, version, false)
+fun partSlots(mods: List<LibraryMod>, known: Collection<PartRef> = emptyList()): List<PartSlot> {
+    val offers = LinkedHashMap<PartRef, MutableList<LibraryMod>>()
+    for (mod in mods) for (ref in mod.info.slots) offers.getOrPut(ref) { ArrayList() } += mod
+    for (ref in known) offers.getOrPut(ref) { ArrayList() }
+    for (whole in offers.keys.filter { it.key == WHOLE_FILE }) {
+        val parts = offers.keys.filter { it != whole && it.logical == whole.logical }
+        if (parts.isEmpty()) continue
+        val list = offers.remove(whole)!!
+        for (part in parts) offers.getValue(part) += list
     }
-    return changesOf(versions, draft)
+    return offers.map { (ref, list) -> PartSlot(ref, list) }
 }
 
-/** Keeps each of [keep] for its part; whatever else is in use for those parts gives them up. */
-fun keepChanges(versions: List<PartVersion>, keep: Collection<PartVersion>): Map<String, PartChange> {
-    var draft = emptyMap<String, Set<String>>()
-    for (version in keep) draft = selectPart(draft, versions, version, true)
-    return changesOf(versions, draft)
-}
-
-private fun changesOf(versions: List<PartVersion>, draft: Map<String, Set<String>>): Map<String, PartChange> {
-    val byMod = versions.associateBy { it.mod.id }
-    return draft.mapNotNull { (id, keys) -> byMod[id]?.let { id to PartChange(it.mod.info.files.single().sha1, keys, it.active) } }.toMap()
+/**
+ * Which versions are in use once [use] are taken and [drop] are given back to the game. A version
+ * takes all its parts, and whatever held any of them is out of use; of two in [use] for one part
+ * the later one stays.
+ */
+fun choose(mods: List<LibraryMod>, use: Collection<String>, drop: Collection<String> = emptyList()): Set<String> {
+    val byId = mods.associateBy { it.id }
+    val holders = HashMap<String, LinkedHashMap<String, LibraryMod>>()
+    fun of(mod: LibraryMod) = mod.info.slots.firstOrNull()?.let { holders.getOrPut(it.logical) { LinkedHashMap() } }
+    for (mod in mods) if (mod.inUse) of(mod)?.put(mod.id, mod)
+    for (id in drop) byId[id]?.let { of(it)?.remove(id) }
+    for (id in use) {
+        val mod = byId[id] ?: continue
+        val file = of(mod) ?: continue
+        file.values.removeAll { other -> other.info.slots.any { a -> mod.info.slots.any(a::overlaps) } }
+        file[id] = mod
+    }
+    return holders.values.flatMapTo(LinkedHashSet()) { it.keys }
 }
 
 /** Artwork stages share their outfit's heading, as its models and animated artwork do. */
