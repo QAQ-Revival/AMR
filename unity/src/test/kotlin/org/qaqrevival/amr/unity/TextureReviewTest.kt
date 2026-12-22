@@ -60,7 +60,8 @@ class TextureReviewTest {
             return sum.toDouble() / count
         }
         val low = resize(pc, 592)
-        val hd = low.enhance(TextureQuality.scale(low.w, low.h, 2048))
+        val page = review.options.first().first
+        val hd = page.enhance(low, TextureQuality.scale(low.w, low.h, 2048))
         assertEquals(1184, hd.w)
         fun error(s: Surface): Double {
             var sum = 0L

@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.unity.assets.AudioEntry
+import org.qaqrevival.amr.unity.assets.AtlasReconstruction
 import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.assets.FaceSet
 import org.qaqrevival.amr.unity.assets.ImageEntry
@@ -113,30 +114,35 @@ object ViewerDecode {
             require(atlas.pages.size == 1)
             listOf(singlePage)
         } else atlas.pages.indices.map { i ->
-            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media, enhance)?.let(media::image) }
+            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media, enhance, atlas, i)?.let(media::image) }
         }
         return LoadedSpine(entry, data, pages)
     }
 
-    fun pixels(contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia, enhance: Boolean = false): Pixels? {
+    fun pixels(
+        contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia,
+        enhance: Boolean = false, atlas: SpineAtlas? = null, page: Int = 0,
+    ): Pixels? {
         val color = contents.texture(pair.color) ?: return null
         // A sprite cut from a sheet is decoded at full size, so the cut stays sharp.
         val side = if (crop != null) maxOf(color.width, color.height) else maxSide
         val pixels = media.decode(color, side) ?: return null
         val argb = pixels.argb
         val mask = pair.alpha?.takeUnless { pair.fallbackAlpha && argb.any { pixel -> pixel ushr 24 != 255 } }
-        mask?.let { contents.texture(it) }?.let { media.decode(it, side) }?.let { alpha ->
+        if (mask != null) {
+            val alpha = contents.texture(mask)?.let { media.decode(it, side) } ?: return null
             Textures.applyAlphaInPlace(argb, alpha.argb, pixels.width, pixels.height, alpha.width, alpha.height)
         }
         // Materials do not say reliably whether colours are premultiplied: battle models are,
         // base models and animated artwork mostly are not. The pixels themselves tell.
         val premultiplied = pair.premultiplied && looksPremultiplied(argb)
-        if (enhance && premultiplied && mask != null) TextureQuality.repairSplitEdges(argb, pixels.width, pixels.height)
         fun finish(w: Int, h: Int, data: IntArray): Pixels {
             if (!enhance) return Pixels(w, h, data, premultiplied)
             val factor = TextureQuality.scale(w, h, maxSide)
             if (maxSide < 1024 || factor == 0 || maxOf(color.width, color.height) > side) return Pixels(w, h, data, premultiplied)
-            return Pixels(w * factor, h * factor, TextureQuality.enhance(data, w, h, factor, premultiplied), premultiplied)
+            val enhanced = if (atlas != null) AtlasReconstruction.enhance(data, w, h, factor, premultiplied, atlas, page)
+                else TextureQuality.enhance(data, w, h, factor, premultiplied)
+            return Pixels(w * factor, h * factor, enhanced, premultiplied)
         }
         if (crop == null) return finish(pixels.width, pixels.height, argb)
         val scale = pixels.width.toFloat() / color.width

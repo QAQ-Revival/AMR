@@ -27,44 +27,10 @@ object TextureQuality {
         return pack(a, ((p ushr 16 and 255) * a + 127) / 255, ((p ushr 8 and 255) * a + 127) / 255, ((p and 255) * a + 127) / 255)
     }
 
-    /** Separate block compression can make a PMA edge brighter than its opaque fill.
-     * Read only opaque neighbours, which remain unchanged throughout the pass. */
+    /** Compatibility entry point for split-alpha material pages. */
     fun repairSplitEdges(pixels: IntArray, width: Int, height: Int) {
         require(width > 0 && height > 0 && width.toLong() * height == pixels.size.toLong())
-        if (maxOf(width, height) > 2048) return
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val a = p ushr 24
-            if (a >= 248 || p and 0xffffff == 0) continue
-            val x = i % width
-            val y = i / width
-            var mr = -1
-            var mg = 0
-            var mb = 0
-            for (yy in maxOf(0, y - 1)..minOf(height - 1, y + 1)) {
-                for (xx in maxOf(0, x - 1)..minOf(width - 1, x + 1)) {
-                    val q = pixels[yy * width + xx]
-                    val coverage = q ushr 24
-                    if (coverage < 248) continue
-                    mr = maxOf(mr, minOf(255, (q ushr 16 and 255) * 255 / coverage))
-                    mg = maxOf(mg, minOf(255, (q ushr 8 and 255) * 255 / coverage))
-                    mb = maxOf(mb, minOf(255, (q and 255) * 255 / coverage))
-                }
-            }
-            val r = p ushr 16 and 255
-            val g = p ushr 8 and 255
-            val b = p and 255
-            if (mr >= 0) {
-                val cr = mr * a / 255
-                val cg = mg * a / 255
-                val cb = mb * a / 255
-                val count = (if (r > cr + 5) 1 else 0) + (if (g > cg + 5) 1 else 0) + (if (b > cb + 5) 1 else 0)
-                if (count >= 2 || maxOf(r, g, b) > a + 5) {
-                    pixels[i] = pack(a, minOf(r, cr), minOf(g, cg), minOf(b, cb))
-                    continue
-                }
-            }
-        }
+        if (maxOf(width, height) <= 2048) AtlasReconstruction.repair(pixels, width, height, true, null)
     }
 
     private fun distance(p: Int, q: Int): Int = maxOf(

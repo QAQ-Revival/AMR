@@ -4,6 +4,7 @@ import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.assets.*
 import org.qaqrevival.amr.unity.io.UnityFormatException
 import org.qaqrevival.amr.unity.serialized.*
+import org.qaqrevival.amr.unity.spine.SpineAtlas
 
 /** The Android host supplies ETC/ASTC decoding through GLES. Tests need no device. */
 class TextureCodec(
@@ -21,7 +22,10 @@ class TextureCodec(
 internal fun Int.isDesktopBlock() = this == 10 || this == 12 || this in 24..29
 
 /** A transferable page, including its explicit red-channel coverage texture if any. */
-internal class Page(val pair: TexturePair, val spine: SpineEntry?, val fixed: Boolean, val primary: Boolean) {
+internal class Page(
+    val pair: TexturePair, val spine: SpineEntry?, val fixed: Boolean, val primary: Boolean,
+    private val atlas: Lazy<SpineAtlas?>? = null, private val pageIndex: Int = 0,
+) {
     val id = pair.color.pathId
     val mask = pair.alpha?.pathId
     val ids = setOfNotNull(id, mask)
@@ -32,11 +36,10 @@ internal class Page(val pair: TexturePair, val spine: SpineEntry?, val fixed: Bo
     }
 
     /** The exact same pixel path is used for preview and for writing the game file. */
-    fun enhance(input: Surface, factor: Int, preserveInput: Boolean = false): Surface {
-        val repair = input.pma && spine != null && mask != null
-        val surface = if (repair && preserveInput) Surface(input.w, input.h, input.data.copyOf(), true) else input
-        if (repair) TextureQuality.repairSplitEdges(surface.data, surface.w, surface.h)
-        return surface.enhance(factor)
+    fun enhance(input: Surface, factor: Int): Surface {
+        if (spine == null) return input.enhance(factor)
+        val out = AtlasReconstruction.enhance(input.data, input.w, input.h, factor, input.pma, atlas?.value, pageIndex)
+        return Surface(input.w * factor, input.h * factor, out, input.pma)
     }
 
     fun pixels(read: (Long) -> TextureData?, codec: TextureCodec): Surface? {
@@ -88,8 +91,14 @@ internal class Pages(file: SerializedFile, resources: Map<String, ByteArray>) {
             rd?.map("texture")?.long("m_PathID")?.let(fixed::add)
         }
         val pages = mutableListOf<Page>()
-        for (spine in contents.spines) for (pair in spine.pages.filterNotNull()) {
-            pages += Page(pair, spine, atlas || pair.color.pathId in fixed, true)
+        for (spine in contents.spines) {
+            val bounds = lazy {
+                val text = contents.textBytes(spine.atlas)?.decodeToString()
+                if (text == null) null else runCatching { SpineAtlas.parse(text) }.getOrNull()
+            }
+            for ((index, pair) in spine.pages.withIndex()) {
+                if (pair != null) pages += Page(pair, spine, atlas || pair.color.pathId in fixed, true, bounds, index)
+            }
         }
         fun add(image: ImageEntry) {
             pages += Page(image.texture, null, atlas || image.texture.color.pathId in fixed, image.primary)

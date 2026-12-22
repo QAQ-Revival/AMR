@@ -58,7 +58,7 @@ class TextureReview(
             return Pairing(a, b, 0)
         }
         val factor = page.qualityFactor(left.pages.read(page.id) ?: return null, left.pages.shared)
-        return Pairing(a, if (factor == 0) a else page.enhance(a, factor, preserveInput = true), factor)
+        return Pairing(a, if (factor == 0) a else page.enhance(a, factor), factor)
     }
 }
 

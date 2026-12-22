@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.qaqrevival.amr.unity.assets.TextureData
+import org.qaqrevival.amr.unity.assets.AtlasReconstruction
 import org.qaqrevival.amr.unity.audio.AudioDecoder
 import org.qaqrevival.amr.unity.spine.BlendMode
 import org.qaqrevival.amr.unity.spine.SpineBatch
@@ -36,7 +37,7 @@ class AndroidViewerMedia(private val context: Context) : ViewerMedia {
         // ARGB_8888 keeps R, G, B, A bytes, which a little-endian int reads as ABGR.
         val abgr = IntArray(pixels.argb.size)
         for (i in abgr.indices) {
-            val p = pixels.argb[i]
+            val p = AtlasReconstruction.bounded(pixels.argb[i])
             abgr[i] = (p and 0xFF00FF00.toInt()) or ((p shr 16) and 0xFF) or ((p and 0xFF) shl 16)
         }
         val bitmap = Bitmap.createBitmap(pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
