@@ -115,8 +115,10 @@ class BundleParts private constructor(
         private val operator = Regex("""char_\d+_[a-z0-9]+""")
 
         /** Fast discovery only reads the serialized node and the AssetBundle object. */
-        fun inspect(bytes: ByteArray): BundleParts? {
-            val node = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }.serializedNodes.singleOrNull() ?: return null
+        fun inspect(bytes: ByteArray): BundleParts? = inspect(BundleFile.read(bytes) { _, flags -> flags and 4 == 0 })
+
+        fun inspect(bundle: BundleFile): BundleParts? {
+            val node = bundle.serializedNodes.singleOrNull() ?: return null
             val file = SerializedFile.readSelected(node.data) { type, _, _, _ -> type == ClassId.ASSET_BUNDLE }
             return if (file.targetPlatform in setOf(5, 13, 19)) read(file) else null
         }

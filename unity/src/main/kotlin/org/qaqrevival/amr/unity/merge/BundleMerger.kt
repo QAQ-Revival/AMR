@@ -283,10 +283,11 @@ object BundleMerger {
      */
     fun cut(source: BundleFile, keys: Set<String>, compression: Int = CompressionType.LZ4): ByteArray = Cutter(source).cut(keys, compression)
 
-    /** One bundle opened to have several parts cut out of it. */
-    class Cutter(private val source: BundleFile) {
+    /** When [consume] is set the caller gives up the decompressed source. SerializedFile
+     * already owns copies of the objects, including any large inline texture data. */
+    class Cutter(private val source: BundleFile, consume: Boolean = false) {
         private val node = source.serializedNodes.singleOrNull() ?: throw UnityFormatException("Expected one serialized file")
-        private val file = SerializedFile.read(node.data)
+        private val file = SerializedFile.read(node.data).also { if (consume) node.data = ByteArray(0) }
         private val resources = source.resourceMap()
         private val byId = file.objects.associateBy { it.pathId }
         val parts = BundleParts.read(file) ?: throw UnityFormatException("Missing containers")
@@ -311,23 +312,35 @@ object BundleMerger {
             nodes.first { it.path == node.path }.data = target.sf.write()
             for ((name, data) in streams) if (nodes.none { it.path == name }) nodes += BundleNode(name, 0, data)
             val bytes = BundleFile(source.formatVersion, source.playerVersion, source.engineVersion, source.flags, nodes, compression).write(compression)
+            nodes.clear() // Let go of the uncompressed cut before reading it back.
             verify(bytes, keys, kept)
             return bytes
         }
 
         /** The cut is what gets kept, so it is read back before the file it came from is let go. */
         private fun verify(bytes: ByteArray, keys: Set<String>, kept: Set<Long>) {
-            val reread = SerializedFile.read(BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }.serializedNodes.single().data)
+            val data = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }.serializedNodes.single().data
+            val remaining = kept.toMutableSet()
+            var tables = 0
+            val reread = SerializedFile.readSelected(data) { type, id, _, _ ->
+                if (type == ClassId.ASSET_BUNDLE) {
+                    tables++
+                    true
+                } else {
+                    if (!remaining.remove(id) || byId[id]?.classId != type) throw UnityFormatException("Unexpected cut object $id")
+                    // Stream offsets can change. Check their IDs and types above, without
+                    // copying all inline pixels just to discard them after verification.
+                    !StreamRefs.mayHaveStreams(type)
+                }
+            }
+            if (tables != 1 || remaining.isNotEmpty()) throw UnityFormatException("Object count mismatch after cut")
             val now = BundleParts.read(reread)
             if (now == null || now.name != parts.name || now.objects != parts.objects.filterKeys { it in keys })
                 throw UnityFormatException("Cut lost a part of ${parts.name}")
             for (obj in reread.objects) {
-                if (obj.classId == ClassId.ASSET_BUNDLE) continue
-                val before = byId.getValue(obj.pathId)
-                if (obj.pathId !in kept || obj.classId != before.classId ||
-                    !StreamRefs.mayHaveStreams(obj.classId) && !obj.data.contentEquals(before.data)) throw UnityFormatException("Cut changed object ${obj.pathId}")
+                if (obj.classId != ClassId.ASSET_BUNDLE && !obj.data.contentEquals(byId.getValue(obj.pathId).data))
+                    throw UnityFormatException("Cut changed object ${obj.pathId}")
             }
-            if (reread.objects.size != kept.size + 1) throw UnityFormatException("Object count mismatch after cut")
         }
     }
 

@@ -195,6 +195,22 @@ class LibraryTest {
         assertTrue(frame.before.data.contentEquals(frame.after.data))
     }
 
+    @Test fun largeInlineTexturesAreReleasedOnCutAndArtIsNotDuplicated() {
+        val root = System.getProperty("amr.bundles")?.let(::File)
+        org.junit.Assume.assumeTrue(root != null && File(root, "cast3-game.ab").isFile && File(root,"cast3-mod.ab").isFile)
+        val data = File(root, "cast3-mod.ab").readBytes()
+        val opened = BundleFile.read(data)
+        val diff = BundleMerger.delta(BundleFile.read(File(root, "cast3-game.ab").readBytes()), opened)
+        val source = version("one", "chararts/char_286_cast3.ab")
+        val file = source.file.copy(delta = diff.delta.sorted())
+        val plan = Pieces.plan(file, true) { BundleParts.inspect(opened) }
+        assertEquals(setOf("base", "battle"), plan.map { it.parts.single().substringBefore(':') }.toSet())
+        Pieces.cut(source.copy(file = file), opened, plan) { info, slice ->
+            assertTrue(opened.serializedNodes.single().data.isEmpty())
+            assertEquals(info.parts, BundleParts.inspect(slice)!!.objects.keys.toList())
+        }
+    }
+
     @Test fun originalOutfitOnlyStoresChangedParts() {
         val root = System.getProperty("amr.bundles")?.let(::File)
         org.junit.Assume.assumeTrue(root != null && File(root,"ulpia-game.ab").isFile)

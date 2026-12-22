@@ -51,8 +51,12 @@ object Pieces {
      * Cuts [pieces] out of [bytes] and hands each to [write] with its record, one at a time.
      * Nothing of [source] but the parts, their file and what they change differs between them.
      */
-    fun cut(source: ModInfo, bytes: ByteArray, pieces: List<Piece>, write: (ModInfo, ByteArray) -> Unit) {
-        val cutter = BundleMerger.Cutter(BundleFile.read(bytes))
+    fun cut(source: ModInfo, bytes: ByteArray, pieces: List<Piece>, write: (ModInfo, ByteArray) -> Unit) =
+        cut(source, BundleFile.read(bytes), pieces, write)
+
+    /** Takes ownership of the already decoded bundle. */
+    fun cut(source: ModInfo, opened: BundleFile, pieces: List<Piece>, write: (ModInfo, ByteArray) -> Unit) {
+        val cutter = BundleMerger.Cutter(opened, consume = true)
         for (piece in pieces) {
             val slice = cutter.cut(piece.parts.toSet())
             val sha1 = Hashes.sha1(slice)

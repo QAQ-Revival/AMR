@@ -751,10 +751,11 @@ class ModImporter(
             .sortedWith(compareByDescending<Pair<String, File>> { it.second.nameWithoutExtension.lowercase().let { n -> n.startsWith("preview") || n.startsWith("cover") || n.contains("预览") } }.thenBy { it.first })
             .take(8).map { it.second }
         // A part has its own still drawn when a list shows it, so only a bundle kept whole gets a picture here.
-        val stored = write(source, bytes, Pieces.plan(file, trim = true) { runCatching { BundleParts.inspect(bytes) }.getOrNull() }, skip = session.present, session = session, game = game) { info, dir ->
+        val plan = Pieces.plan(file, trim = true) { bundle?.let { runCatching { BundleParts.inspect(it) }.getOrNull() } }
+        val stored = write(source, bytes, plan, skip = session.present, session = session, game = game, opened = bundle) { info, dir ->
             covers.mapIndexedNotNull { i, picture -> savePreview(picture, File(dir, "image$i.webp"))?.name }.ifEmpty {
                 if (info.cut || bundle == null) emptyList()
-                else renderPreviews(bundle, dir, renders, changed = info.file.delta, textureOnly = file.textureOnly)
+                else renderPreviews(if (plan.first().cut) BundleFile.read(bytes) else bundle, dir, renders, changed = info.file.delta, textureOnly = file.textureOnly)
             }
         }
         library.adopt(stored)
@@ -771,7 +772,7 @@ class ModImporter(
      */
     private suspend fun write(
         source: ModInfo, bytes: ByteArray, pieces: List<Piece>, skip: MutableSet<String>,
-        session: Session? = null, game: GameSession? = null, draw: (ModInfo, File) -> List<String>,
+        session: Session? = null, game: GameSession? = null, opened: BundleFile?, draw: (ModInfo, File) -> List<String>,
     ): List<ModInfo> {
         val staged = ArrayList<ModInfo>()
         fun put(info: ModInfo, data: ByteArray) {
@@ -787,7 +788,7 @@ class ModImporter(
             var plan = pieces
             if (plan.first().cut) {
                 try {
-                    Pieces.cut(source, bytes, plan, ::put)
+                    Pieces.cut(source, checkNotNull(opened), plan, ::put)
                 } catch (e: Exception) {
                     if (e is CancellationException || !Pieces.uncuttable(e)) throw e
                     log.warn("Kept in one piece · ${source.file.logical} · ${e.message}", "Import")
@@ -832,7 +833,8 @@ class ModImporter(
                 val current = game.index.resolve(info.file.logical) ?: continue
                 val pristine = engine.pristineOriginal(game, current) ?: continue
                 val bytes = library.fileOf(info).readBytes()
-                val result = BundleMerger.delta(BundleFile.read(pristine), BundleFile.read(bytes), engine.codec)
+                val opened = BundleFile.read(bytes)
+                val result = BundleMerger.delta(BundleFile.read(pristine), opened, engine.codec)
                 val file = if (!result.matchedFile) info.file else info.file.copy(
                     delta = result.delta.sorted(), deltaVersion = game.index.versionId, comparisonVersion = COMPARISON_VERSION,
                     replaced = result.replaced, added = result.added, identical = result.identical,
@@ -842,7 +844,7 @@ class ModImporter(
                     result.delta.isEmpty() -> ModWarning(ModWarning.NO_CHANGE, info.file.path)
                     else -> null
                 }))
-                val pieces = Pieces.plan(file, trim = true) { runCatching { BundleParts.inspect(bytes) }.getOrNull() }
+                val pieces = Pieces.plan(file, trim = true) { runCatching { BundleParts.inspect(opened) }.getOrNull() }
                 if (!pieces.first().cut) {
                     val measured = source.copy(parts = pieces.single().parts)
                     val duplicate = library.sameVersion(measured)
@@ -857,7 +859,7 @@ class ModImporter(
                 }
                 val covers = info.previews.filter { !it.startsWith("render") }
                 val present = LinkedHashSet<String>()
-                val stored = write(source, bytes, pieces, present) { _, dir ->
+                val stored = write(source, bytes, pieces, present, opened = opened) { _, dir ->
                     covers.filter { name -> runCatching { library.previewOf(info.id, name).copyTo(File(dir, name), overwrite = true) }.isSuccess }
                 }
                 if (stored.any { it.id == info.id }) {
