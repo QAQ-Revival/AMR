@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.offset
@@ -748,12 +749,42 @@ fun AmrDialog(
     confirmEnabled: Boolean = true,
     onDismissAction: () -> Unit = onDismissRequest,
     onConfirm: () -> Unit = {},
+    alternate: String? = null,
+    alternateEnabled: Boolean = true,
+    onAlternate: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     GlassDialog(onDismissRequest = onDismissRequest, show = show, backdrop = LocalRootBackdrop.current, title = title, summary = summary) {
         Column(Modifier.fillMaxWidth()) {
             content()
-            if (dismiss != null || confirm != null) {
+            if (alternate != null && dismiss != null && confirm != null) {
+                val style = MiuixTheme.textStyles.button
+                val measurer = rememberTextMeasurer()
+                val width = with(LocalDensity.current) {
+                    remember(measurer, style, dismiss, alternate, confirm, fontScale) {
+                        listOf(dismiss, alternate, confirm).maxOf { measurer.measure(it, style, maxLines = 1).size.width }.toDp()
+                    }
+                }
+                @Composable
+                fun choice(text: String, modifier: Modifier, enabled: Boolean, primary: Boolean, click: () -> Unit) {
+                    GlassDialogButton(onClick = click, enabled = enabled, modifier = modifier, minWidth = 0.dp,
+                        role = if (primary) GlassDialogButtonRole.Primary else GlassDialogButtonRole.Normal,
+                        insideMargin = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) {
+                        Text(text, style = style, textAlign = TextAlign.Center)
+                    }
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    val stacked = (width + 10.dp) * 3 + 12.dp > maxWidth
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            choice(dismiss, Modifier.weight(1f), true, false, onDismissAction)
+                            choice(alternate, Modifier.weight(1f), alternateEnabled, false, onAlternate)
+                            if (!stacked) choice(confirm, Modifier.weight(1f), confirmEnabled, true, onConfirm)
+                        }
+                        if (stacked) choice(confirm, Modifier.fillMaxWidth(), confirmEnabled, true, onConfirm)
+                    }
+                }
+            } else if (dismiss != null || confirm != null) {
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (dismiss != null) {
                         GlassDialogButton(onClick = onDismissAction, modifier = Modifier.weight(1f)) { DialogLabel(dismiss) }

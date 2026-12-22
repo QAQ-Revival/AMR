@@ -106,14 +106,27 @@ class ZoomState {
  * Pinch to zoom, double-tap to zoom in or back, [onTap] for a single tap. One finger only moves
  * a zoomed picture; otherwise it is left to the page, which scrolls or turns its tabs.
  */
-fun Modifier.zoomable(state: ZoomState, onTap: (() -> Unit)? = null): Modifier = this
-    .pointerInput(state) {
+fun Modifier.zoomable(
+    state: ZoomState, onTap: (() -> Unit)? = null,
+    dragHandle: ((Offset, IntSize) -> ((Offset) -> Unit)?)? = null,
+): Modifier = this
+    .pointerInput(state, dragHandle) {
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false)
+            // Pick a handle at touch-down in viewport coordinates. It owns the
+            // drag even when zoomed, until a second finger starts a pinch.
+            var drag = dragHandle?.invoke(down.position, size)
             do {
                 val event = awaitPointerEvent()
                 val fingers = event.changes.count { it.pressed }
-                if (fingers >= 2 || (fingers == 1 && state.zoomed)) {
+                if (fingers >= 2) drag = null
+                if (fingers == 1 && drag != null) {
+                    val change = event.changes.first { it.pressed }
+                    if (change.positionChanged()) {
+                        drag(change.position)
+                        change.consume()
+                    }
+                } else if (fingers >= 2 || (fingers == 1 && state.zoomed)) {
                     state.transform(event.calculateZoom(), event.calculatePan(), event.calculateCentroid(useCurrent = true), size)
                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }

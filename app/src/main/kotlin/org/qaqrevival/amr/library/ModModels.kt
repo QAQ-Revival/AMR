@@ -92,6 +92,8 @@ data class ModInfo(
     /** The file is known to change no object of the game's: the game's own, carried along in a pack. */
     val changesNothing: Boolean get() = file.delta?.isEmpty() == true
     val unresolved: Boolean get() = file.logical == null
+    /** The container list alone does not tell us which parts changed. */
+    val awaitingSplit: Boolean get() = pending && parts.size > 1
 
     /** The places in the game this version takes when it is used; none while its game file is unknown. */
     val slots: List<PartRef> get() {

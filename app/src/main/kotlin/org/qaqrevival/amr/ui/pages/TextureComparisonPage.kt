@@ -1,11 +1,15 @@
 package org.qaqrevival.amr.ui.pages
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.platform.LocalWindowInfo
+import org.qaqrevival.amr.work.HeldImport
+import org.qaqrevival.amr.work.SimilarImport
+import org.qaqrevival.amr.work.ImportDecision
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -79,7 +83,7 @@ private suspend fun <T> loadComparison(block: suspend CoroutineScope.() -> T): R
 internal class Frame(
     val a: ImageBitmap, val b: ImageBitmap, val mask: DifferenceMask?,
     val stats: TextureDifference.Result?, val sizeA: String, val sizeB: String,
-    val skipped: Boolean, val pose: Boolean,
+    val skipped: Boolean, val pose: Boolean, val sampled: Boolean = false,
 )
 
 private fun Surface.image(media: ViewerMedia) = media.image(Pixels(w, h, data, pma))
@@ -102,12 +106,13 @@ private fun frame(
     val right = pair.after
     val stats = when {
         entry.layoutChanged -> TextureDifference.Result(Kind.LAYOUT)
-        hd -> null
+        hd || pair.sampled -> null
         else -> TextureDifference.compare(left.data, left.w, left.h, right.data, right.w, right.h, check)
     }
     check()
-    val sizeA = "${left.w}×${left.h}"
-    val sizeB = "${right.w}×${right.h}"
+    val original = if (pair.sampled) review.sourceSizes(index) else null
+    val sizeA = original?.first?.let { "${it.first}×${it.second}" } ?: "${left.w}×${left.h}"
+    val sizeB = original?.second?.let { "${it.first}×${it.second}" } ?: "${right.w}×${right.h}"
     val a = left.image(media)
     val b = if (left === right) a else right.image(media)
     val spine = entry.spine ?: entry.originalSpine?.takeIf { entry.layoutChanged && it.pages.size == 1 }
@@ -124,10 +129,10 @@ private fun frame(
         val second = runCatching { snapshot(b, true) }.getOrNull()
         if (first != null && second != null) {
             val mask = DifferenceMask.between(first.surface(), second.surface(), check)
-            return Frame(first, second, mask, stats, sizeA, sizeB, skipped, true)
+            return Frame(first, second, mask, stats, sizeA, sizeB, skipped, true, pair.sampled)
         }
     }
-    return Frame(a, b, DifferenceMask.between(left, right, check), stats, sizeA, sizeB, skipped, false)
+    return Frame(a, b, DifferenceMask.between(left, right, check), stats, sizeA, sizeB, skipped, false, pair.sampled)
 }
 
 internal enum class CompareMode(val label: Int) {
@@ -223,45 +228,118 @@ internal fun ColumnScope.ComparisonView(
 
 
 @Composable
-internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
-    val amr = LocalAmr.current
-    val review = offer.comparison ?: return
-    val scheme = MiuixTheme.colorScheme
-    fun decide(keep: Boolean) { offer.decision.complete(keep) }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { decide(false) },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+internal fun ImportComparison(offer: HeldImport, show: Boolean, onHide: () -> Unit) {
+    val pages = offer.comparisons
+    val pager = rememberPagerState { pages.size }
+    val scope = rememberCoroutineScope()
+    val current = pager.currentPage
+    val item = pages[current]
+    var decisions by rememberSaveable(offer.sessionId) { mutableStateOf(IntArray(pages.size)) }
+    var moving by remember { mutableStateOf(false) }
+    val window = LocalWindowInfo.current.containerSize
+    val height = with(LocalDensity.current) { (window.height.toDp() * .58f).coerceIn(220.dp, 580.dp) }
+
+    fun decide(choice: ImportDecision) {
+        if (moving || pager.isScrollInProgress || offer.decision.isCompleted) return
+        val updated = decisions.copyOf()
+        updated[current] = choice.ordinal + 1
+        decisions = updated
+        val next = updated.indices.firstOrNull { it > current && updated[it] == 0 } ?: updated.indexOf(0)
+        if (next == -1) {
+            offer.submit(updated.map { ImportDecision.entries[it - 1] })
+        } else {
+            moving = true
+            scope.launch {
+                try { pager.animateScrollToPage(next) } finally { moving = false }
+            }
+        }
+    }
+
+    val part = listOf(partOwner(item.logical, item.part), partLabel(item.part, item.logical))
+        .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+    val labels = listOf(stringResource(R.string.import_skip_one), stringResource(R.string.import_keep_one),
+        stringResource(R.string.import_keep_both))
+    val selected = labels.getOrNull(decisions[current] - 1)
+    AmrDialog(
+        show = show,
+        title = stringResource(R.string.similar_import) + "  ${current + 1}/${pages.size}",
+        summary = if (selected != null) "$part  ·  ✓ $selected" else part,
+        onDismissRequest = onHide,
+        dismiss = labels[0], alternate = labels[1], confirm = labels[2],
+        alternateEnabled = item.existingLayer != null,
+        onDismissAction = { decide(ImportDecision.EXISTING) },
+        onAlternate = { decide(ImportDecision.NEW) },
+        onConfirm = { decide(ImportDecision.BOTH) },
     ) {
-        Column(Modifier.fillMaxSize().background(scheme.surface).systemBarsPadding().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.similar_import), style = MiuixTheme.textStyles.headline2)
-            Text(offer.files.last(), style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            var index by remember { mutableIntStateOf(0) }
-            var mode by remember { mutableStateOf(CompareMode.WIPE) }
-            if (review.options.size > 1) {
-                ChoiceStrip(review.options.map { it.name }, index) { index = it }
-            }
-            val loaded by produceState<Result<Frame>?>(null, index) {
-                value = null
-                value = loadComparison { frame(review, index, amr.media, hd = false, pose = true) { ensureActive() } }
-            }
-            val shown = loaded?.getOrNull()
-            if (shown == null) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Footnote(stringResource(if (loaded == null) R.string.compare_reading else R.string.compare_unknown))
-                }
+        HorizontalPager(
+            state = pager, modifier = Modifier.fillMaxWidth().height(height),
+            key = { pages[it].id }, pageSpacing = 12.dp,
+        ) { page ->
+            val entry = pages[page]
+            // Retain only the settled page's decoded resources. A dragged-in
+            // neighbour can be identified without opening another large AB.
+            if (show && page == pager.settledPage) {
+                ImportReviewPage(entry)
             } else {
-                val zoom = remember(shown) { ZoomState() }
-                val area = Modifier.fillMaxWidth().weight(1f)
-                val first = "A · " + stringResource(R.string.import_existing) + " · " + offer.files[0] + "  " + shown.sizeA
-                val last = "B · " + stringResource(R.string.import_incoming) + " · " + offer.files[1] + "  " + shown.sizeB
-                ComparisonView(shown, first, last, zoom, area, mode, { mode = it }, hd = false)
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Footnote(entry.incoming) }
             }
-            Footnote(stringResource(R.string.import_match_hint))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                InlineAction(stringResource(R.string.import_skip_one), { decide(false) })
-                InlineAction(stringResource(R.string.import_keep_one), { decide(true) }, tone = ActionTone.Primary)
+        }
+        Text(
+            stringResource(if (item.existingLayer == null) R.string.import_match_shared else R.string.import_match_hint,
+                decisions.count { it != 0 }, pages.size),
+            modifier = Modifier.padding(top = 6.dp).fillMaxWidth(), textAlign = TextAlign.Center,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1,
+        )
+    }
+}
+
+@Composable
+private fun reviewLabels(review: TextureReview): List<String> {
+    val names = review.options.map { item ->
+        when (item.role) {
+            SpineRole.FRONT -> stringResource(R.string.viewer_role_front)
+            SpineRole.BACK -> stringResource(R.string.viewer_role_back)
+            SpineRole.BASE -> stringResource(R.string.viewer_role_base)
+            else -> if (item.name.startsWith("char_",true) && review.options.size == 2 &&
+                review.options.any { it.name.equals(item.name + "b",true) || (item.name.endsWith("b",true) && it.name.equals(item.name.dropLast(1),true)) }) {
+                stringResource(if (item.name.endsWith("b",true)) R.string.compare_companion else R.string.compare_main)
+            } else item.name
+        }
+    }
+    return names.mapIndexed { i, name -> if (names.count { it == name } > 1) "$name · ${i + 1}" else name }
+}
+
+@Composable
+private fun ImportReviewPage(entry: SimilarImport) {
+    val amr = LocalAmr.current
+    var index by rememberSaveable(entry.id) { mutableIntStateOf(0) }
+    var mode by rememberSaveable(entry.id) { mutableStateOf(CompareMode.WIPE) }
+    val opened by produceState<Result<TextureReview>?>(null, entry) {
+        value = loadComparison { entry.load() }
+    }
+    val review = opened?.getOrNull()
+    val page = index.coerceIn(0, (review?.options?.lastIndex ?: 0).coerceAtLeast(0))
+    val loaded by produceState<Result<Frame>?>(null, review, page) {
+        value = null
+        if (review != null) value = loadComparison { frame(review, page, amr.media, hd = false, pose = true) { ensureActive() } }
+    }
+    val shown = loaded?.getOrNull()
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (review != null && review.options.size > 1) {
+            ChoiceStrip(reviewLabels(review), page) { index = it }
+        }
+        val first = "A · " + stringResource(R.string.import_existing) + " · " + entry.existing
+        val last = "B · " + stringResource(R.string.import_incoming) + " · " + entry.incoming
+        if (shown == null) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val status = if (opened?.isFailure == true || loaded?.isFailure == true) R.string.compare_unknown else R.string.compare_reading
+                Footnote("$first\n$last\n" + stringResource(status))
             }
+        } else {
+            val zoom = remember(shown) { ZoomState() }
+            if (shown.sampled) Footnote(stringResource(R.string.compare_sampled))
+            ComparisonView(shown, "$first  ${shown.sizeA}", "$last  ${shown.sizeB}", zoom,
+                Modifier.fillMaxWidth().weight(1f), mode, { mode = it }, hd = false)
         }
     }
 }
@@ -301,7 +379,9 @@ internal fun TextureComparisonPage(route: Route.Compare) {
             ensureActive()
             val right = second?.let { read(it) }
             TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed,
-                if (hd && right == null) left.originalAtlas() else null)
+                if (hd && right == null) left.originalAtlas() else null, previewPage = { texture ->
+                    amr.media.decode(texture, 1536)?.let { Surface(it.width, it.height, it.argb, false) }
+                })
                 .also { require(it.options.isNotEmpty()) }
         }
     }
@@ -337,16 +417,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
         if (review != null && (review.options.size > 1 || option?.spine != null)) {
             Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (review.options.size > 1) {
-                    val names = review.options.map { item ->
-                        when (item.role) {
-                            SpineRole.FRONT -> stringResource(R.string.viewer_role_front)
-                            SpineRole.BACK -> stringResource(R.string.viewer_role_back)
-                            SpineRole.BASE -> stringResource(R.string.viewer_role_base)
-                            else -> item.name
-                        }
-                    }
-                    ChoiceStrip(names.mapIndexed { i, name -> if (names.count { it == name } > 1) "$name · ${i + 1}" else name },
-                        index, Modifier.weight(1f)) { selection = it }
+                    ChoiceStrip(reviewLabels(review), index, Modifier.weight(1f)) { selection = it }
                 } else Spacer(Modifier.weight(1f))
                 if (option?.spine != null) InlineAction(
                     stringResource(if (pose) R.string.compare_atlas else R.string.compare_model), { pose = !pose })
@@ -379,6 +450,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                     val result = shown.stats
                     val mask = shown.mask
                     val label = when {
+                        shown.sampled -> stringResource(R.string.compare_sampled)
                         shown.skipped -> stringResource(R.string.compare_skipped)
                         mask == null -> stringResource(R.string.compare_layout)
                         result != null -> findingText(result)
@@ -449,10 +521,18 @@ private fun ComparePane(
     val divider = MiuixTheme.colorScheme.primary
     val currentFraction by rememberUpdatedState(fraction)
     val change by rememberUpdatedState(wipe)
-    var width by remember { mutableIntStateOf(1) }
-    val inset = with(LocalDensity.current) { 20.dp.roundToPx() }
-    Box(modifier.onSizeChanged { width = it.width.coerceAtLeast(1) }.clip(RoundedCornerShape(16.dp))
-        .background(if (grey) heatPaper else MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom)) {
+    val hit = with(LocalDensity.current) { 22.dp.toPx() }
+    val handle = remember(hit, wipe != null) {
+        if (wipe == null) null else { start: Offset, area: IntSize ->
+            val width = area.width.coerceAtLeast(1).toFloat()
+            val initial = currentFraction
+            if (kotlin.math.abs(start.x - (1f - initial) * width) > hit) null
+            else { at: Offset -> change?.invoke((initial - (at.x - start.x) / width).coerceIn(0f, 1f)); Unit }
+        }
+    }
+    Box(modifier.clip(RoundedCornerShape(16.dp))
+        .background(if (grey) heatPaper else MiuixTheme.colorScheme.surfaceContainer)
+        .zoomable(zoom, dragHandle = handle)) {
         // Redraw at the zoomed size so the preview never magnifies a screen-resolution cache.
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             fun layer(bitmap: ImageBitmap, alpha: Float, blend: BlendMode, fit: ImageBitmap = bitmap) {
@@ -477,17 +557,6 @@ private fun ComparePane(
                 if (second != null) layer(second, fraction, BlendMode.Plus)
             }
             if (highlight != null) layer(highlight, 1f, BlendMode.SrcOver, first)
-        }
-        if (wipe != null) {
-            Box(Modifier.offset { IntOffset(((1f - fraction)*width).roundToInt()-inset, 0) }
-                .width(40.dp).fillMaxHeight().pointerInput(width) {
-                    var position = 0f
-                    detectHorizontalDragGestures(onDragStart = { position = currentFraction }) { event, distance ->
-                        event.consume()
-                        position = (position - distance / width).coerceIn(0f, 1f)
-                        change?.invoke(position)
-                    }
-                })
         }
         Text(title, modifier = Modifier.padding(8.dp).background(Color.Black.copy(alpha = .62f), RoundedCornerShape(9.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp), color = Color.White, style = MiuixTheme.textStyles.footnote1,

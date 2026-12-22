@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import org.qaqrevival.amr.work.LockedArchive
 import org.qaqrevival.amr.work.HeldImport
+import org.qaqrevival.amr.work.SimilarImport
+import org.qaqrevival.amr.work.ImportDecision
 import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.merge.ImportMatch
 import org.qaqrevival.amr.unity.merge.TextureReview
@@ -60,6 +62,7 @@ data class ImportOutcome(
     val identical: List<String> = emptyList(),
     /** Only newly accepted versions are offered for activation. */
     val usable: List<String> = emptyList(),
+    val reapply: Set<String> = emptySet(),
 )
 
 /**
@@ -86,14 +89,19 @@ class ModImporter(
         ExtractFailure.OTHER -> result.detail
     }
 
-    /** Save successes immediately and carry only the report and unresolved files over to retries. */
-    private class Session(val dir: File, val archives: ArchiveBatch, val ask: suspend (HeldImport) -> Boolean) {
+    private class Pending(val info: ModInfo, val comparison: SimilarImport)
+
+    /** Unambiguous imports are committed immediately. Similar versions stay in
+     * .incoming across archive password retries until the whole batch is known. */
+    private class Session(val dir: File, val archives: ArchiveBatch) {
+        val pending = linkedMapOf<String, Pending>()
+        val reapply = linkedSetOf<String>()
         val imported = ArrayList<ModInfo>()
         val duplicates = ArrayList<String>()
         val failures = ArrayList<String>()
         val identical = ArrayList<String>()
         val present = LinkedHashSet<String>()
-        val count get() = imported.size + duplicates.size + failures.size + identical.size
+        val count get() = imported.size + duplicates.size + failures.size + identical.size + pending.size
     }
 
     /** Who owns each game folder looked at, so that a file the game did not write is not taken for its own. */
@@ -110,7 +118,9 @@ class ModImporter(
     }
 
     fun discard(sessionId: String) {
-        sessions.remove(sessionId)?.dir?.deleteRecursively()
+        val session = sessions.remove(sessionId) ?: return
+        session.pending.keys.forEach { library.incoming(it).deleteRecursively() }
+        session.dir.deleteRecursively()
     }
 
     /** [source] under the name its provider shows for it, which a content URI does not carry. */
@@ -129,12 +139,12 @@ class ModImporter(
         answers: Map<Int, String>?,
         resumeSession: String?,
         progress: Progress,
-        ask: suspend (HeldImport) -> Boolean,
+        ask: suspend (HeldImport) -> Map<String, ImportDecision>,
     ): ImportOutcome = withContext(Dispatchers.IO) {
         val id = resumeSession ?: newId()
         val session = if (resumeSession == null) {
             val dir = File(context.cacheDir, "import/$id")
-            Session(dir, ArchiveBatch(dir, log, ::isUnityFs), ask).also { sessions[id] = it }
+            Session(dir, ArchiveBatch(dir, log, ::isUnityFs)).also { sessions[id] = it }
         } else sessions.getValue(id)
         try {
             val sources = if (answers == null) stage(items, session, id, remote, progress) else emptyList()
@@ -162,12 +172,20 @@ class ModImporter(
                 }
             }
             val keep = locked.isNotEmpty()
-            if (!keep) discard(id)
+            if (!keep) {
+                if (session.pending.isNotEmpty()) {
+                    val pages = session.pending.values.map { it.comparison }
+                    progress.update(t(R.string.import_review_waiting), 0, 0)
+                    val accepted = ask(HeldImport(id, pages.map { it.incoming }, pages))
+                    finishReview(session, accepted, progress)
+                }
+                discard(id)
+            }
             ImportOutcome(
                 session.imported, session.duplicates, session.failures, locked, session.archives.skipped,
-                sessionId = id.takeIf { keep }, identical = session.identical,
+                sessionId = id.takeIf { keep }, identical = session.identical, reapply = session.reapply,
                 usable = session.imported.map { it.id }.filter { found ->
-                    library.get(found)?.info?.let { !it.changesNothing && it.slots.isNotEmpty() } == true
+                    library.get(found)?.info?.let { !it.changesNothing && !it.awaitingSplit && it.slots.isNotEmpty() } == true
                 },
             )
         } catch (e: Throwable) {
@@ -560,8 +578,71 @@ class ModImporter(
         )
     }
 
-    /** Inspect only the same logical bundle and part. Keep an unreadable or
-     * unsupported version. Search all candidates for equality before asking. */
+    private suspend fun finishReview(session: Session, accepted: Map<String, ImportDecision>, progress: Progress) {
+        val kept = arrayListOf<ModInfo>()
+        val total = session.pending.size
+        for ((index, candidate) in session.pending.values.withIndex()) {
+            coroutineContext.ensureActive()
+            val info = candidate.info
+            progress.update(t(R.string.import_review_apply, info.name), index, total)
+            if (accepted.getValue(info.id) == ImportDecision.EXISTING) {
+                session.duplicates += t(R.string.import_declined, info.name, candidate.comparison.part)
+                library.incoming(info.id).deleteRecursively()
+                continue
+            }
+            try {
+                val existing = library.sameVersion(info)
+                if (existing != null) {
+                    session.duplicates += t(R.string.import_duplicate, info.name, existing.info.name)
+                    continue
+                }
+                kept += library.store(info)
+                log.info("${t(R.string.op_import)} · ${info.name}\n${info.source}\n${library.fileOf(info)}\n${info.file.logical} · ${info.parts.joinToString()}\nID ${info.id}", "Import")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.error(t(R.string.import_failed_log, info.name), e)
+                session.failures += t(R.string.item_detail, info.name, e.message ?: e.javaClass.simpleName)
+            }
+        }
+        library.adopt(kept)
+        session.imported += kept
+        val saved = kept.mapTo(hashSetOf()) { it.id }
+        // If several pages use the same reference, preserve it whenever a
+        // decision requires it. Never remove a linked part or a game original.
+        val byReference = session.pending.values.groupBy { it.comparison.existingLayer }
+        for ((layer, candidates) in byReference) {
+            if (layer == null || candidates.any { accepted[it.info.id] != ImportDecision.NEW || it.info.id !in saved }) continue
+            val incoming = candidates.last().info
+            try {
+                if (library.archiveReplaced(layer, incoming.id)) session.reapply += checkNotNull(incoming.file.logical).lowercase()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.error(t(R.string.import_failed_log, incoming.name), e)
+                session.failures += t(R.string.item_detail, incoming.name, e.message ?: e.javaClass.simpleName)
+            }
+        }
+        progress.update(t(R.string.import_review_done), total, total)
+    }
+
+    private fun reviewPair(info: ModInfo, other: BundleContents, incoming: BundleContents) =
+        TextureReview(other, incoming, info.parts.single(), info.file.delta.orEmpty().toSet(), previewPage = { texture ->
+            media.decode(texture, 1536)?.let { org.qaqrevival.amr.unity.merge.Surface(it.width, it.height, it.argb, false) }
+        })
+
+    /** Do not capture the decoded bundles, staged archive or caller's byte arrays. */
+    private fun candidate(info: ModInfo, name: String, layer: String?, original: () -> ByteArray?): Pending {
+        val logical = requireNotNull(info.file.logical)
+        return Pending(info, SimilarImport(info.id, logical, info.parts.single(), name, info.name, layer) {
+            val left = BundleContents.read(BundleFile.read(checkNotNull(original())))
+            val right = BundleContents.read(BundleFile.read(File(library.incoming(info.id), info.file.path).readBytes()))
+            reviewPair(info, left, right)
+        })
+    }
+
+    /** Look for exact matches, including pending versions in this batch,
+     * before queuing the first similarity against a known version. */
     private suspend fun accept(info: ModInfo, session: Session, game: GameSession?): Boolean {
         val logical = info.file.logical ?: return true
         val key = info.parts.singleOrNull() ?: return true
@@ -570,18 +651,16 @@ class ModImporter(
         val incoming = runCatching {
             BundleContents.read(BundleFile.read(File(library.incoming(info.id), info.file.path).readBytes()))
         }.getOrNull() ?: return true
-        var similar: HeldImport? = null
-        fun compare(name: String, ids: Set<Long>?, read: () -> ByteArray?): Boolean {
+        var similar: Pending? = null
+        fun compare(name: String, ids: Set<Long>?, layer: String? = null, pending: Boolean = false, read: () -> ByteArray?): Boolean {
             ctx.ensureActive()
             return try {
                 val other = BundleContents.read(BundleFile.read(read() ?: return false))
-                val review = TextureReview(other, incoming, key, info.file.delta.orEmpty().toSet(), previewPage = { texture ->
-                    media.decode(texture, 1536)?.let { org.qaqrevival.amr.unity.merge.Surface(it.width, it.height, it.argb, false) }
-                })
+                val review = reviewPair(info, other, incoming)
                 when (review.importMatch(engine.codec, ids, info.file.delta?.toSet()) { ctx.ensureActive() }) {
                     ImportMatch.EXACT -> true
                     ImportMatch.SIMILAR -> {
-                        if (similar == null) similar = HeldImport(info.id, listOf(name, info.name, key), review)
+                        if (!pending && similar == null) similar = candidate(info, name, layer, read)
                         false
                     }
                     ImportMatch.DISTINCT -> false
@@ -592,10 +671,20 @@ class ModImporter(
                 false
             }
         }
+        for (item in session.pending.values) {
+            val earlier = item.info
+            if (!earlier.file.logical.equals(logical, true) || earlier.parts != info.parts) continue
+            if (earlier.file.sha1.isNotBlank() && earlier.file.sha1 == info.file.sha1 || compare(earlier.name, earlier.file.delta?.toSet(), pending = true) {
+                    File(library.incoming(earlier.id), earlier.file.path).readBytes()
+                }) {
+                session.duplicates += t(R.string.import_duplicate, info.name, earlier.name)
+                return false
+            }
+        }
         val peers = library.mods.value.filter { mod -> mod.info.file.logical.equals(logical,true) &&
-            mod.info.file.kind == FileKind.BUNDLE && key in mod.info.parts }.sortedByDescending { it.inUse }
+            !mod.info.awaitingSplit && mod.info.file.kind == FileKind.BUNDLE && key in mod.info.parts }.sortedByDescending { it.inUse }
         for (peer in peers) {
-            if (compare(peer.info.name, peer.info.file.delta?.toSet()) { library.fileOf(peer.info).readBytes() }) {
+            if (compare(peer.info.name, peer.info.file.delta?.toSet(), peer.layerKey.takeIf { peer.info.parts == info.parts }) { library.fileOf(peer.info).readBytes() }) {
                 session.duplicates += t(R.string.import_duplicate, info.name, peer.info.name)
                 return false
             }
@@ -606,9 +695,7 @@ class ModImporter(
             session.identical += info.name
             return false
         }
-        val offer = similar ?: return true
-        if (session.ask(offer)) return true
-        session.duplicates += t(R.string.import_declined, info.name, key)
+        session.pending[info.id] = similar ?: return true
         return false
     }
 
@@ -664,7 +751,7 @@ class ModImporter(
             .sortedWith(compareByDescending<Pair<String, File>> { it.second.nameWithoutExtension.lowercase().let { n -> n.startsWith("preview") || n.startsWith("cover") || n.contains("预览") } }.thenBy { it.first })
             .take(8).map { it.second }
         // A part has its own still drawn when a list shows it, so only a bundle kept whole gets a picture here.
-        val stored = write(source, bytes, Pieces.plan(file, trim = true) { runCatching { BundleParts.inspect(bytes) }.getOrNull() }, skip = session.present, review = { accept(it, session, game) }) { info, dir ->
+        val stored = write(source, bytes, Pieces.plan(file, trim = true) { runCatching { BundleParts.inspect(bytes) }.getOrNull() }, skip = session.present, session = session, game = game) { info, dir ->
             covers.mapIndexedNotNull { i, picture -> savePreview(picture, File(dir, "image$i.webp"))?.name }.ifEmpty {
                 if (info.cut || bundle == null) emptyList()
                 else renderPreviews(bundle, dir, renders, changed = info.file.delta, textureOnly = file.textureOnly)
@@ -684,11 +771,11 @@ class ModImporter(
      */
     private suspend fun write(
         source: ModInfo, bytes: ByteArray, pieces: List<Piece>, skip: MutableSet<String>,
-        review: suspend (ModInfo) -> Boolean = { true }, draw: (ModInfo, File) -> List<String>,
+        session: Session? = null, game: GameSession? = null, draw: (ModInfo, File) -> List<String>,
     ): List<ModInfo> {
         val staged = ArrayList<ModInfo>()
         fun put(info: ModInfo, data: ByteArray) {
-            library.byFingerprint(info.fingerprint)?.takeIf { it.id != source.id && it.info.parts == info.parts }?.let {
+            library.sameVersion(info, source.id)?.let {
                 skip += it.id
                 return
             }
@@ -716,9 +803,9 @@ class ModImporter(
                     from = ImportedFile(source.file.sha1, source.file.md5, source.file.size),
                 ), bytes)
             }
-            return staged.filter { review(it) }.map { library.store(it) }
+            return staged.filter { session == null || accept(it, session, game) }.map { library.store(it) }
         } finally {
-            for (info in staged) library.incoming(info.id).deleteRecursively()
+            for (info in staged) if (session?.pending?.containsKey(info.id) != true) library.incoming(info.id).deleteRecursively()
         }
     }
 
@@ -755,9 +842,17 @@ class ModImporter(
                     result.delta.isEmpty() -> ModWarning(ModWarning.NO_CHANGE, info.file.path)
                     else -> null
                 }))
-                val pieces = Pieces.plan(file, trim = false) { runCatching { BundleParts.inspect(bytes) }.getOrNull() }
+                val pieces = Pieces.plan(file, trim = true) { runCatching { BundleParts.inspect(bytes) }.getOrNull() }
                 if (!pieces.first().cut) {
-                    library.relocate(source.copy(parts = pieces.single().parts))
+                    val measured = source.copy(parts = pieces.single().parts)
+                    val duplicate = library.sameVersion(measured)
+                    if (duplicate == null) {
+                        library.relocate(measured)
+                    } else {
+                        if (mod.inUse) library.choose(listOf(duplicate.id), listOf(info.id))
+                        original(info.id, library.fileOf(info))
+                        library.delete(listOf(info.id))
+                    }
                     continue
                 }
                 val covers = info.previews.filter { !it.startsWith("render") }
@@ -902,6 +997,7 @@ class ModImporter(
                 warnings = warnings, fingerprint = Pieces.fingerprint(logical, file.origin, sha1), previews = kept + generated,
                 previewVersion = if (generated.isNotEmpty()) PREVIEW_VERSION else disk.previewVersion,
             ))
+            if (disk.pending && game != null) unmeasured.remove("${game.index.versionId}|$id")
             generated.isNotEmpty() || disk.cut
         } finally {
             val saved = library.get(id)?.info?.previews.orEmpty()

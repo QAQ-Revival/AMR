@@ -5,6 +5,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.qaqrevival.amr.work.HeldImport
+import org.qaqrevival.amr.work.SimilarImport
+import org.qaqrevival.amr.work.ImportDecision
+import org.qaqrevival.amr.library.Pieces
+import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.library.partSlots
+import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.merge.TextureReview
+import org.qaqrevival.amr.unity.merge.TextureCodec
+import org.qaqrevival.amr.unity.merge.BundleMerger
+import org.qaqrevival.amr.unity.merge.BundleParts
 import org.qaqrevival.amr.library.ModFile
 import org.qaqrevival.amr.library.ModInfo
 import org.qaqrevival.amr.library.ModLibrary
@@ -84,5 +96,117 @@ class LibraryTest {
         library.load()
         assertEquals(updated.previews, library.get("one")!!.info.previews)
         assertTrue(library.get("one")!!.inUse)
+    }
+
+    @Test fun decisionsAreCollectedOnceAndDoNotDecodeTheWholeBatch() = runBlocking {
+        val pages = listOf("existing","new","both").map { id ->
+            SimilarImport(id, "a.ab", "art:test", "old", id, "previous:hash") { error("unexpected load") }
+        }
+        val batch = HeldImport("demo", emptyList(), pages)
+        assertFalse(batch.submit(listOf(null, ImportDecision.NEW, ImportDecision.BOTH)))
+        assertFalse(batch.decision.isCompleted)
+        assertTrue(batch.submit(ImportDecision.entries))
+        assertEquals(ImportDecision.entries.toList(), batch.decision.await().values.toList())
+        assertFalse(batch.submit(ImportDecision.entries))
+    }
+
+    @Test fun replacementIsRecoverableAndRetainsTheActiveSlot() = inLibrary { dir, library ->
+        val logical = "chararts/char_123_test.ab"
+        library.add(version("old", logical, "battle:x"), byteArrayOf(1))
+        library.add(version("new", logical, "battle:x"), byteArrayOf(2))
+        library.add(version("other", logical, "base:x"), byteArrayOf(3))
+        library.choose(listOf("old", "other"))
+        val key = library.get("old")!!.layerKey
+        assertTrue(runCatching { library.archiveReplaced(key, "other") }.isFailure)
+        assertTrue(library.archiveReplaced(key, "new"))
+        library.load()
+        assertEquals(setOf("new","other"), library.chosen().map { it.id }.toSet())
+        assertEquals(null,library.get("old"))
+        assertTrue(File(dir,"replaced-mods/new/char_123_test.ab").readBytes().contentEquals(byteArrayOf(1)))
+    }
+
+    @Test fun partDeleteRefusesAnUnsplitRecordAndAStalePart() = inLibrary { _, library ->
+        val logical = "skinpack/char_123_test.ab"
+        val together = version("one", logical, "art:x", "base:x").copy(pending = true, cut = false)
+        val separate = version("two", logical, "battle:x")
+        library.add(together)
+        library.add(separate)
+        val art = PartRef(logical, "art:x")
+        assertTrue(partSlots(library.mods.value, listOf(art)).single { it.ref == art }.offers.isEmpty())
+        assertTrue(runCatching { library.delete(listOf("one"), art) }.isFailure)
+        assertTrue(runCatching { library.delete(listOf("two"), art) }.isFailure)
+        assertTrue(runCatching { library.delete(listOf("one", "two"), art) }.isFailure)
+        library.load()
+        assertEquals(setOf("one","two"), library.mods.value.map { it.id }.toSet())
+    }
+
+    @Test fun sameOutfitWithAlternativeBaseAnimationsKeepsOneCopyOfOtherParts() = inLibrary { _, library ->
+        val root = System.getProperty("amr.bundles")?.let(::File)
+        org.junit.Assume.assumeTrue(root != null && File(root,"logos-original.ab").isFile)
+        val original = File(root,"logos-original.ab").readBytes()
+        val logical = "skinpack/char_4133_logos.ab"
+        suspend fun parts(id: String): Map<String,String> {
+            val bytes = File(root,"logos-$id.ab").readBytes()
+            val result = BundleMerger.delta(BundleFile.read(original), BundleFile.read(bytes))
+            val source = version(id,logical)
+            val file = source.file.copy(delta = result.delta.sorted())
+            val plan = Pieces.plan(file,true) { BundleParts.inspect(bytes) }
+            assertTrue(plan.all { it.cut && it.parts.size == 1 })
+            val prints = mutableMapOf<String,String>()
+            val fresh = mutableListOf<Pair<ModInfo,ByteArray>>()
+            Pieces.cut(source.copy(file = file), bytes, plan) { info, slice ->
+                assertEquals(info.parts, BundleParts.inspect(slice)!!.objects.keys.toList())
+                prints[info.parts.single().substringBefore(':')] = info.fingerprint
+                if (library.sameVersion(info) == null) fresh += info to slice
+            }
+            for ((info, slice) in fresh) library.add(info, slice)
+            return prints
+        }
+        val a = parts("first")
+        val b = parts("second")
+        assertEquals(setOf("art","battle","base"),a.keys)
+        assertEquals(a.keys, b.keys)
+        assertEquals(a["art"],b["art"])
+        assertEquals(a["battle"],b["battle"])
+        assertTrue(a["base"] != b["base"])
+        library.load()
+        val versions = library.mods.value
+        assertEquals(4, versions.size)
+        val art = versions.single { it.info.parts.single().startsWith("art:") }
+        val battle = versions.single { it.info.parts.single().startsWith("battle:") }
+        library.choose(listOf(art.id, battle.id))
+        library.delete(listOf(art.id), art.info.slots.single())
+        library.load()
+        assertEquals(listOf(battle.id), library.chosen().map { it.id })
+        assertEquals(versions.map { it.id }.toSet() - art.id, library.mods.value.map { it.id }.toSet())
+        assertTrue(library.mods.value.all { library.fileOf(it.info).isFile })
+    }
+
+    @Test fun boundedReviewCanStillShowLargeUncompressedArt() {
+        val root = System.getProperty("amr.bundles")?.let(::File)
+        org.junit.Assume.assumeTrue(root != null && File(root,"logos-first.ab").isFile)
+        fun content(id: String) = BundleContents.read(BundleFile.read(File(root, "logos-$id.ab").readBytes()))
+        val review = TextureReview(content("first"), content("second"), "art:char_4133_logos_ambiencesynesthesia#6",
+            previewPage = { null })
+        val page = review.options.indices.first { review.sourceSizes(it).first.first == 2380 }
+        val frame = checkNotNull(review.load(page, TextureCodec { null }))
+        assertTrue(frame.sampled)
+        assertEquals(1190, frame.before.w)
+        assertTrue(frame.before.data.contentEquals(frame.after.data))
+    }
+
+    @Test fun originalOutfitOnlyStoresChangedParts() {
+        val root = System.getProperty("amr.bundles")?.let(::File)
+        org.junit.Assume.assumeTrue(root != null && File(root,"ulpia-game.ab").isFile)
+        val bytes = File(root,"ulpia-mod.ab").readBytes()
+        val diff = BundleMerger.delta(BundleFile.read(File(root,"ulpia-game.ab").readBytes()), BundleFile.read(bytes))
+        val source = version("one","chararts/char_4145_ulpia.ab")
+        val file = source.file.copy(delta = diff.delta.sorted())
+        val plan = Pieces.plan(file,true) { BundleParts.inspect(bytes) }
+        assertEquals(4, plan.size)
+        assertTrue(plan.all { it.cut && it.parts.size == 1 })
+        Pieces.cut(source.copy(file = file), bytes, plan) { info, slice ->
+            assertEquals(info.parts, BundleParts.inspect(slice)!!.objects.keys.toList())
+        }
     }
 }

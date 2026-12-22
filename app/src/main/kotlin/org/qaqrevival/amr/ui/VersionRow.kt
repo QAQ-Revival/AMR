@@ -1,5 +1,8 @@
 package org.qaqrevival.amr.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,18 +43,16 @@ fun VersionRow(
     named: Boolean = true,
     selected: Boolean? = null,
     onLongPress: (() -> Unit)? = null,
+    groupIndex: Int = 0,
+    groupCount: Int = 1,
 ) {
     val info = mod.info
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val title = modSubject(info)
     val source = info.name.takeIf { named && it != title }
     val attention = info.warnings.isNotEmpty() && status != ModStatus.UNRESOLVED
-    Card(
-        modifier = modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
-        pressFeedbackType = PressFeedbackType.Sink,
-        onClick = onClick,
-        onLongPress = onLongPress,
-    ) {
+    // Keep individual lazy items and touch targets while the batch reads as one card.
+    val content: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             ModThumbnail(mod, Modifier.size(56.dp))
             Spacer(Modifier.width(12.dp))
@@ -74,5 +75,19 @@ fun VersionRow(
                 if (selected != null) Checkbox(state = ToggleableState(selected), onClick = onClick)
             }
         }
+    }
+    if (groupCount > 1) {
+        Column(modifier.cardSegment(groupIndex, groupCount)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
+            Box(Modifier.fillMaxWidth().padding(start = if (groupIndex == 1) 14.dp else 80.dp, end = 14.dp)
+                .height(0.5.dp).background(MiuixTheme.colorScheme.dividerLine))
+            content()
+        }
+    } else {
+        Card(
+            modifier = modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
+            pressFeedbackType = PressFeedbackType.Sink,
+            onClick = onClick, onLongPress = onLongPress,
+        ) { content() }
     }
 }

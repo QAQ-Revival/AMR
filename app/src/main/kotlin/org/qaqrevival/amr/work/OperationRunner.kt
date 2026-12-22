@@ -29,6 +29,7 @@ import org.qaqrevival.amr.engine.SyncReport
 import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameInstalls
 import org.qaqrevival.amr.library.ImportItem
+import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.library.LibrarySpaceException
 import org.qaqrevival.amr.privileged.RemoteEntry
@@ -131,6 +132,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     private suspend fun choose(choice: Choice): Set<String> {
         awaitLibrary()
+        check(choice.use.none { graph.library.get(it)?.info?.awaitingSplit == true }) { t(R.string.parts_pending) }
         val before = graph.library.choose(choice.use, choice.drop)
         val named = choice.use + choice.drop
         val files = HashSet<String>()
@@ -212,14 +214,35 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     // ---- updates & repair ------------------------------------------------------------------
 
+    private val _checking = MutableStateFlow<OperationProgress?>(null)
+    val checking: StateFlow<OperationProgress?> = _checking.asStateFlow()
+
+    // The game files change throughout sync, but their applied record is committed
+    // once at the end. Keep the check and publication in the same critical section.
+    internal suspend fun checkWhenIdle(session: GameSession): UpdateReport? {
+        if (!mutex.tryLock()) return null
+        return try {
+            val title = t(R.string.op_check_mods)
+            _checking.value = OperationProgress(title)
+            graph.engine.check(session, graph.library.chosen(), progress = { file, done, total ->
+                _checking.value = OperationProgress(title, file, done, total)
+            }).also { _update.value = it }
+        } finally {
+            _checking.value = null
+            mutex.unlock()
+        }
+    }
+
     fun checkForUpdates() {
+        if (busy) return
         scope.launch {
             runCatching {
+                awaitLibrary()
+                if (busy) return@launch
                 val session = graph.games.session(askPermission = false)
-                if (!graph.library.loaded.value) return@launch
                 if (graph.importer.unsettled(session).isNotEmpty() && !busy) exclusive(t(R.string.op_import)) { settle(session, it) }
-                graph.engine.check(session, graph.library.chosen())
-            }.onSuccess { _update.value = it }.onFailure { graph.log.warn("Update check · ${it.message}", "Access") }
+                checkWhenIdle(session)
+            }.onFailure { graph.log.warn("Update check · ${it.message}", "Access") }
         }
     }
 
@@ -232,19 +255,19 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    /** Re-lays every version in use over the current game files. Used by the UI and the background worker. */
-    suspend fun repairNow(progress: Progress): SyncReport {
+    /** Called under mutex by both the UI and the background worker. */
+    private suspend fun repairNow(progress: Progress): SyncReport {
         val session = graph.games.session(askPermission = false)
         prepare(session)
         settle(session, progress)
-        val chosen = graph.library.chosen()
-        val before = graph.engine.check(session, chosen)
-        val force = before.overwritten.map { it.lowercase() }.toSet()
-        val report = graph.engine.sync(session, chosen, force, progress)
-        // The run teaches the library what each version changes, so they are read again for the check.
-        _update.value = graph.engine.check(session, graph.library.chosen())
+        _update.value = null
         Notifications.cancel(context, Notifications.ID_UPDATE)
-        return report
+        return try {
+            graph.engine.sync(session, graph.library.chosen(), progress = progress, repair = true)
+        } finally {
+            // Only publish the post-commit state, even after a partial repair.
+            _update.value = graph.engine.check(session, graph.library.chosen())
+        }
     }
 
     /** Called by the worker: run [repairNow] under the shared lock. */
@@ -356,13 +379,17 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
      * operation takes: nothing can lay them back in between, and a deletion that cannot reach the
      * game leaves them as they were rather than files changed by versions that no longer exist.
      */
-    fun delete(ids: Collection<String>) {
+    fun delete(ids: Collection<String>, part: PartRef? = null) {
         scope.launch {
             val title = t(R.string.op_delete)
             val gone = ids.toSet()
             runCatching {
                 exclusive(title) { progress ->
                     val mods = graph.library.mods.value.filter { it.id in gone }
+                    // Recheck after taking the operation lock, before touching any game files.
+                    if (part != null) check(gone.size == 1 && mods.singleOrNull()?.info?.slots?.singleOrNull() == part) {
+                        t(R.string.part_delete_blocked)
+                    }
                     val files = mods.mapNotNull { it.info.file.logical?.lowercase() }.toSet()
                     // Also one no longer in use whose files have not been put back yet. With the game
                     // gone from the device there are no files of its to keep right.
@@ -375,7 +402,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                         val staying = graph.library.chosen().filter { it.id !in gone }
                         graph.engine.sync(session, staying, progress = progress, targets = files.takeIf { it.isNotEmpty() })
                     }
-                    graph.library.delete(ids)
+                    graph.library.delete(ids, part)
                     // What the last check said about them went with them.
                     _update.value = _update.value?.let { it.copy(affectedMods = it.affectedMods - gone, absent = it.absent - gone) }
                 }
@@ -460,10 +487,13 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     }
 
     fun answerHeld(import: Boolean) {
-        _held.value?.decision?.complete(import)
+        val offer = _held.value ?: return
+        if (offer.comparisons.isEmpty()) offer.decision.complete(offer.files.associateWith {
+            if (import) ImportDecision.BOTH else ImportDecision.EXISTING
+        })
     }
 
-    private suspend fun review(offer: HeldImport): Boolean {
+    private suspend fun review(offer: HeldImport): Map<String, ImportDecision> {
         _held.value = offer
         return try {
             offer.decision.await()
@@ -496,6 +526,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
                 val fine = outcome.imported.isNotEmpty() || (outcome.failures.isEmpty() && (outcome.identical.isNotEmpty() || outcome.skipped.isNotEmpty() || outcome.duplicates.isNotEmpty()))
                 emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates + outcome.skipped))
+                if (outcome.reapply.isNotEmpty()) applyQueue.request(outcome.reapply)
                 offer(outcome.usable)
             }.onFailure { failure(title, it) }
         }
@@ -545,10 +576,11 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             // Make sure what is in use is in place first when access is available without prompting.
             val report = runCatching {
                 val session = graph.games.session(askPermission = false)
-                graph.engine.check(session, graph.library.chosen())
+                mutex.withLock {
+                    graph.engine.check(session, graph.library.chosen()).also { _update.value = it }
+                }
             }.getOrNull()
             if (report != null) {
-                _update.value = report
                 if (report.needsRepair && graph.settings.current.autoRepair) {
                     runCatching { exclusive(t(R.string.op_repair)) { repairNow(it) } }
                 }

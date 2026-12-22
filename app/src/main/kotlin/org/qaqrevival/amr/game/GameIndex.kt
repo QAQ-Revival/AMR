@@ -23,7 +23,11 @@ import java.util.zip.ZipFile
  *   `persistent_res_list.json` records the name it is stored under.
  * @param storedMd5 checksum that list gives for the stored file, which can be a version behind [md5].
  */
-data class AbInfo(val name: String, val md5: String, val size: Long, val stored: String = name, val storedMd5: String = md5) {
+data class AbInfo(
+    val name: String, val md5: String, val size: Long, val stored: String = name, val storedMd5: String = md5,
+    /** Installed byte count only when both game lists identify the same content revision. */
+    val sameRevisionSize: Long? = null,
+) {
     /** Whether [digest] is a checksum the game itself has on record for this bundle. */
     fun lists(digest: String): Boolean = digest.equals(md5, true) || digest.equals(storedMd5, true)
 
@@ -79,6 +83,7 @@ class GameIndex(
             val version = root["versionId"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val manifest = root["manifestName"]?.jsonPrimitive?.contentOrNull
             val entries = HashMap<String, AbInfo>()
+            val revisions = HashMap<String, String>()
             root["abInfos"]?.jsonArray?.forEach { element ->
                 val item = element as? JsonObject ?: return@forEach
                 val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
@@ -88,7 +93,11 @@ class GameIndex(
                     item["md5"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     item["abSize"]?.jsonPrimitive?.longOrNull ?: 0L,
                 )
-                entries[info.logical.lowercase()] = info
+                val key = info.logical.lowercase()
+                entries[key] = info
+                if (key.startsWith("skinpack/") || key.startsWith("chararts/")) {
+                    item["hash"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { revisions[key] = it }
+                }
             }
             if (persistent != null) {
                 runCatching { json.parseToJsonElement(persistent).jsonObject["abInfos"]?.jsonArray }.getOrNull()?.forEach { element ->
@@ -96,7 +105,12 @@ class GameIndex(
                     val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
                     val key = LogicalPath.of(name).lowercase()
                     val listed = entries[key] ?: return@forEach
-                    entries[key] = listed.copy(stored = name, storedMd5 = item["md5"]?.jsonPrimitive?.contentOrNull ?: listed.md5)
+                    val sameRevision = revisions[key]?.let { it == item["hash"]?.jsonPrimitive?.contentOrNull } == true
+                    entries[key] = listed.copy(
+                        stored = name,
+                        storedMd5 = item["md5"]?.jsonPrimitive?.contentOrNull ?: listed.md5,
+                        sameRevisionSize = if (sameRevision) item["abSize"]?.jsonPrimitive?.longOrNull else null,
+                    )
                 }
             }
             val data = entries.filterKeys { !it.endsWith(".ab") }

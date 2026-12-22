@@ -195,6 +195,11 @@
     <string name="mod_file_cut">This part only</string>
     <string name="mod_description">Notes</string>
     <string name="mod_name">Name</string>
+    <string name="parts_pending">Waiting for the original game file to separate these parts automatically.</string>
+    <string name="part_delete">Delete this %1$s version</string>
+    <string name="part_delete_scope">Only this %1$s version will be deleted. Other parts will remain.</string>
+    <string name="part_delete_blocked">This version cannot be separated yet. This part cannot be deleted on its own.</string>
+    <string name="mod_delete_linked">Deleting this record removes all %1$d parts together.</string>
     <string name="mod_delete_title">Delete “%1$s”?</string>
     <string name="mod_delete_enabled">The game\'s own file is put back first, then this is deleted. This cannot be undone.</string>
     <string name="mod_delete_disabled">Deletes it from the library. This cannot be undone.</string>
@@ -317,6 +322,9 @@
     <string name="about_source">Source code</string>
     <string name="about_disclaimer">AMR is an open-source community tool, unrelated to Hypergryph, and ships no game assets. Changing game files carries risk; you use it at your own responsibility.\n\nOperator and outfit data come from Kengxxiao/ArknightsGameData, avatars from ArknightsAssets. The interface uses miuix.</string>
     <string name="op_apply">Apply mods</string>
+    <string name="op_check_mods">Checking MODs</string>
+    <string name="check_read_only">This check only reads the game files. You can hide it and follow progress on Home.</string>
+    <string name="home_selection_changes">Files to sync after selection changes · %1$d</string>
     <string name="op_repair">Repair mods</string>
     <string name="op_restore_all">Restore all game files</string>
     <string name="op_delete">Delete mods</string>
@@ -329,9 +337,14 @@
     <string name="similar_import">Similar version found</string>
     <string name="import_existing">Existing</string>
     <string name="import_incoming">Incoming</string>
-    <string name="import_match_hint">Keep adds a separate version. Back skips just this one.</string>
-    <string name="import_skip_one">Skip this one</string>
-    <string name="import_keep_one">Keep new version</string>
+    <string name="import_match_hint">Reviewed %1$d/%2$d · Swipe to browse. New archives the existing MOD.</string>
+    <string name="import_keep_both">Keep both</string>
+    <string name="import_match_shared">Reviewed %1$d/%2$d · The game original or linked MOD stays available.</string>
+    <string name="import_review_waiting">Waiting for your choices</string>
+    <string name="import_review_apply">Processing %1$s</string>
+    <string name="import_review_done">Choices applied</string>
+    <string name="import_skip_one">Existing</string>
+    <string name="import_keep_one">New</string>
     <string name="import_declined">Skipped %1$s · %2$s</string>
     <string name="held_title">Skipped the game\'s own files</string>
     <string name="held_no">Leave out</string>
@@ -444,8 +457,8 @@
         <item quantity="other">%1$d MODs in use need to be applied again</item>
     </plurals>
     <plurals name="home_overwritten">
-        <item quantity="one">%1$d replaced file was reverted by the game</item>
-        <item quantity="other">%1$d replaced files were reverted by the game</item>
+        <item quantity="one">%1$d file differs from the last applied copy</item>
+        <item quantity="other">%1$d files differ from the last applied copies</item>
     </plurals>
     <plurals name="import_identical">
         <item quantity="one">%1$d file is the game\'s own</item>
@@ -741,6 +754,9 @@
     <string name="compare_choose">Choose a reference for %1$s</string>
     <string name="compare_busy">Waiting for the current task to finish</string>
     <string name="compare_reading">Comparing source pixels and alpha…</string>
+    <string name="compare_sampled">Reduced preview · original sizes shown</string>
+    <string name="compare_main">Main</string>
+    <string name="compare_companion">Portrait</string>
     <string name="compare_unknown">Could not compare reliably. Check availability, dimensions and memory.</string>
     <string name="compare_hint">Read-only estimate for this part. Pick another reference below. Coordinates start at the top left of the larger texture.</string>
     <string name="compare_same">Identical decoded pixels</string>

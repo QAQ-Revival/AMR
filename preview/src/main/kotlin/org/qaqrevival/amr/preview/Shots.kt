@@ -374,6 +374,49 @@ object Shots {
         Shot("home-scrolled") { scroll(420) },
         Shot("home-fresh", Scenario.FRESH),
         Shot("home-updated", Scenario.UPDATED),
+        Shot("home-swiped", prepare = {
+            it.progress.value = OperationProgress("恢复 MOD", "chararts/char_107_liskam.ab", 12, 30)
+        }) {
+            swipe(320, 742, 72, 742)
+            snap("home-swiped-ring")
+            tap(380, 26)
+        },
+        Shot("import-pager", prepare = { c ->
+            val file = File(System.getProperty("amr.samples"), "chararts__char_107_liskam.ab")
+            val pages = (1..3).map { n ->
+                val part = if (n == 2) "base:char_107_liskam" else "battle:char_107_liskam"
+                org.qaqrevival.amr.work.SimilarImport("incoming$n","chararts/char_107_liskam.ab",part,"已有方案","方案 $n","older$n:hash") {
+                    val data = org.qaqrevival.amr.unity.assets.BundleContents.read(
+                        org.qaqrevival.amr.unity.bundle.BundleFile.read(file.readBytes()))
+                    org.qaqrevival.amr.unity.merge.TextureReview(data,data,part)
+                }
+            }
+            c.held.value = HeldImport("sample-review",pages.map { it.incoming },pages)
+            c.progress.value = OperationProgress("导入 MOD","等待确认相似版本",detailed = true)
+        }) {
+            settle(1250)
+            snap("review-start")
+            pinch(204, 460, 30, 76)
+            swipe(205, 465, 280, 465)
+            snap("review-drag")
+            tap(94, 828)
+            settle(650)
+            snap("review-next")
+            swipe(318, 416, 77, 416)
+            settle(550)
+            snap("review-third")
+            tap(316, 828)
+            settle(550)
+            tap(206, 828)
+            settle(550)
+            check(controller.held.value!!.decision.isCompleted)
+        },
+        Shot("home-check", prepare = {
+            it.checking.value = OperationProgress("检查 MOD", "skinpack/char_195_glassb.ab", 544, 1835)
+        }) {
+            snap("home-check-ring")
+            tap(382, 26)
+        },
         Shot("home-busy", prepare = { it.progress.value = OperationProgress("应用 MOD", "skinpack/char_103_angel.ab", 2, 5) }),
         Shot("operators", tab = MainTab.OPERATORS),
         Shot("operators-return", tab = MainTab.OPERATORS) {

@@ -60,7 +60,9 @@ data class UpdateReport(
     /** Identity of the check, so incremental checks cannot reuse another client's results. */
     val checkedServer: String? = null,
     val checkedApkVersion: Long? = null,
+    /** Files whose installed combination differs from the user's current selection. */
+    val selectionChanges: List<String> = emptyList(),
 ) {
     val versionChanged: Boolean get() = oldVersion.isNotEmpty() && oldVersion != newVersion
-    val needsRepair: Boolean get() = overwritten.isNotEmpty() || affectedMods.isNotEmpty()
+    val needsRepair: Boolean get() = overwritten.isNotEmpty() || affectedMods.isNotEmpty() || selectionChanges.isNotEmpty()
 }

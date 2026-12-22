@@ -6,6 +6,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.abs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -167,11 +174,11 @@ fun GlobalOverlays(bottomBar: Dp?) {
         ) {
             val shownProgress = rememberLast(progress?.takeIf { !it.detailed })
             AnimatedVisibility(
-                visible = progress != null && !detailed,
+                visible = progress != null && !detailed && !chrome.progressHidden,
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 },
             ) {
-                if (shownProgress != null) ProgressSnackbar(shownProgress)
+                if (shownProgress != null) ProgressSnackbar(shownProgress) { chrome.progressHidden = true }
             }
             SnackbarHost(snackbars, Modifier.fillMaxWidth())
         }
@@ -230,8 +237,10 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onConfirm = { amr.confirmImport(it) },
     )
 
-    held?.takeIf { it.comparison != null }?.let { question ->
-        androidx.compose.runtime.key(question.sessionId) { ImportComparison(question) }
+    held?.takeIf { it.comparisons.isNotEmpty() }?.let { question ->
+        androidx.compose.runtime.key(question.sessionId) {
+            ImportComparison(question, show = !chrome.progressHidden, onHide = { chrome.progressHidden = true })
+        }
     }
     ProgressDialog(
         show = detailed && !chrome.progressHidden && held == null,
@@ -247,7 +256,7 @@ fun GlobalOverlays(bottomBar: Dp?) {
         password == null && importRequest == null && found.isNullOrEmpty()
     val shownHeld = rememberLast(held)
     QuestionDialog(
-        show = asking && held != null && shownHeld?.comparison == null,
+        show = asking && held != null && shownHeld?.comparisons?.isEmpty() == true,
         title = stringResource(R.string.held_title),
         summary = shownHeld?.let { pluralStringResource(R.plurals.held_summary, it.files.size, it.files.size) }.orEmpty(),
         lines = shownHeld?.files.orEmpty(),
@@ -353,7 +362,7 @@ private const val PREVIEW_LINES = 4
  * in the notification and in a ring at the top of the home page that brings the dialog back.
  */
 @Composable
-private fun ProgressDialog(show: Boolean, progress: OperationProgress?, onHide: () -> Unit) {
+internal fun ProgressDialog(show: Boolean, progress: OperationProgress?, onHide: () -> Unit, checking: Boolean = false) {
     val amr = LocalAmr.current
     val canStop = progress?.title == stringResource(R.string.quality_all)
     AmrDialog(
@@ -367,8 +376,8 @@ private fun ProgressDialog(show: Boolean, progress: OperationProgress?, onHide: 
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             val known = progress != null && progress.total > 0
             Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(progress = if (known) progress?.fraction else null, size = 84.dp, strokeWidth = 7.dp)
-                if (known) Text("${progress?.percent}%", style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.SemiBold)
+                CircularProgressIndicator(progress = if (known) progress.fraction else null, size = 84.dp, strokeWidth = 7.dp)
+                if (known) Text("${progress.percent}%", style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(16.dp))
             Text(
@@ -378,11 +387,11 @@ private fun ProgressDialog(show: Boolean, progress: OperationProgress?, onHide: 
                 overflow = TextOverflow.MiddleEllipsis,
             )
             if (known) {
-                Text("${progress?.done} / ${progress?.total}", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text("${progress.done} / ${progress.total}", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                stringResource(R.string.progress_hide_hint),
+                stringResource(if (checking) R.string.check_read_only else R.string.progress_hide_hint),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 textAlign = TextAlign.Center,
@@ -524,11 +533,32 @@ private fun ImportChoice(icon: VariableSymbol, title: String, summary: String, o
 
 /** The running operation, in the place and the look of a snackbar: it sits among them. */
 @Composable
-private fun ProgressSnackbar(progress: OperationProgress) {
+private fun ProgressSnackbar(progress: OperationProgress, onHide: () -> Unit) {
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    val hide = stringResource(R.string.action_hide_progress)
     val colors = SnackbarDefaults.snackbarColors()
     val shape = RoundedCornerShape(SnackbarDefaults.CornerRadius)
     Row(
         Modifier.padding(SnackbarDefaults.OuterPadding).widthIn(max = 520.dp).fillMaxWidth()
+            .semantics { dismiss(hide) { onHide(); true } }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragCancel = { drag = Offset.Zero },
+                    onDragEnd = {
+                        if (abs(drag.x) > size.width * .22f || drag.y > size.height * .5f) onHide()
+                        drag = Offset.Zero
+                    },
+                ) { change, delta ->
+                    change.consume()
+                    val next = drag + delta
+                    drag = Offset(next.x, next.y.coerceAtLeast(0f))
+                }
+            }
+            .graphicsLayer {
+                translationX = drag.x
+                translationY = drag.y
+                alpha = (1f - maxOf(abs(drag.x) / size.width, drag.y / size.height)).coerceIn(.3f, 1f)
+            }
             .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.1f), spotColor = Color.Black.copy(alpha = 0.1f))
             .clip(shape)
             .background(colors.containerColor)

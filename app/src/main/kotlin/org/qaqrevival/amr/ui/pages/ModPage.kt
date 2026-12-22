@@ -145,7 +145,7 @@ fun ModPage(id: String) {
                                 Text(stringResource(status?.detail ?: R.string.mod_status_off), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                             if (mod.inUse) InlineAction(stringResource(R.string.parts_restore), { actions.choose(emptyList(), listOf(id)) }, enabled = busy == null)
-                            else InlineAction(stringResource(R.string.parts_use), { actions.choose(listOf(id)) }, enabled = busy == null && !info.unresolved, tone = ActionTone.Primary)
+                            else InlineAction(stringResource(R.string.parts_use), { actions.choose(listOf(id)) }, enabled = busy == null && !info.unresolved && !info.awaitingSplit, tone = ActionTone.Primary)
                         }
                     }
                 }
@@ -336,7 +336,7 @@ private fun VersionParts(mod: LibraryMod) {
             PartRow(slot, Modifier.fillMaxWidth(), listOf(owner, label).distinct().joinToString(" · ")) { navigator.push(Route.Part(slot.logical, slot.key)) }
         }
         if (mod.info.parts.size > 1) Text(
-            stringResource(R.string.parts_linked), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            stringResource(if (mod.info.pending) R.string.parts_pending else R.string.parts_linked), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         )
     }

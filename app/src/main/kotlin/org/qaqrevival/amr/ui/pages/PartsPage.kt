@@ -393,7 +393,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
     val amr = LocalAmr.current
     val actions = LocalStoryActions.current
     val navigator = LocalNavigator.current
-    val showMenu = rememberModMenu()
+    val showMenu = rememberModMenu(PartRef(logical.lowercase(), key))
     val library by amr.mods.collectAsState()
     val ready by amr.libraryLoaded.collectAsState()
     val applied by amr.applied.collectAsState()
@@ -468,7 +468,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                                 summary = listOfNotNull(mod.info.author.takeIf { it.isNotBlank() }, dateTime(mod.info.importedAt)).joinToString(" · "),
                                 used = used,
                                 comparisons = { comparisons(ViewerTarget.mod(mod.id)) },
-                                enabled = busy == null,
+                                enabled = busy == null && !mod.info.awaitingSplit,
                                 note = linkedNote(mod.info, key),
                                 onUse = { actions.choose(listOf(mod.id)) },
                                 onOpen = { navigator.push(Route.Mod(mod.id)) },
@@ -502,6 +502,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
 /** The parts besides [key] that a version is tied to, and switches along with. */
 @Composable
 internal fun linkedNote(info: org.qaqrevival.amr.library.ModInfo, key: String): String? {
+    if (info.awaitingSplit) return stringResource(R.string.parts_pending)
     val others = info.parts.filter { it != key }
     if (others.isEmpty() || key == WHOLE_FILE) return null
     val separator = listSeparator()

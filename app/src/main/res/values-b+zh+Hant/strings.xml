@@ -194,6 +194,11 @@
     <string name="mod_file_cut">只含這個部位</string>
     <string name="mod_description">說明</string>
     <string name="mod_name">名稱</string>
+    <string name="parts_pending">尚未核對原版，暫未拆分。讀取原版後會自動按部位整理。</string>
+    <string name="part_delete">刪除此版本的%1$s</string>
+    <string name="part_delete_scope">只刪除目前的%1$s版本，其他部位不受影響。</string>
+    <string name="part_delete_blocked">這個版本尚未拆開，無法單獨刪除目前部位。</string>
+    <string name="mod_delete_linked">這筆記錄包含 %1$d 個部位，繼續會一併刪除。</string>
     <string name="mod_delete_title">刪除「%1$s」？</string>
     <string name="mod_delete_enabled">會先換回遊戲原版，然後從庫中刪除，無法復原。</string>
     <string name="mod_delete_disabled">從庫中刪除，無法復原。</string>
@@ -316,6 +321,9 @@
     <string name="about_source">原始碼</string>
     <string name="about_disclaimer">AMR 是開源的社群工具，與鷹角網路無關，不提供任何遊戲資源。修改遊戲檔案存在風險，請自行承擔後果。\n\n幹員與服裝資料來自 Kengxxiao/ArknightsGameData，頭像來自 ArknightsAssets。介面使用 miuix。</string>
     <string name="op_apply">套用 MOD</string>
+    <string name="op_check_mods">檢查 MOD</string>
+    <string name="check_read_only">只核對遊戲檔案，不會修改內容。收起後可在首頁右上角檢視進度。</string>
+    <string name="home_selection_changes">%1$d 個檔案的 MOD 選擇已變更，待同步</string>
     <string name="op_repair">恢復 MOD</string>
     <string name="op_restore_all">還原全部遊戲檔案</string>
     <string name="op_delete">刪除 MOD</string>
@@ -328,9 +336,14 @@
     <string name="similar_import">發現相似版本</string>
     <string name="import_existing">已有</string>
     <string name="import_incoming">本次匯入</string>
-    <string name="import_match_hint">保留會新增一個版本，不會取代已有版本。返回將略過本項。</string>
-    <string name="import_skip_one">略過本項</string>
-    <string name="import_keep_one">保留新版本</string>
+    <string name="import_match_hint">已確認 %1$d/%2$d · 左右滑動檢視，保留新增會封存舊版</string>
+    <string name="import_keep_both">都保留</string>
+    <string name="import_match_shared">已確認 %1$d/%2$d · 遊戲原版或關聯其他部位的 MOD 不能移除</string>
+    <string name="import_review_waiting">等待確認相似版本</string>
+    <string name="import_review_apply">正在處理 %1$s</string>
+    <string name="import_review_done">已處理全部選擇</string>
+    <string name="import_skip_one">保留已有</string>
+    <string name="import_keep_one">保留新增</string>
     <string name="import_declined">已略過 %1$s · %2$s</string>
     <string name="held_title">已略過遊戲原檔</string>
     <string name="held_no">不匯入</string>
@@ -440,7 +453,7 @@
         <item quantity="other">%1$d 個使用中的版本需要重新套用</item>
     </plurals>
     <plurals name="home_overwritten">
-        <item quantity="other">%1$d 個被取代的檔案已被遊戲還原</item>
+        <item quantity="other">%1$d 個檔案與上次寫入的記錄不符</item>
     </plurals>
     <plurals name="import_identical">
         <item quantity="other">略過 %1$d 個遊戲原檔</item>
@@ -716,6 +729,9 @@
     <string name="compare_choose">選擇與「%1$s」比對的版本</string>
     <string name="compare_busy">等待目前工作完成</string>
     <string name="compare_reading">正在比對原始像素和透明度…</string>
+    <string name="compare_sampled">縮圖對比 · 標註為原圖尺寸</string>
+    <string name="compare_main">主圖</string>
+    <string name="compare_companion">半身像</string>
     <string name="compare_unknown">暫時無法可靠比對，請檢查資源、尺寸或可用記憶體。</string>
     <string name="compare_hint">唯讀估算，不會更改 MOD。可在下方改選參照版本。座標從大圖左上角起算。</string>
     <string name="compare_same">解碼後像素完全一致</string>

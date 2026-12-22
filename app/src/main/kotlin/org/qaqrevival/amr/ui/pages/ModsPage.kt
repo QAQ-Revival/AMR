@@ -55,6 +55,7 @@ import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalMainChrome
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.VersionRow
+import org.qaqrevival.amr.ui.cardSegment
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageSearch
 import org.qaqrevival.amr.ui.PageTabs
@@ -92,7 +93,7 @@ private enum class ModFilter(@StringRes val label: Int) {
 /** A line of the list: the header of an import with several versions, or a version. */
 private sealed interface ModRow {
     class Header(val batch: ImportBatch, val collapsed: Boolean) : ModRow
-    class Item(val mod: LibraryMod, val named: Boolean) : ModRow
+    class Item(val mod: LibraryMod, val named: Boolean, val position: Int = 0, val count: Int = 1) : ModRow
 }
 
 /** Everything the library has, by the import that brought it: to find a version again, and to use or delete many at once. */
@@ -127,7 +128,7 @@ fun ModsPage() {
             when (filter) {
                 ModFilter.USED -> mod.inUse
                 ModFilter.IDLE -> !mod.inUse
-                ModFilter.ISSUES -> statuses[mod.id]?.needsAttention == true || mod.info.warnings.isNotEmpty()
+                ModFilter.ISSUES -> mod.info.pending || statuses[mod.id]?.needsAttention == true || mod.info.warnings.isNotEmpty()
                 ModFilter.ALL -> true
             }
         }.filter { currentType == null || currentType in it.info.tags }
@@ -142,7 +143,9 @@ fun ModsPage() {
                 }
                 val folded = batch.id in collapsed
                 add(ModRow.Header(batch, folded))
-                if (!folded) batch.mods.forEach { add(ModRow.Item(it, named = batch.names.size > 1)) }
+                if (!folded) batch.mods.forEachIndexed { i, mod ->
+                    add(ModRow.Item(mod, batch.names.size > 1, i + 1, batch.mods.size + 1))
+                }
             }
         }
     }
@@ -162,12 +165,14 @@ fun ModsPage() {
     BackHandler(enabled = selecting) { stopSelecting() }
 
     @Composable
-    fun Entry(mod: LibraryMod, named: Boolean) {
+    fun Entry(mod: LibraryMod, named: Boolean, position: Int = 0, count: Int = 1) {
         val ticked = mod.id in selected
         VersionRow(
             mod = mod,
             status = statuses[mod.id],
             named = named,
+            groupIndex = position,
+            groupCount = count,
             onClick = {
                 if (!selecting) {
                     navigator.push(Route.Mod(mod.id))
@@ -263,7 +268,7 @@ fun ModsPage() {
             }
         },
     ) { padding, modifier ->
-        LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(modifier = modifier, contentPadding = padding) {
             if (visible.isEmpty() && loaded) {
                 item("empty") {
                     if (mods.isEmpty()) {
@@ -284,10 +289,16 @@ fun ModsPage() {
                 contentType = { it::class },
             ) { row ->
                 when (row) {
-                    is ModRow.Header -> ImportHeader(row.batch, row.collapsed) {
-                        if (row.collapsed) collapsed.remove(row.batch.id) else collapsed.add(row.batch.id)
+                    is ModRow.Header -> {
+                        ImportHeader(row.batch, row.collapsed) {
+                            if (row.collapsed) collapsed.remove(row.batch.id) else collapsed.add(row.batch.id)
+                        }
+                        if (row.collapsed) Spacer(Modifier.height(12.dp))
                     }
-                    is ModRow.Item -> Entry(row.mod, row.named)
+                    is ModRow.Item -> {
+                        Entry(row.mod, row.named, row.position, row.count)
+                        if (row.position + 1 == row.count) Spacer(Modifier.height(12.dp))
+                    }
                 }
             }
         }
@@ -311,8 +322,8 @@ fun ModsPage() {
 private fun ImportHeader(batch: ImportBatch, collapsed: Boolean, onToggle: () -> Unit) {
     val turn by animateFloatAsState(if (collapsed) 0f else 90f)
     Row(
-        Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onToggle)
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+        Modifier.cardSegment(0, if (collapsed) 1 else batch.mods.size + 1).clickable(onClick = onToggle)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

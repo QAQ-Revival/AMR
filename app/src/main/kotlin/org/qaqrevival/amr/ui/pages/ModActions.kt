@@ -44,11 +44,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.ModInfo
 import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.AmrSheet
+import org.qaqrevival.amr.ui.partLabel
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.LocalAmr
@@ -66,7 +68,7 @@ private enum class ModAction { Menu, Edit, Delete }
 
 /** One menu per page, so filtering or recycling a card cannot move an action onto another version. */
 @Composable
-internal fun rememberModMenu(): (String) -> Unit {
+internal fun rememberModMenu(part: PartRef): (String) -> Unit {
     val amr = LocalAmr.current
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var action by rememberSaveable { mutableStateOf(ModAction.Menu) }
@@ -80,29 +82,41 @@ internal fun rememberModMenu(): (String) -> Unit {
                 ArrowPreference(title = stringResource(R.string.mod_refresh), summary = stringResource(R.string.mod_refresh_hint),
                     onClick = { close(); amr.refreshMod(id) })
                 ArrowPreference(title = stringResource(R.string.mod_edit_title), onClick = { action = ModAction.Edit })
-                Text(
-                    stringResource(R.string.op_delete), style = MiuixTheme.textStyles.body1, color = AmrColors.Danger,
-                    modifier = Modifier.fillMaxWidth().clickable { action = ModAction.Delete }.padding(18.dp),
-                )
+                if (mod.info.slots.singleOrNull() == part) {
+                    Text(
+                        stringResource(R.string.part_delete, partLabel(part.key, part.logical)),
+                        style = MiuixTheme.textStyles.body1, color = AmrColors.Danger,
+                        modifier = Modifier.fillMaxWidth().clickable { action = ModAction.Delete }.padding(18.dp),
+                    )
+                } else {
+                    Text(stringResource(if (mod.info.pending) R.string.parts_pending else R.string.part_delete_blocked),
+                        style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(18.dp))
+                }
             }
             EditSheet(action == ModAction.Edit, mod.info, close)
-            DeleteModDialog(action == ModAction.Delete, mod, close)
+            DeleteModDialog(action == ModAction.Delete, mod, close, part = part)
         }
     }
     return remember { { value -> action = ModAction.Menu; selected = value } }
 }
 
 @Composable
-internal fun DeleteModDialog(show: Boolean, mod: LibraryMod, onDismiss: () -> Unit, onDeleted: () -> Unit = {}) {
+internal fun DeleteModDialog(show: Boolean, mod: LibraryMod, onDismiss: () -> Unit, onDeleted: () -> Unit = {}, part: PartRef? = null) {
+    if (part != null && mod.info.slots.singleOrNull() != part) return
+    val impact = when {
+        mod.info.parts.size > 1 -> stringResource(R.string.mod_delete_linked, mod.info.parts.size)
+        part != null -> stringResource(R.string.part_delete_scope, partLabel(part.key, part.logical))
+        else -> null
+    }
     val amr = LocalAmr.current
     ConfirmDialog(
         show = show,
         title = stringResource(R.string.mod_delete_title, mod.info.name),
-        message = stringResource(if (mod.inUse) R.string.mod_delete_enabled else R.string.mod_delete_disabled),
+        message = listOfNotNull(impact, stringResource(if (mod.inUse) R.string.mod_delete_enabled else R.string.mod_delete_disabled)).joinToString("\n"),
         confirm = stringResource(R.string.action_delete),
         danger = true,
         onDismiss = onDismiss,
-        onConfirm = { onDeleted(); amr.delete(listOf(mod.id)) },
+        onConfirm = { onDeleted(); amr.delete(listOf(mod.id), part) },
     )
 }
 

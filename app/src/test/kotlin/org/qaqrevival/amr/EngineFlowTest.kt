@@ -10,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.Assert.assertNull
 import org.qaqrevival.amr.core.Hashes
 import org.qaqrevival.amr.core.ArtworkQuality
 import org.qaqrevival.amr.core.QualityScope
@@ -545,6 +546,33 @@ class EngineFlowTest {
         assertTrue(initial.ok)
         assertEquals(listOf(library.get("a2")!!.layerKey), engine.appliedState(GameServer.OFFICIAL).bundles.getValue("a.ab").layers)
         val bRecord = engine.appliedState(GameServer.OFFICIAL).bundles.getValue("b.ab")
+        // Removing just one layer leaves every still-selected version present.
+        // It must be repaired, but not counted as a game overwrite.
+        val saved = store.load(GameServer.OFFICIAL)
+        val a = saved.bundles.getValue("a.ab")
+        store.save(GameServer.OFFICIAL, saved.copy(bundles = saved.bundles + ("a.ab" to a.copy(layers = a.layers + "old:removed"))))
+        val checks = mutableListOf<Pair<Int,Int>>()
+        val pending = engine.check(session(), library.chosen(), progress = { _, done, total -> checks += done to total })
+        assertEquals(0 to 2, checks.first())
+        assertEquals(2 to 2, checks.last())
+        assertEquals(listOf("a.ab"), pending.selectionChanges)
+        assertTrue(pending.overwritten.isEmpty())
+        assertTrue(pending.needsRepair)
+        val repairs = mutableListOf<String>()
+        val repair = engine.sync(session(), library.chosen(), repair = true, progress = { name, done, total ->
+            if (name.endsWith(".ab")) {
+                repairs += name
+                assertEquals(0 to 1, done to total)
+            }
+        })
+        assertEquals(listOf("a.ab"), repairs)
+        assertEquals(listOf("a.ab"), repair.written)
+        assertEquals(1, repair.unchanged)
+        assertEquals(bRecord, store.load(GameServer.OFFICIAL).bundles["b.ab"])
+        assertFalse(engine.check(session(), library.chosen()).needsRepair)
+        val clean = engine.sync(session(), library.chosen(), repair = true)
+        assertEquals(2, clean.unchanged)
+        assertTrue(clean.written.isEmpty())
         // A known returned original and an unrelated external change must survive a switch.
         owned.writeBytes(paths.bundle("c.ab"), originals.getValue("c.ab"))
         val stamp = owned.stat(paths.bundle("c.ab"))!!.modified
@@ -576,5 +604,29 @@ class EngineFlowTest {
         val full = engine.sync(updated, library.chosen(), targets = setOf("a.ab"))
         assertEquals(null, full.targets)
         assertEquals(1, fullScans)
+    }
+
+    @Test fun differentlyPackedGameBundleNeedsMatchingRevisionAndOwner() {
+        val file = File(bundles, "logos-original.ab")
+        assumeTrue(bundles != null && file.isFile)
+        val logical = "skinpack/char_4133_logos.ab"
+        val paths = GamePaths(GameServer.OFFICIAL, File(tmp, "repacked").absolutePath)
+        val bytes = file.readBytes()
+        val path = paths.bundle(logical)
+        File(path).apply { parentFile.mkdirs(); writeBytes(bytes) }
+        fun listing(hash: String, size: Int) = """{"versionId":"1","abInfos":[{"name":"$logical","hash":"$hash","md5":"old","abSize":$size}]}"""
+        val fs = OwnedFs()
+        val library = ModLibrary(File(tmp,"mods"),File(tmp,"state.json"))
+        val engine = ApplyEngine(library, BackupStore(File(tmp,"originals")), AppliedStore(File(tmp,"applied")),
+            OperationLog(File(tmp,"test.log"))) { id, _ -> "text$id" }
+        fun baseline(hash: String = "same", size: Int = bytes.size): ByteArray? {
+            val index = GameIndex.parse(listing("same", bytes.size - 1000), listing(hash, size))
+            return engine.pristineOriginal(GameSession(GameServer.OFFICIAL, null, fs, index, paths), index.resolve(logical)!!)
+        }
+        assertArrayEquals(bytes, baseline())
+        assertNull(baseline("other"))
+        assertNull(baseline(size = bytes.size - 1))
+        fs.writeBytes(path, bytes)
+        assertNull(baseline())
     }
 }

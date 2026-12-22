@@ -103,6 +103,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override val catalogDate: StateFlow<String> get() = graph.catalog.generatedAt
     override val update: StateFlow<UpdateReport?> get() = graph.operations.update
     override val progress: StateFlow<OperationProgress?> get() = graph.operations.progress
+    override val checking: StateFlow<OperationProgress?> get() = graph.operations.checking
     override val results: SharedFlow<OperationResult> get() = graph.operations.results
     override val password: StateFlow<PasswordRequest?> get() = graph.operations.password
     override val found: StateFlow<List<RemoteEntry>?> get() = graph.operations.found
@@ -540,8 +541,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
 
     override fun refreshMod(id: String) = graph.operations.refreshMod(id)
 
-    override fun delete(ids: Collection<String>) {
-        if (ids.isNotEmpty()) graph.operations.delete(ids)
+    override fun delete(ids: Collection<String>, part: PartRef?) {
+        if (ids.isNotEmpty()) graph.operations.delete(ids, part)
     }
 
     override fun toggleFavorite(operatorId: String) {

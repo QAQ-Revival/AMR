@@ -144,7 +144,14 @@ class ModLibrary(val root: File, private val choicesFile: File) {
         return found.takeIf { it.size >= (it.firstOrNull()?.info?.from?.versions ?: 1) }.orEmpty()
     }
 
-    fun byFingerprint(fingerprint: String): LibraryMod? = _mods.value.firstOrNull { it.info.fingerprint == fingerprint }
+    /** Use the cut payload, never the source archive or the unsplit import's digest. */
+    fun sameVersion(info: ModInfo, except: String = info.id): LibraryMod? = _mods.value.firstOrNull { mod ->
+        val other = mod.info
+        mod.id != except && other.parts == info.parts && other.file.logical.equals(info.file.logical, true) &&
+            (info.file.logical != null || other.file.origin == info.file.origin) &&
+            (info.file.sha1.isNotBlank() && info.file.sha1 == other.file.sha1 ||
+                info.fingerprint.isNotBlank() && info.fingerprint == other.fingerprint)
+    }
 
     /** The versions the game is to have, always in the same order: no two share a part, so the order decides nothing. */
     fun chosen(): List<LibraryMod> = _mods.value.filter { it.inUse }.sortedWith(ORDER)
@@ -223,9 +230,42 @@ class ModLibrary(val root: File, private val choicesFile: File) {
         }
     }
 
-    suspend fun delete(ids: Collection<String>) = withContext(Dispatchers.IO) {
+    /** Only after the replacement is stored. Keep the old folder outside
+     * the library and transfer its active choice in the same locked update. */
+    internal suspend fun archiveReplaced(layer: String, replacement: String): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val old = checkNotNull(get(layer.substringBefore(':')))
+            val next = checkNotNull(get(replacement))
+            check(old.layerKey == layer && old.id != next.id && !next.inUse)
+            check(old.info.slots.size == 1 && old.info.slots == next.info.slots && fileOf(next.info).isFile)
+            val source = folders.getValue(old.id)
+            val archived = File(root.parentFile, "replaced-mods/$replacement")
+            archived.parentFile?.mkdirs()
+            check(!archived.exists() && source.renameTo(archived)) { "Cannot archive ${old.info.name}" }
+            val updated = _mods.value.filterNot { it.id == old.id }.map {
+                if (it.id == replacement && old.inUse) it.copy(inUse = true) else it
+            }
+            val marked = kept - old.id
+            try {
+                writeChoices(updated, marked)
+            } catch (e: Throwable) {
+                check(archived.renameTo(source)) { "Previous version retained at $archived" }
+                throw e
+            }
+            kept = marked
+            folders.remove(old.id)
+            associations.forget(old.id)
+            _mods.value = updated
+            clearEmpty(source)
+            audit?.info("${old.info.name} → ${next.info.name}\n$archived", "Import")
+            old.inUse
+        }
+    }
+
+    suspend fun delete(ids: Collection<String>, part: PartRef? = null) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val removed = _mods.value.associateBy { it.id }
+            if (part != null) require(removed[ids.singleOrNull()]?.info?.slots?.singleOrNull() == part)
             for (id in ids) {
                 val detail = removed[id]?.let { describe(it.info) } ?: id
                 val dir = dir(id)
@@ -276,10 +316,10 @@ class ModLibrary(val root: File, private val choicesFile: File) {
         }
     }
 
-    private fun writeChoices() {
+    private fun writeChoices(mods: List<LibraryMod> = _mods.value, marked: Set<String> = kept) {
         val chosen = sortedMapOf<String, String>()
-        for (mod in _mods.value) if (mod.inUse) for (slot in mod.info.slots) chosen["${slot.logical}|${slot.key}"] = mod.id
-        choicesFile.writeTextAtomically(AppJson.encodeToString(Choices.serializer(), Choices(chosen, kept)))
+        for (mod in mods) if (mod.inUse) for (slot in mod.info.slots) chosen["${slot.logical}|${slot.key}"] = mod.id
+        choicesFile.writeTextAtomically(AppJson.encodeToString(Choices.serializer(), Choices(chosen, marked)))
     }
 
     companion object {

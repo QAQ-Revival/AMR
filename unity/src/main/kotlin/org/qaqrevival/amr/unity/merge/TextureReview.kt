@@ -2,6 +2,8 @@ package org.qaqrevival.amr.unity.merge
 
 import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.assets.SpineEntry
+import org.qaqrevival.amr.unity.assets.TextureData
+import org.qaqrevival.amr.unity.assets.TextureFormat
 import org.qaqrevival.amr.unity.merge.PartDifferences.Side
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -82,15 +84,22 @@ class TextureReview(
         val preview = previewPage ?: return null
         fun decode(page: Page, side: Side): Surface? {
             val colour = side.pages.read(page.id) ?: return null
-            val sample = preview(colour) ?: return null
+            val sample = sampleRgba(colour) ?: preview(colour) ?: return null
             if (page.mask != null) {
-                val alpha = preview(side.pages.read(page.mask) ?: return null) ?: return null
+                val mask = side.pages.read(page.mask) ?: return null
+                val alpha = sampleRgba(mask) ?: preview(mask) ?: return null
                 org.qaqrevival.amr.unity.assets.Textures.applyAlphaInPlace(sample.data, alpha.data, sample.w, sample.h, alpha.w, alpha.h)
             }
             val pma = page.pair.premultiplied && org.qaqrevival.amr.unity.assets.TextureQuality.looksPremultiplied(sample.data)
             return Surface(sample.w, sample.h, sample.data, pma)
         }
         return Pairing(decode(option.first, left) ?: return null, decode(option.second ?: return null, peer) ?: return null, 0, sampled = true)
+    }
+
+    fun sourceSizes(index: Int): Pair<Pair<Int,Int>, Pair<Int,Int>> {
+        val item = options[index]
+        val first = left.dimensions(item.first.id)
+        return first to (right?.dimensions(item.second!!.id) ?: first)
     }
 
     fun load(index: Int, codec: TextureCodec, check: () -> Unit = {}): Pairing? {
@@ -101,15 +110,48 @@ class TextureReview(
         val heap = Runtime.getRuntime()
         if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return right?.let { sampled(item, it) }
         check()
-        val a = page.pixels(left.pages::read, codec) ?: return null
+        val a = page.pixels(left.pages::read, codec) ?: return right?.let { sampled(item, it) }
         check()
         if (right != null) {
-            val b = item.second!!.pixels(right.pages::read, codec) ?: return null
+            val b = item.second!!.pixels(right.pages::read, codec) ?: return sampled(item, right)
             return Pairing(a, b, 0)
         }
         val factor = page.qualityFactor(left.pages.read(page.id) ?: return null, left.pages.shared)
         return Pairing(a, if (factor == 0) a else page.enhance(a, factor, original, codec), factor)
     }
+}
+
+/** Average straight RGBA directly from Unity rows, without a full-size IntArray.
+ * This is for bounded comparison previews only, never the patch or its identity. */
+internal fun sampleRgba(texture: TextureData, limit: Int = 1536): Surface? {
+    val w = texture.width
+    val h = texture.height
+    if (texture.format != TextureFormat.RGBA32 || w !in 1..8192 || h !in 1..8192 ||
+        w.toLong()*h*4 > texture.data.size || maxOf(w,h) <= limit) return null
+    val step = (maxOf(w,h) + limit-1)/limit
+    val width = (w/step).coerceAtLeast(1)
+    val height = (h/step).coerceAtLeast(1)
+    val data = texture.data
+    val out = IntArray(width*height)
+    for (y in 0 until height) for (x in 0 until width) {
+        var r = 0; var g = 0; var b = 0; var a = 0
+        val x0 = x*w/width
+        val x1 = (x+1)*w/width
+        val y0 = y*h/height
+        val y1 = (y+1)*h/height
+        for (row in y0 until y1) {
+            var i = ((h-1-row)*w+x0)*4
+            for (col in x0 until x1) {
+                r += data[i++].toInt() and 255
+                g += data[i++].toInt() and 255
+                b += data[i++].toInt() and 255
+                a += data[i++].toInt() and 255
+            }
+        }
+        val count = (x1-x0)*(y1-y0)
+        out[y*width+x] = ((a/count) shl 24) or ((r/count) shl 16) or ((g/count) shl 8) or (b/count)
+    }
+    return Surface(width,height,out,false)
 }
 
 /** Interpolate the smaller image in premultiplied space. A two-fold enlargement

@@ -48,7 +48,12 @@ class PartSlot(val ref: PartRef, val offers: List<LibraryMod>) {
  */
 fun partSlots(mods: List<LibraryMod>, known: Collection<PartRef> = emptyList()): List<PartSlot> {
     val offers = LinkedHashMap<PartRef, MutableList<LibraryMod>>()
-    for (mod in mods) for (ref in mod.info.slots) offers.getOrPut(ref) { ArrayList() } += mod
+    for (mod in mods) {
+        // Do not advertise every container in an unmeasured bundle as a version.
+        // A legacy active layer remains visible so it can still be switched off.
+        if (mod.info.awaitingSplit && !mod.inUse) continue
+        for (ref in mod.info.slots) offers.getOrPut(ref) { ArrayList() } += mod
+    }
     for (ref in known) offers.getOrPut(ref) { ArrayList() }
     for (whole in offers.keys.filter { it.key == WHOLE_FILE }) {
         val parts = offers.keys.filter { it != whole && it.logical == whole.logical }

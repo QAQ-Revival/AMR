@@ -63,6 +63,8 @@ interface AmrController {
     val applied: StateFlow<AppliedState>
     val update: StateFlow<UpdateReport?>
     val progress: StateFlow<OperationProgress?>
+    /** Read-only verification never starts a write service or blocks the UI. */
+    val checking: StateFlow<OperationProgress?>
     val results: SharedFlow<OperationResult>
     val password: StateFlow<PasswordRequest?>
     /** What was picked to import, until it is named or the import is called off. */
@@ -148,7 +150,7 @@ interface AmrController {
      * for them. Empty while the game cannot be read.
      */
     suspend fun gameSubjects(types: Set<String>): List<String>
-    fun delete(ids: Collection<String>)
+    fun delete(ids: Collection<String>, part: PartRef? = null)
     fun toggleFavorite(operatorId: String)
     fun toggleHidden(operatorId: String)
 

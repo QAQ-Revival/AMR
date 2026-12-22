@@ -85,6 +85,17 @@ class ApplyEngine(
     /** @param saved whether a copy is in the backups already; one that is not is stored before the file is replaced. */
     private class Original(val bytes: ByteArray, val md5: String, val location: OriginalLocation, val saved: Boolean)
 
+    private fun desiredLayers(chosen: List<LibraryMod>, version: String, selected: Set<String>? = null): Map<String, List<LibraryMod>> {
+        val desired = linkedMapOf<String, MutableList<LibraryMod>>()
+        for (mod in chosen) {
+            val key = mod.file.logical?.lowercase() ?: continue
+            if (selected != null && key !in selected) continue
+            if (mod.info.changesNothing && !needsComparison(mod.file, version)) continue
+            desired.getOrPut(key) { ArrayList() } += mod
+        }
+        return desired
+    }
+
     suspend fun sync(
         session: GameSession,
         chosen: List<LibraryMod>,
@@ -94,6 +105,7 @@ class ApplyEngine(
         quality: Map<String, Boolean> = emptyMap(),
         clearQuality: Boolean = false,
         stopRequested: () -> Boolean = { false },
+        repair: Boolean = false,
     ): SyncReport = withContext(Dispatchers.IO) {
         val server = session.server
         val fs = session.fs
@@ -112,14 +124,8 @@ class ApplyEngine(
         }
         val records = state.bundles.toMutableMap()
         val returned = state.returned.toMutableMap()
-        val desired = LinkedHashMap<String, MutableList<LibraryMod>>()
-        for (mod in chosen) {
-            val logical = mod.file.logical ?: continue
-            if (selected != null && logical.lowercase() !in selected) continue
-            // A file known to change nothing (the game's own, carried along in a pack) is no layer.
-            if (mod.info.changesNothing && !needsComparison(mod.file, session.index.versionId)) continue
-            desired.getOrPut(logical.lowercase()) { ArrayList() } += mod
-        }
+        val desired = desiredLayers(chosen, session.index.versionId, selected)
+        if (repair) progress.update(texts.get(R.string.op_check_mods), 0, 0)
         val modDigests = library.mods.value.flatMap { listOfNotNull(it.file.md5, it.info.from?.md5) }.filter { it.isNotEmpty() }.toSet()
         // The game owns what it wrote. A file of another owner in its folder was put there by this
         // app's helper (shell or root) or by another tool, and that holds whatever became of the records.
@@ -138,7 +144,37 @@ class ApplyEngine(
 
         // A stranger no record and no mod accounts for is left from a run that was cut short.
         val leftovers = strangers.keys.filter { it !in records && it !in desired && it !in returned }
-        val keys = (records.keys + desired.keys + leftovers + quality.keys).distinct().filter { selected == null || it in selected }
+        val candidates = (records.keys + desired.keys + leftovers + quality.keys).filter { selected == null || it in selected }
+        fun wantsEnhancement(key: String, layers: List<LibraryMod>) = !clearQuality && policy.permits(key) &&
+            (ArtworkQuality.supports(key) || layers.isNotEmpty() && ArtworkQuality.supportsMod(key)) &&
+            layers.all { it.file.kind == FileKind.BUNDLE } &&
+            (quality[key] ?: (key in managed || layers.isNotEmpty()))
+
+        fun matches(key: String, record: AppliedBundle, layers: List<LibraryMod>, hd: Boolean, excluded: Set<String>) =
+            (layers.isNotEmpty() || hd) && key !in force && record.layers == layers.map { it.layerKey } &&
+                record.matchesQuality(hd, excluded) && layers.none { needsComparison(it.file, session.index.versionId) }
+
+        fun keepUnchanged(key: String, record: AppliedBundle) {
+            listChanges[key] = record.outputMd5 to record.outputSize
+            unchanged++
+        }
+
+        // Inspect every managed file, but only count actual repair candidates.
+        // Keep correct entries in the checklist, including HD-only originals.
+        val keys = if (!repair) candidates else candidates.filterNot { key ->
+            coroutineContext.ensureActive()
+            val record = records[key] ?: return@filterNot false
+            val info = session.index.resolve(key) ?: return@filterNot false
+            val layers = desired[key].orEmpty()
+            val hd = wantsEnhancement(key, layers)
+            if (!matches(key, record, layers, hd, if (hd) policy.excluded(key) else emptySet())) return@filterNot false
+            // A failed probe is handled by the per-file error path below.
+            val intact = try {
+                isIntact(fs, session.paths.bundle(info.stored), info, record)
+            } catch (_: IOException) { false }
+            if (intact) keepUnchanged(key, record)
+            intact
+        }
         try {
             for ((i, key) in keys.withIndex()) {
                 coroutineContext.ensureActive()
@@ -148,11 +184,7 @@ class ApplyEngine(
                 }
                 val layers = desired[key].orEmpty()
                 val record = records[key]
-                val wasEnhanced = (record?.enhancedPages ?: 0) > 0
-                val canEnhance = (ArtworkQuality.supports(key) || layers.isNotEmpty() && ArtworkQuality.supportsMod(key)) &&
-                    layers.all { it.file.kind == FileKind.BUNDLE }
-                val enhance = !clearQuality && policy.permits(key) && canEnhance &&
-                    (quality[key] ?: (wasEnhanced || key in managed || layers.isNotEmpty()))
+                val enhance = wantsEnhancement(key, layers)
                 val excluded = if (enhance) policy.excluded(key) else emptySet()
                 val display = record?.logical ?: layers.firstOrNull()?.file?.logical ?: key
                 progress.update(display, i, keys.size)
@@ -197,12 +229,8 @@ class ApplyEngine(
                         records.remove(key)
                         continue
                     }
-                    val signature = layers.map { it.layerKey }
-                    if (record != null && intact && record.layers == signature && key !in force &&
-                        record.matchesQuality(enhance, excluded) &&
-                        layers.none { needsComparison(it.file, session.index.versionId) }) {
-                        listChanges[info.logical.lowercase()] = record.outputMd5 to record.outputSize
-                        unchanged++
+                    if (record != null && intact && matches(key, record, layers, enhance, excluded)) {
+                        keepUnchanged(key, record)
                         continue
                     }
 
@@ -265,7 +293,7 @@ class ApplyEngine(
                         outputMd5 = outMd5,
                         outputSize = built.bytes.size.toLong(),
                         outputModified = stat?.modified ?: 0,
-                        layers = signature,
+                        layers = layers.map { it.layerKey },
                         versionId = session.index.versionId,
                         appliedAt = System.currentTimeMillis(),
                         warnings = built.warnings,
@@ -314,7 +342,10 @@ class ApplyEngine(
         if (enabled) enhancementVersion >= 2 && excludedParts == excluded else enhancedPages == 0
 
     /** Compares the game with what this app last wrote. */
-    suspend fun check(session: GameSession, chosen: List<LibraryMod>, targets: Set<String>? = null, previous: UpdateReport? = null): UpdateReport = withContext(Dispatchers.IO) {
+    suspend fun check(
+        session: GameSession, chosen: List<LibraryMod>, targets: Set<String>? = null,
+        previous: UpdateReport? = null, progress: Progress? = null,
+    ): UpdateReport = withContext(Dispatchers.IO) {
         val state = applied.load(session.server)
         val policy = qualityProvider()
         val selected = targets?.map { it.lowercase() }?.toSet()?.takeIf {
@@ -323,22 +354,33 @@ class ApplyEngine(
         }
         val overwritten = if (selected == null) ArrayList() else ArrayList(previous!!.overwritten.filter { it.lowercase() !in selected })
         val missing = if (selected == null) ArrayList() else ArrayList(previous!!.missing.filter { it.lowercase() !in selected })
+        val desired = desiredLayers(chosen, session.index.versionId)
+        val selectionChanges = ArrayList<String>()
+        val total = state.bundles.size
+        var done = 0
         for ((key, record) in state.bundles) {
-            if (selected != null && key !in selected) continue
+            coroutineContext.ensureActive()
             val info = session.index.resolve(key)
+            // A removed layer matters even if every remaining version is present.
+            val wanted = desired[key].orEmpty().map { it.layerKey }
+            if (info != null && record.layers != wanted && record.layers.isNotEmpty()) selectionChanges += key
+            if (selected != null && key !in selected) continue
+            if (progress != null && done++ % 16 == 0) progress.update(record.logical, done - 1, total)
             if (info == null) {
                 missing += record.logical
                 continue
             }
             if (!isIntact(session.fs, session.paths.bundle(info.stored), info, record)) overwritten += record.logical
         }
+        if (total > 0) progress?.update(state.bundles.values.last().logical, total, total)
+        val overwrittenKeys = overwritten.toHashSet()
         val affected = chosen.filter { mod ->
             val logical = mod.file.logical?.lowercase() ?: return@filter false
             if (mod.info.changesNothing) return@filter false
             val record = state.bundles[logical]
             val wantsHd = mod.file.kind == FileKind.BUNDLE && ArtworkQuality.supportsMod(logical) && policy.permits(logical)
             session.index.resolve(logical) != null &&
-                (record == null || record.logical in overwritten || mod.layerKey !in record.layers ||
+                (record == null || record.logical in overwrittenKeys || mod.layerKey !in record.layers ||
                     !record.matchesQuality(wantsHd, policy.excluded(logical)))
         }.map { it.id }
         val absent = chosen.filter { mod -> mod.file.logical?.let { session.index.resolve(it) == null } == true }.map { it.id }
@@ -352,6 +394,7 @@ class ApplyEngine(
             absent,
             session.server.packageName,
             session.installed?.versionCode,
+            selectionChanges,
         )
     }
 
@@ -392,7 +435,16 @@ class ApplyEngine(
         val bytes = session.originals.read(info) ?: return null
         val md5 = Hashes.md5(bytes)
         if (library.mods.value.any { it.file.md5 == md5 || it.info.from?.md5 == md5 }) return null
-        if (info.md5.isNotEmpty() && !info.md5.equals(md5, true)) return null
+        if (info.md5.isNotEmpty() && !info.lists(md5)) {
+            // The game may keep a differently packed copy of the same content
+            // (e.g. Logos). Never treat a helper/replacement file as the baseline.
+            if (record != null || info.sameRevisionSize != bytes.size.toLong()) return null
+            val owner = session.fs.stat(session.paths.bundles)?.owner ?: return null
+            val stored = session.fs.stat(path) ?: return null
+            if (owner < 0 || stored.owner != owner || stored.size != info.sameRevisionSize) return null
+            val bundle = runCatching { org.qaqrevival.amr.unity.merge.BundleParts.inspect(bytes) }.getOrNull()
+            if (bundle?.name != info.logical.lowercase()) return null
+        }
         return bytes
     }
 

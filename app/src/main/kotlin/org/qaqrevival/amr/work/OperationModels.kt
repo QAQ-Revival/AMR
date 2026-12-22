@@ -19,12 +19,25 @@ data class OperationResult(
 data class LockedArchive(val id: Int, val name: String, val wrong: Boolean = false)
 data class PasswordRequest(val sessionId: String, val archives: List<LockedArchive>, val imported: Int)
 
-/** One incoming part. Only its two current previews stay in memory. */
-data class HeldImport(
-    val sessionId: String, val files: List<String>,
-    val comparison: org.qaqrevival.amr.unity.merge.TextureReview? = null,
+/** Only paths and labels live for the whole batch. Open the two bundles on demand. */
+class SimilarImport(
+    val id: String, val logical: String, val part: String, val existing: String, val incoming: String,
+    val existingLayer: String? = null,
+    val load: () -> org.qaqrevival.amr.unity.merge.TextureReview,
+)
+
+enum class ImportDecision { EXISTING, NEW, BOTH }
+
+class HeldImport(
+    val sessionId: String, val files: List<String>, val comparisons: List<SimilarImport> = emptyList(),
 ) {
-    internal val decision = kotlinx.coroutines.CompletableDeferred<Boolean>()
+    internal val decision = kotlinx.coroutines.CompletableDeferred<Map<String, ImportDecision>>()
+
+    // A review can be put away without treating the unseen pages as declined.
+    internal fun submit(answers: List<ImportDecision?>): Boolean {
+        if (answers.size != comparisons.size || answers.any { it == null }) return false
+        return decision.complete(comparisons.indices.associate { comparisons[it].id to checkNotNull(answers[it]) })
+    }
 }
 
 /** Versions an import brought that are not in use yet, until the user says whether to use them all. */

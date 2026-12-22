@@ -100,8 +100,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
         val repairOnly = inputData.getBoolean(KEY_REPAIR, false)
         val session = runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return Result.success()
         runCatching { graph.deviceCatalog.sync(session) }.onFailure { graph.log.warn("Catalog: ${it.message}") }
-        val chosen = graph.library.chosen()
-        val report = runCatching { graph.engine.check(session, chosen) }.getOrNull() ?: return Result.success()
+        val report = runCatching { graph.operations.checkWhenIdle(session) }.getOrNull() ?: return Result.success()
         if (!report.needsRepair && !repairOnly) return Result.success()
         if (!repairOnly && !graph.settings.current.autoRepair) {
             Notifications.gameUpdated(applicationContext, report.newVersion, report.affectedMods.size)

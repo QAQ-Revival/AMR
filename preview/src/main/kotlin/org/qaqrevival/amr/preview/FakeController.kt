@@ -25,6 +25,7 @@ import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.game.InstalledGame
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.choose
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -125,6 +126,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         },
     )
     override val progress = MutableStateFlow<OperationProgress?>(null)
+    override val checking = MutableStateFlow<OperationProgress?>(null)
     override val results = MutableSharedFlow<OperationResult>(extraBufferCapacity = 8)
     override val password = MutableStateFlow<PasswordRequest?>(null)
     override val importRequest = MutableStateFlow<ImportRequest?>(null)
@@ -423,8 +425,9 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         }
     }
 
-    override fun delete(ids: Collection<String>) {
+    override fun delete(ids: Collection<String>, part: PartRef?) {
         val set = ids.toSet()
+        if (part != null && mods.value.singleOrNull { it.id in set }?.info?.slots?.singleOrNull() != part) return
         mods.update { list -> list.filter { it.id !in set } }
         applied.value = SampleData.applied(mods.value)
         scope.launch { results.emit(OperationResult("删除 MOD", "已删除 ${ids.size} 个版本", true)) }

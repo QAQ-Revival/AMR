@@ -25,6 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.qaqrevival.amr.work.OperationProgress
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,37 +115,22 @@ fun HomePage() {
         subtitle = stringResource(R.string.app_description),
         main = true,
         actions = {
-            // Long work whose dialog was put away keeps a ring here; a tap brings the dialog back.
-            // A dot on the ring says something waits for an answer; with no work running the tap asks it.
-            val running = progress?.takeIf { it.detailed && chrome.progressHidden }
+            val check by amr.checking.collectAsState()
             val pending = held != null || usable != null || redundant.isNotEmpty() || absent.isNotEmpty()
-            if (running != null || (pending && !chrome.asking)) {
-                val label = stringResource(if (running != null) R.string.action_show_progress else R.string.action_pending)
-                GlassIconButton(
-                    onClick = { if (running != null) chrome.progressHidden = false else chrome.asking = true },
-                    modifier = Modifier.semantics { contentDescription = label },
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            progress = when {
-                                running == null -> 1f
-                                running.total > 0 -> running.fraction
-                                else -> null
-                            },
-                            size = 24.dp,
-                            strokeWidth = 3.dp,
-                        )
-                        if (pending) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(11.dp)
-                                    .clip(CircleShape).background(MiuixTheme.colorScheme.surface).padding(1.5.dp)
-                                    .clip(CircleShape).background(AmrColors.Pending),
-                            )
-                        }
+            val running = progress ?: check
+            if (running != null) {
+                if (check != null || chrome.progressHidden) {
+                    HomeProgress(running, pending, checking = progress == null)
+                }
+            } else {
+                if (pending && !chrome.asking) {
+                    val label = stringResource(R.string.action_pending)
+                    GlassIconButton(onClick = { chrome.asking = true }, modifier = Modifier.semantics { contentDescription = label }) {
+                        ProgressRing(1f, pending = true)
                     }
                 }
+                TopBarButton(MiuixIcons.Symbol.Refresh, stringResource(R.string.action_refresh)) { amr.refresh() }
             }
-            TopBarButton(MiuixIcons.Symbol.Refresh, stringResource(R.string.action_refresh)) { amr.refresh() }
         },
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
@@ -191,11 +179,12 @@ fun HomePage() {
                 }
             }
 
-            update?.takeIf { it.needsRepair }?.let { report ->
+            update?.takeIf { it.needsRepair && !busy }?.let { report ->
                 item("repair") {
                     val lines = buildList {
                         if (report.versionChanged) add(stringResource(R.string.home_version_change, report.oldVersion, report.newVersion))
                         if (report.overwritten.isNotEmpty()) add(pluralStringResource(R.plurals.home_overwritten, report.overwritten.size, report.overwritten.size))
+                        if (report.selectionChanges.isNotEmpty()) add(stringResource(R.string.home_selection_changes, report.selectionChanges.size))
                         if (report.affectedMods.isNotEmpty()) add(pluralStringResource(R.plurals.home_affected, report.affectedMods.size, report.affectedMods.size))
                     }
                     Notice(
@@ -336,7 +325,7 @@ private fun GameCard(
             }
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AmrButton(stringResource(R.string.home_launch), onLaunch, Modifier.weight(1f), primary = true, enabled = installed != null, icon = MiuixIcons.Symbol.Play)
+                AmrButton(stringResource(R.string.home_launch), onLaunch, Modifier.weight(1f), primary = true, enabled = installed != null && !busy, icon = MiuixIcons.Symbol.Play)
                 AmrButton(stringResource(R.string.home_repair), onRepair, Modifier.weight(1f), enabled = installed != null && !busy, icon = MiuixIcons.Symbol.Repair2)
             }
             if (access is AccessState.Ready && game.error != null) {
@@ -458,5 +447,37 @@ private fun RecentImport(batch: ImportBatch, onClick: () -> Unit) {
                 Text(dateTime(batch.importedAt), style = MiuixTheme.textStyles.footnote1, color = summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+/** The refresh action becomes the running task. A check is read-only, so it
+ * stays out of the foreground service and the global busy state. */
+@Composable
+private fun HomeProgress(progress: OperationProgress, pending: Boolean, checking: Boolean) {
+    val chrome = LocalMainChrome.current
+    var open by remember(progress.title, checking) { mutableStateOf(false) }
+    val fraction = progress.fraction.takeIf { progress.total > 0 }
+    val label = stringResource(R.string.action_show_progress) + " · " + progress.title +
+        if (fraction == null) "" else " ${progress.done}/${progress.total}"
+    GlassIconButton(
+        onClick = { if (checking) open = true else chrome.progressHidden = false },
+        modifier = Modifier.semantics { contentDescription = label },
+    ) {
+        ProgressRing(fraction, pending, progress.percent.takeIf { fraction != null })
+    }
+    if (open) ProgressDialog(show = true, progress = progress, onHide = { open = false }, checking = checking)
+}
+
+@Composable
+private fun ProgressRing(fraction: Float?, pending: Boolean, percent: Int? = null) {
+    Box(contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(progress = fraction, size = 32.dp, strokeWidth = 3.dp)
+        if (percent != null) Text("$percent%", fontSize = 9.sp, lineHeight = 11.sp,
+            fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.primary, maxLines = 1)
+        if (pending) Box(
+            Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(11.dp)
+                .clip(CircleShape).background(MiuixTheme.colorScheme.surface).padding(1.5.dp)
+                .clip(CircleShape).background(AmrColors.Pending),
+        )
     }
 }
