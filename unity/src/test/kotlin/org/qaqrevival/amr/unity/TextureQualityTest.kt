@@ -11,6 +11,20 @@ import org.qaqrevival.amr.unity.serialized.SerializedFile
 
 class TextureQualityTest {
     @Test
+    fun splitCoverageLimitsAnOverbrightSeamWithoutChangingOpaqueDetails() {
+        val fill = 0xffc89357.toInt()
+        val data = intArrayOf(fill, 0x80807763.toInt(), 0, 0x40291917, 0x40291917)
+        TextureQuality.repairSplitEdges(data, 5, 1)
+        assertEquals(fill, data[0])
+        assertEquals(128, data[1] ushr 24)
+        assertTrue((data[1] ushr 16 and 255) in 100..104)
+        assertTrue((data[1] ushr 8 and 255) in 72..76)
+        assertTrue((data[1] and 255) in 42..46)
+        assertEquals(0x40291917, data[3])
+        assertEquals(0x40291917, data[4])
+    }
+
+    @Test
     fun stageTwoIsIndependentOfTheHalfPortraitAndModels() {
         val source = System.getProperty("amr.chararts")?.let(::File)
         assumeTrue(source != null)

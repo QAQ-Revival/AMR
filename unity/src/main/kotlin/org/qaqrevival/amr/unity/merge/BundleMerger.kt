@@ -560,6 +560,9 @@ object BundleMerger {
                 if (bytes > budget.remaining) continue
                 val surface = page.pixels(::current, codec) ?: continue
                 budget.reserve(bytes)
+                if (surface.pma && page.spine != null && page.mask != null) {
+                    TextureQuality.repairSplitEdges(surface.data, surface.w, surface.h)
+                }
                 install(page, surface.enhance(factor))
                 count++
             }

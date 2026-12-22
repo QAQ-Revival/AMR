@@ -123,6 +123,7 @@ object ViewerDecode {
         // Materials do not say reliably whether colours are premultiplied: battle models are,
         // base models and animated artwork mostly are not. The pixels themselves tell.
         val premultiplied = pair.premultiplied && looksPremultiplied(argb)
+        if (premultiplied && mask != null) TextureQuality.repairSplitEdges(argb, pixels.width, pixels.height)
         fun finish(w: Int, h: Int, data: IntArray): Pixels {
             val factor = TextureQuality.scale(w, h, maxSide)
             if (maxSide < 1024 || factor == 0 || maxOf(color.width, color.height) > side) return Pixels(w, h, data, premultiplied)

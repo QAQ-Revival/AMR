@@ -187,6 +187,7 @@ class ApplyEngine(
                     }
                     val signature = layers.map { it.mod.layerKey(it.file) }
                     if (record != null && intact && record.layers == signature && key !in force && wasEnhanced == enhance &&
+                        (!enhance || record.enhancementVersion >= 1) &&
                         layers.none { needsComparison(it.file, session.index.versionId) } && (record.layers.size < 2 || record.activeMods != null)) {
                         if (record.conflicts.isNotEmpty()) {
                             conflictFiles += display
@@ -255,6 +256,7 @@ class ApplyEngine(
                         conflictMods = built.conflictMods,
                         activeMods = built.activeMods,
                         enhancedPages = built.enhanced,
+                        enhancementVersion = if (built.enhanced > 0) 1 else 0,
                     )
                     listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
                     written += display
