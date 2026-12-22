@@ -57,6 +57,16 @@ class DeviceIndexTest {
         val (catalog, ops) = restored.materialize(ResourceCatalog(), emptyList())
         println("packs=${stats.bundles}, scripts=${stats.parsed}, portraits=${catalog.portraits.size}, pictures=${catalog.pictures.size}, titles=${catalog.titles.size}, operators=${ops.size}, skins=${ops.sumOf { it.skins.size }}")
         assertTrue(ops.size > 300)
+        val manifest = org.qaqrevival.amr.unity.ark.ResourceManifest.parse(File(dir,"manifest.idx").readBytes())
+        val inventory = org.qaqrevival.amr.library.operatorInventory(ops, catalog.portraitOwners, game.logicalPaths, manifest)
+        assertTrue(inventory.size > 300)
+        for ((id, minimum) in mapOf("char_209_ardign" to 9, "char_130_doberm" to 7, "char_450_necras" to 12)) {
+            val entries = inventory.getValue(id)
+            println("inventory $id: ${entries.size}")
+            assertTrue(entries.size >= minimum)
+            assertEquals(entries.size, entries.distinct().size)
+            assertTrue(entries.any { it.kind == "battle" } && entries.any { it.kind == "base" })
+        }
         assertEquals("流形", catalog.gameName("skinpack/token_10030_mlyss_wtrman.ab"))
         assertEquals("沙地兽", catalog.gameName("skinpack/token_10034_ray_sndbst.ab"))
         assertTrue(catalog.gameName("scenes/obt/main/level_main_00-01/level_main_00-01.ab")!!.contains("坍塌"))

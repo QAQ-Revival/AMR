@@ -100,7 +100,7 @@ fun OperatorPage(id: String) {
             if (operator != null) {
                 item("header") {
                     val slots = parts.sections.flatMap { it.slots }
-                    OperatorHeader(operator, slots.count { it.chosen != null }, slots.size, hidden, settings.onlineImages)
+                    OperatorHeader(operator, slots.count { it.chosen != null }, slots.size.takeUnless { parts.loading }, hidden, settings.onlineImages)
                 }
             }
             item("game-files") {
@@ -121,7 +121,9 @@ fun OperatorPage(id: String) {
                 }
             }
             partSections(parts, currentType)
-            if (parts.sections.isEmpty() && unmatched.isEmpty()) {
+            if (parts.loading) {
+                item("loading") { org.qaqrevival.amr.ui.Footnote(stringResource(R.string.viewer_loading)) }
+            } else if (parts.sections.isEmpty() && unmatched.isEmpty()) {
                 item("empty") {
                     EmptyState(
                         title = stringResource(R.string.operator_mods_empty),
@@ -146,7 +148,7 @@ internal fun LazyListScope.unmatchedVersions(mods: List<LibraryMod>) {
 }
 
 @Composable
-private fun OperatorHeader(operator: Operator, used: Int, total: Int, hidden: Boolean, online: Boolean) {
+private fun OperatorHeader(operator: Operator, used: Int, total: Int?, hidden: Boolean, online: Boolean) {
     Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
         Row(Modifier.padding(AmrDimens.Card), verticalAlignment = Alignment.CenterVertically) {
             OperatorAvatar(operator.id, operator.name, 64.dp, online)
@@ -164,7 +166,7 @@ private fun OperatorHeader(operator: Operator, used: Int, total: Int, hidden: Bo
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (operator.rarity > 0) Tag("★".repeat(operator.rarity.coerceAtMost(6)), color = AmrColors.rarity(operator.rarity))
                     Tag(stringResource(professionLabel(operator.profession)))
-                    Tag("$used/$total")
+                    if (total != null) Tag("$used/$total")
                     if (hidden) Tag(stringResource(R.string.filter_hidden), color = AmrColors.Warning)
                 }
             }

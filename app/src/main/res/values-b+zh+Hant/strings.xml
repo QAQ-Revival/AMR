@@ -726,6 +726,8 @@
     <string name="compare_layout">佈局、尺寸或骨架圖集資料不同</string>
     <string name="compare_pixels">%1$d 個像素不同 · 最大通道差 %2$d/255</string>
     <string name="compare_active">與使用中比對</string>
+    <string name="compare_hd_on">高畫質已開啟，檢視高畫質前後對比</string>
+    <string name="compare_hd_off">高畫質已關閉，檢視高畫質前後對比</string>
     <string name="quality_compare">高畫質前後</string>
     <string name="quality_bundle">本包高畫質</string>
     <string name="quality_part">本部位高畫質</string>
@@ -753,10 +755,11 @@
     <string name="compare_wipe">滑動對比</string>
     <string name="compare_stack">上下並列</string>
     <string name="compare_overlay">疊圖</string>
+    <string name="compare_sensitivity">差異強度</string>
     <string name="compare_highlight">差異高亮</string>
     <string name="compare_skipped">此貼圖不符合增強條件，保留原圖</string>
     <string name="compare_no_visible">沒有可見的像素差異</string>
-    <string name="compare_legend">金色為細微差異，紅色為明顯差異</string>
+    <string name="compare_legend">灰色為參照，紅色到黃色表示差異由小到大</string>
     <string name="compare_gestures">雙指縮放，點兩下放大或重設</string>
     <string name="compare_atlas">看圖集</string>
     <string name="compare_model">看模型</string>

@@ -2,8 +2,8 @@ package org.qaqrevival.amr.ui.pages
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -21,6 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -74,7 +77,7 @@ private suspend fun <T> loadComparison(block: suspend CoroutineScope.() -> T): R
     Result.failure(e)
 }
 
-private class Frame(
+internal class Frame(
     val a: ImageBitmap, val b: ImageBitmap, val mask: DifferenceMask?,
     val stats: TextureDifference.Result?, val sizeA: String, val sizeB: String,
     val skipped: Boolean, val pose: Boolean,
@@ -128,6 +131,98 @@ private fun frame(
     return Frame(a, b, DifferenceMask.between(left, right, check), stats, sizeA, sizeB, skipped, false)
 }
 
+internal enum class CompareMode(val label: Int) {
+    STACK(R.string.compare_stack), OVERLAY(R.string.compare_overlay),
+    WIPE(R.string.compare_wipe), DIFFERENCE(R.string.compare_highlight)
+}
+
+/** One mode at a time. Keep the mix and the heat scale independent when
+ * changing modes or inspecting another page of the same comparison. */
+@Composable
+internal fun ColumnScope.ComparisonView(
+    shown: Frame, first: String, last: String, zoom: ZoomState, area: Modifier,
+    mode: CompareMode, select: (CompareMode) -> Unit, hd: Boolean,
+) {
+    var blend by rememberSaveable { mutableFloatStateOf(.5f) }
+    var gain by rememberSaveable { mutableIntStateOf(if (hd) 4 else 1) }
+    var filter by rememberSaveable { mutableStateOf(false) }
+    val scheme = MiuixTheme.colorScheme
+    val media = LocalAmr.current.media
+    val mask = shown.mask
+    val difference = mode == CompareMode.DIFFERENCE && mask != null
+    val cutoff = if (filter && (mask?.peak ?: 0) > 6) 6 else 0
+    when {
+        difference -> {
+            val data = checkNotNull(mask)
+            val heat by key(data) {
+                produceState<ImageBitmap?>(null, gain, cutoff) {
+                    if (data.peak > 0) value = loadComparison {
+                        media.image(Pixels(data.w, data.h, data.overlay(cutoff, gain) { ensureActive() }))
+                    }.getOrNull()
+                }
+            }
+            ComparePane("$first\n$last", shown.a, null, heat, 0f, zoom, area, grey = true)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val title = stringResource(R.string.compare_sensitivity)
+                Text(title, style = MiuixTheme.textStyles.footnote1)
+                ScrubBar((gain-1)/31f, { gain = 1 + (it*31).roundToInt() }, Modifier.weight(1f).semantics {
+                    contentDescription = title
+                    progressBarRangeInfo = ProgressBarRangeInfo(gain.toFloat(), 1f..32f, 30)
+                    setProgress { gain = it.roundToInt().coerceIn(1,32); true }
+                })
+                Text("$gain×", style = MiuixTheme.textStyles.body2, color = scheme.primary)
+                if (data.peak > 6) InlineAction(stringResource(R.string.compare_suppress), { filter = !filter },
+                    tone = if (filter) ActionTone.Primary else ActionTone.Neutral)
+            }
+        }
+        mode == CompareMode.STACK -> {
+            ComparePane(first, shown.a, null, null, 0f, zoom, area)
+            Spacer(Modifier.height(6.dp))
+            ComparePane(last, shown.b, null, null, 0f, zoom, area)
+        }
+        else -> {
+            val wipe = mode != CompareMode.OVERLAY
+            ComparePane("$first\n$last", shown.a, shown.b, null, blend, zoom, area,
+                wipe = if (wipe) ({ v -> blend = v }) else null)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("A", Modifier.clickable { blend = 0f }.padding(8.dp), color = scheme.primary)
+                val label = stringResource(if (wipe) R.string.compare_wipe else R.string.compare_opacity)
+                ScrubBar(blend, { blend = it }, Modifier.weight(1f).semantics {
+                    contentDescription = label
+                    progressBarRangeInfo = ProgressBarRangeInfo(blend, 0f..1f)
+                    setProgress { blend = it.coerceIn(0f, 1f); true }
+                })
+                Text("B ${(blend * 100).roundToInt()}%", Modifier.clickable { blend = 1f }.padding(8.dp), color = scheme.primary)
+            }
+        }
+    }
+    // All four choices fit in one track. The active one is also announced as a tab.
+    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth()
+        .clip(RoundedCornerShape(16.dp)).background(scheme.onSurface.copy(alpha = .06f))
+        .padding(3.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+        CompareMode.entries.forEach { choice ->
+            val selected = (if (mode == CompareMode.DIFFERENCE && mask == null) CompareMode.WIPE else mode) == choice
+            val enabled = choice != CompareMode.DIFFERENCE || mask != null
+            val tint = when {
+                !enabled -> scheme.disabledOnSurface
+                selected -> scheme.primary
+                else -> scheme.onSurface
+            }
+            Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(13.dp))
+                .background(if (selected) scheme.surfaceContainer else Color.Transparent)
+                .selectable(selected, enabled, role = Role.Tab) { select(choice) }.padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center) {
+                Text(stringResource(choice.label), color = tint, style = MiuixTheme.textStyles.footnote1,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+
 @Composable
 internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
     val amr = LocalAmr.current
@@ -143,9 +238,7 @@ internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
             Text(stringResource(R.string.similar_import), style = MiuixTheme.textStyles.headline2)
             Text(offer.files.last(), style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             var index by remember { mutableIntStateOf(0) }
-            var mode by remember { mutableIntStateOf(2) }
-            var highlight by remember { mutableStateOf(false) }
-            var blend by remember { mutableFloatStateOf(.5f) }
+            var mode by remember { mutableStateOf(CompareMode.WIPE) }
             if (review.options.size > 1) {
                 ChoiceStrip(review.options.map { it.name }, index) { index = it }
             }
@@ -163,28 +256,7 @@ internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
                 val area = Modifier.fillMaxWidth().weight(1f)
                 val first = "A · " + stringResource(R.string.import_existing) + " · " + offer.files[0] + "  " + shown.sizeA
                 val last = "B · " + stringResource(R.string.import_incoming) + " · " + offer.files[1] + "  " + shown.sizeB
-                val overlay by produceState<ImageBitmap?>(null, shown, highlight) {
-                    value = null
-                    val mask = shown.mask
-                    if (highlight && mask != null) value = loadComparison {
-                        amr.media.image(Pixels(mask.w, mask.h, mask.overlay(0)))
-                    }.getOrNull()
-                }
-                if (mode == 0) {
-                    ComparePane(first, shown.a, null, overlay, 0f, zoom, area)
-                    ComparePane(last, shown.b, null, overlay, 0f, zoom, area)
-                } else {
-                    ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area, if (mode == 2) ({ v -> blend = v }) else null)
-                    ScrubBar(blend, { blend = it }, Modifier.fillMaxWidth())
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    fun tone(on: Boolean) = if (on) ActionTone.Primary else ActionTone.Neutral
-                    InlineAction(stringResource(R.string.compare_wipe), { mode = 2 }, tone = tone(mode == 2))
-                    InlineAction(stringResource(R.string.compare_stack), { mode = 0 }, tone = tone(mode == 0))
-                    InlineAction(stringResource(R.string.compare_overlay), { mode = 1 }, tone = tone(mode == 1))
-                    InlineAction(stringResource(R.string.compare_highlight), { highlight = !highlight },
-                        enabled = (shown.mask?.peak ?: 0) > 0, tone = if (highlight) ActionTone.Primary else ActionTone.Neutral)
-                }
+                ComparisonView(shown, first, last, zoom, area, mode, { mode = it }, hd = false)
             }
             Footnote(stringResource(R.string.import_match_hint))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -238,10 +310,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
     var selection by rememberSaveable(route, reference) { mutableIntStateOf(0) }
     val index = selection.coerceIn(0, (review?.options?.lastIndex ?: 0).coerceAtLeast(0))
     var pose by rememberSaveable(route) { mutableStateOf(true) }
-    var mode by rememberSaveable { mutableIntStateOf(2) }
-    var highlight by rememberSaveable { mutableStateOf(false) }
-    var suppressNoise by rememberSaveable { mutableStateOf(false) }
-    var blend by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var mode by rememberSaveable { mutableStateOf(CompareMode.WIPE) }
     val loaded by produceState<Result<Frame>?>(null, review, index, pose) {
         value = null
         if (review != null) value = loadComparison { frame(review, index, amr.media, hd, pose) { ensureActive() } }
@@ -250,14 +319,6 @@ internal fun TextureComparisonPage(route: Route.Compare) {
     val option = review?.options?.getOrNull(index)
     val zoom = remember(shown) { ZoomState() }
     var panel by remember { mutableStateOf(IntSize.Zero) }
-    val cutoff = if (suppressNoise && (shown?.mask?.peak ?: 0) > 6) 6 else 0
-    val overlay by produceState<ImageBitmap?>(null, shown, highlight, cutoff) {
-        value = null
-        val mask = shown?.mask
-        if (highlight && mask != null && mask.peak > 0) value = loadComparison {
-            amr.media.image(Pixels(mask.w, mask.h, mask.overlay(cutoff)))
-        }.getOrNull()
-    }
     val scheme = MiuixTheme.colorScheme
     Column(Modifier.fillMaxSize().background(scheme.surface).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -276,16 +337,23 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                     onCheckedChange = { amr.setTextureQuality(scope, it) })
             }
         }
-        if (review != null && review.options.size > 1) {
-            val names = review.options.map { item ->
-                when (item.role) {
-                    SpineRole.FRONT -> stringResource(R.string.viewer_role_front)
-                    SpineRole.BACK -> stringResource(R.string.viewer_role_back)
-                    SpineRole.BASE -> stringResource(R.string.viewer_role_base)
-                    else -> item.name
-                }
+        if (review != null && (review.options.size > 1 || option?.spine != null)) {
+            Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (review.options.size > 1) {
+                    val names = review.options.map { item ->
+                        when (item.role) {
+                            SpineRole.FRONT -> stringResource(R.string.viewer_role_front)
+                            SpineRole.BACK -> stringResource(R.string.viewer_role_back)
+                            SpineRole.BASE -> stringResource(R.string.viewer_role_base)
+                            else -> item.name
+                        }
+                    }
+                    ChoiceStrip(names.mapIndexed { i, name -> if (names.count { it == name } > 1) "$name · ${i + 1}" else name },
+                        index, Modifier.weight(1f)) { selection = it }
+                } else Spacer(Modifier.weight(1f))
+                if (option?.spine != null) InlineAction(
+                    stringResource(if (pose) R.string.compare_atlas else R.string.compare_model), { pose = !pose })
             }
-            ChoiceStrip(names.mapIndexed { i, name -> if (names.count { it == name } > 1) "$name · ${i + 1}" else name }, index) { selection = it }
         }
         if (shown == null) {
             val label = when {
@@ -307,33 +375,8 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                 }
                 panel = current
             }
-            if (mode == 0) {
-                ComparePane(first, shown.a, null, overlay, 0f, zoom, area)
-                Spacer(Modifier.height(6.dp))
-                ComparePane(last, shown.b, null, overlay, 0f, zoom, area)
-            } else {
-                ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area, if (mode == 2) ({ v -> blend = v }) else null)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("A", Modifier.clickable { blend = 0f }.padding(6.dp), color = scheme.primary)
-                    val label = stringResource(R.string.compare_opacity)
-                    ScrubBar(blend, { blend = it }, Modifier.weight(1f).semantics {
-                        contentDescription = label
-                        progressBarRangeInfo = ProgressBarRangeInfo(blend, 0f..1f)
-                        setProgress { blend = it.coerceIn(0f, 1f); true }
-                    })
-                    Text("B ${(blend * 100).roundToInt()}%", Modifier.clickable { blend = 1f }.padding(6.dp), color = scheme.primary)
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceEvenly) {
-                fun tone(on: Boolean) = if (on) ActionTone.Primary else ActionTone.Neutral
-                InlineAction(stringResource(R.string.compare_wipe), { mode = 2 }, tone = tone(mode == 2))
-                InlineAction(stringResource(R.string.compare_stack), { mode = 0 }, tone = tone(mode == 0))
-                InlineAction(stringResource(R.string.compare_overlay), { mode = 1 }, tone = tone(mode == 1))
-                InlineAction(stringResource(R.string.compare_highlight), { highlight = !highlight },
-                    enabled = (shown.mask?.peak ?: 0) > 0, tone = tone(highlight && shown.mask != null))
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+            ComparisonView(shown, first, last, zoom, area, mode, { mode = it }, hd)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column(Modifier.weight(1f)) {
                     val result = shown.stats
@@ -348,16 +391,13 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                     Text(label, style = MiuixTheme.textStyles.footnote1, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         color = if (result?.kind == Kind.LOCAL) AmrColors.Warning else scheme.onSurface)
                     val detail = when {
-                        highlight && mask != null && mask.peak > 0 -> stringResource(R.string.compare_legend)
+                        mode == CompareMode.DIFFERENCE && mask != null && mask.peak > 0 -> stringResource(R.string.compare_legend)
                         result != null && result.changed > 0 -> stringResource(R.string.compare_pixels, result.changed, result.peak)
                         else -> stringResource(R.string.compare_gestures)
                     }
                     Text(detail, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                if (highlight && (shown.mask?.peak ?: 0) > 6) InlineAction(stringResource(R.string.compare_suppress),
-                    { suppressNoise = !suppressNoise }, tone = if (suppressNoise) ActionTone.Primary else ActionTone.Neutral)
-                if (option?.spine != null) InlineAction(stringResource(if (shown.pose) R.string.compare_atlas else R.string.compare_model), { pose = !pose })
                 if (zoom.zoomed) InlineAction(stringResource(R.string.compare_reset), zoom::reset)
                 else if ((shown.mask?.peak ?: 0) > 0) InlineAction(stringResource(R.string.compare_locate), {
                     val m = shown.mask!!
@@ -368,8 +408,6 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                     val location = Offset(panel.width / 2f + (px - .5f) * shown.a.width * scale,
                         panel.height / 2f + (py - .5f) * shown.a.height * scale)
                     zoom.transform(5f, Offset(panel.width / 2f, panel.height / 2f) - location, location, panel)
-                    suppressNoise = false
-                    highlight = true
                 })
             }
         }
@@ -396,10 +434,20 @@ private fun findingText(r: TextureDifference.Result) = when (r.kind) {
     Kind.UNAVAILABLE -> stringResource(R.string.compare_unknown)
 }
 
+// Dim the reference, including translucent edges, against the same neutral
+// background as QAQR. The heat texture itself must stay in colour.
+private val heatPaper = Color(0xff121419)
+private val greyReference = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+    .068f, .229f, .023f, 0f, 30f,
+    .068f, .229f, .023f, 0f, 31f,
+    .068f, .229f, .023f, 0f, 36f,
+    0f, 0f, 0f, 1f, 0f,
+)))
+
 @Composable
 private fun ComparePane(
     title: String, first: ImageBitmap, second: ImageBitmap?, highlight: ImageBitmap?,
-    fraction: Float, zoom: ZoomState, modifier: Modifier, wipe: ((Float) -> Unit)? = null,
+    fraction: Float, zoom: ZoomState, modifier: Modifier, wipe: ((Float) -> Unit)? = null, grey: Boolean = false,
 ) {
     val divider = MiuixTheme.colorScheme.primary
     val currentFraction by rememberUpdatedState(fraction)
@@ -407,7 +455,7 @@ private fun ComparePane(
     var width by remember { mutableIntStateOf(1) }
     val inset = with(LocalDensity.current) { 20.dp.roundToPx() }
     Box(modifier.onSizeChanged { width = it.width.coerceAtLeast(1) }.clip(RoundedCornerShape(16.dp))
-        .background(MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom)) {
+        .background(if (grey) heatPaper else MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom)) {
         // Redraw at the zoomed size so the preview never magnifies a screen-resolution cache.
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             fun layer(bitmap: ImageBitmap, alpha: Float, blend: BlendMode, fit: ImageBitmap = bitmap) {
@@ -418,6 +466,7 @@ private fun ComparePane(
                 val y = ((size.height - h) / 2 + zoom.offset.y).roundToInt()
                 drawImage(bitmap, srcOffset = IntOffset.Zero, srcSize = IntSize(bitmap.width, bitmap.height),
                     dstOffset = IntOffset(x, y), dstSize = IntSize(w, h), alpha = alpha, blendMode = blend,
+                    colorFilter = if (grey && bitmap === first) greyReference else null,
                     filterQuality = FilterQuality.Low)
             }
             if (wipe != null && second != null) {
@@ -445,6 +494,6 @@ private fun ComparePane(
         }
         Text(title, modifier = Modifier.padding(8.dp).background(Color.Black.copy(alpha = .62f), RoundedCornerShape(9.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp), color = Color.White, style = MiuixTheme.textStyles.footnote1,
-            maxLines = if (second == null) 1 else 2, overflow = TextOverflow.Ellipsis)
+            maxLines = if (second == null && !grey) 1 else 2, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -751,6 +751,8 @@
     <string name="compare_layout">Different layout, dimensions or Spine data</string>
     <string name="compare_pixels">%1$d differing pixels · peak channel difference %2$d/255</string>
     <string name="compare_active">Compare to active</string>
+    <string name="compare_hd_on">HD on. Compare before and after</string>
+    <string name="compare_hd_off">HD off. Compare before and after</string>
     <string name="quality_compare">Before / after</string>
     <string name="quality_bundle">Bundle HD</string>
     <string name="quality_part">Part HD</string>
@@ -778,10 +780,11 @@
     <string name="compare_wipe">Wipe</string>
     <string name="compare_stack">Stacked</string>
     <string name="compare_overlay">Overlay</string>
+    <string name="compare_sensitivity">Sensitivity</string>
     <string name="compare_highlight">Highlight</string>
     <string name="compare_skipped">This texture is kept at its original quality</string>
     <string name="compare_no_visible">No visible pixel changes</string>
-    <string name="compare_legend">Gold marks subtle changes, red marks stronger ones</string>
+    <string name="compare_legend">Red to yellow indicates increasing differences on the grey reference</string>
     <string name="compare_gestures">Pinch to zoom. Double-tap to zoom or reset.</string>
     <string name="compare_atlas">Atlas</string>
     <string name="compare_model">Model</string>

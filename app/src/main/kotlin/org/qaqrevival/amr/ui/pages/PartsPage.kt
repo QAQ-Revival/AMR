@@ -50,6 +50,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withPermit
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.ArtworkQuality
+import org.qaqrevival.amr.core.QualityScope
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.PartRef
@@ -60,7 +61,6 @@ import org.qaqrevival.amr.library.partSlots
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Footnote
-import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.LocalStoryActions
@@ -172,7 +172,7 @@ internal fun versionName(mod: LibraryMod, others: List<LibraryMod>): String {
 internal class PartSection(val key: String, val category: String, val slots: List<PartSlot>)
 
 /** The parts a page manages, by outfit, or by kind for what belongs to no outfit. */
-internal class PartsModel(val sections: List<PartSection>) {
+internal class PartsModel(val sections: List<PartSection>, val loading: Boolean = false) {
     val types: List<String> = sections.map { it.category }.distinct()
     fun shown(type: String?): List<PartSection> = if (type == null) sections else sections.filter { it.category == type }
 }
@@ -187,10 +187,11 @@ internal fun rememberGameParts(target: String?): List<PartRef>? {
     val amr = LocalAmr.current
     val access by amr.access.collectAsState()
     val status by amr.game.collectAsState()
+    val cached = amr.cachedGameParts(target)
+    if (cached != null) return cached
     return androidx.compose.runtime.key(amr, target, status.server, status.versionId, access) {
-        val initial = amr.cachedGameParts(target)
-        val parts by produceState(initial, target) {
-            if (initial == null) inventoryReads.withPermit {
+        val parts by produceState<List<PartRef>?>(null, target) {
+            inventoryReads.withPermit {
                 value = try {
                     amr.gameParts(target)
                 } catch (e: CancellationException) {
@@ -214,7 +215,7 @@ internal fun rememberGameParts(target: String?): List<PartRef>? {
 internal fun rememberParts(mods: List<LibraryMod>, storyId: String? = null, game: String? = null): PartsModel {
     val amr = LocalAmr.current
     val library by amr.mods.collectAsState()
-    val own = rememberGameParts(game).orEmpty()
+    val own = rememberGameParts(game) ?: return PartsModel(emptyList(), loading = true)
     return remember(library, own, mods, storyId, amr.resources) {
         val ids = mods.mapTo(hashSetOf()) { it.id }
         val known = own.toHashSet()
@@ -372,8 +373,9 @@ private fun PartHeader(section: PartSection) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
         Text(sectionLabel(section), style = MiuixTheme.textStyles.subtitle, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.weight(1f))
         val used = section.slots.mapNotNull { it.chosen?.id }.distinct()
-        if (section.slots.any { it.offers.isNotEmpty() }) InlineAction(
-            stringResource(R.string.parts_restore_all), { actions.choose(emptyList(), used) }, enabled = used.isNotEmpty() && busy == null,
+        if (section.slots.any { it.offers.isNotEmpty() }) PartAction(
+            CardIcon.Restore, enabled = used.isNotEmpty() && busy == null,
+            onClick = { actions.choose(emptyList(), used) },
         )
     }
 }
@@ -433,13 +435,14 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                         }
                     }
                     item("quality") { TextureQualityAction(path, part, current, showCompare = false) }
+                    val enhanced = settings.quality.active(QualityScope(logical = path, part = part))
                     val comparisons: @Composable (String) -> Unit = { target ->
                         if (ArtworkQuality.supportsMod(path)) {
                             val active = target == current
                             if (!active) CompareAction(hd = false, enabled = busy == null) {
                                 navigator.push(Route.Compare(path, part, current, target))
                             }
-                            CompareAction(hd = true, enabled = busy == null) {
+                            CompareAction(hd = true, enabled = busy == null, enhanced = enhanced) {
                                 navigator.push(Route.Compare(path, part, target, active = active))
                             }
                         }
@@ -500,36 +503,42 @@ internal fun linkedNote(info: org.qaqrevival.amr.library.ModInfo, key: String): 
 private enum class CardIcon(val label: Int, val path: String) {
     Compare(R.string.compare_active, "M12 2v20M8.5 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3.5M15.5 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3.5M8.5 10l-2 2 2 2m7-4 2 2-2 2"),
     Hd(R.string.quality_compare, "M4 4.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2ZM6.5 9v6M10.5 9v6M6.5 12h4M14 9v6h1a3 3 0 0 0 0-6Z"),
-    Use(R.string.parts_use, "M7.5 12.2l3.1 3.1 6-6.5"),
+    Restore(R.string.parts_restore_all, "M3.5 4v6h6M4 10a8.5 8.5 0 1 1 .7 6.2M12 7.5V12l3 1.8"),
+    Use(R.string.parts_use, ""),
     Current(R.string.parts_in_use, "M7.5 12.2l3.1 3.1 6-6.5"),
 }
 
 @Composable
-internal fun CompareAction(hd: Boolean, enabled: Boolean, onClick: () -> Unit) =
-    PartAction(if (hd) CardIcon.Hd else CardIcon.Compare, enabled, onClick)
+internal fun CompareAction(hd: Boolean, enabled: Boolean, enhanced: Boolean = false, onClick: () -> Unit) =
+    PartAction(if (hd) CardIcon.Hd else CardIcon.Compare, enabled, onClick, enhanced)
 
 @Composable
-private fun PartAction(icon: CardIcon, enabled: Boolean, onClick: () -> Unit) {
-    val description = stringResource(icon.label)
+private fun PartAction(icon: CardIcon, enabled: Boolean, onClick: () -> Unit, enhanced: Boolean = false) {
+    val description = stringResource(when {
+        icon != CardIcon.Hd -> icon.label
+        enhanced -> R.string.compare_hd_on
+        else -> R.string.compare_hd_off
+    })
     val scheme = MiuixTheme.colorScheme
     val current = icon == CardIcon.Current
     val accent = when (icon) {
         CardIcon.Current -> AmrColors.Success
         CardIcon.Use -> scheme.primary
+        CardIcon.Hd -> if (enhanced) AmrColors.Success else scheme.onSurface
         else -> scheme.onSurface
     }
     val tint = if (enabled || current) accent else accent.copy(alpha = 0.38f)
     val source = remember { MutableInteractionSource() }
-    val path = remember(icon) { PathParser().parsePathString(icon.path).toPath() }
+    val path = remember(icon) { icon.path.takeIf { it.isNotEmpty() }?.let { PathParser().parsePathString(it).toPath() } }
     val target = if (current) Modifier.semantics { selected = true } else Modifier.touchTarget(source, enabled, onClick)
     Box(Modifier.size(48.dp).semantics { contentDescription = description }.then(target), contentAlignment = Alignment.Center) {
-        val alpha = if (current || icon == CardIcon.Use) 0.12f else 0.06f
+        val alpha = if (current || enhanced || icon == CardIcon.Use) 0.12f else 0.06f
         Canvas(Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = alpha))
             .pressState(source).padding(7.dp)) {
             scale(size.width / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
                 if (current) drawCircle(tint, radius = 10.5f, center = androidx.compose.ui.geometry.Offset(12f,12f))
                 if (icon == CardIcon.Use) drawCircle(tint, radius = 9.5f, center = androidx.compose.ui.geometry.Offset(12f,12f), style = Stroke(2f))
-                drawPath(path, if (current) androidx.compose.ui.graphics.Color.White else tint,
+                if (path != null) drawPath(path, if (current) androidx.compose.ui.graphics.Color.White else tint,
                     style = Stroke(width = if (current) 2.3f else 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }

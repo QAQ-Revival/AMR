@@ -34,7 +34,9 @@ import org.qaqrevival.amr.library.ImportItem
 import org.qaqrevival.amr.library.ImportSource
 import org.qaqrevival.amr.library.ModImporter
 import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.engine.GameSession
 import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.library.operatorInventory
 import org.qaqrevival.amr.privileged.AccessManager
 import org.qaqrevival.amr.privileged.AccessMode
 import org.qaqrevival.amr.privileged.AccessState
@@ -379,13 +381,44 @@ class GraphController(private val graph: AppGraph) : AmrController {
         }
     }
 
-    private fun partKey(session: org.qaqrevival.amr.engine.GameSession, target: String) =
+    private data class Roster(val key: String, val operators: List<Operator>, val parts: Map<String, List<PartRef>>)
+    @Volatile private var roster: Roster? = null
+    private val rosterLock = kotlinx.coroutines.sync.Mutex()
+
+    private fun readyRoster(session: GameSession): Roster? = roster?.takeIf {
+        it.key == partKey(session, "") && it.operators === operators.value
+    }
+
+    private suspend fun inventory(session: GameSession): Roster? = withContext(Dispatchers.Default) {
+        rosterLock.withLock {
+            readyRoster(session)?.let { return@withLock it }
+            val list = operators.value
+            if (list.isEmpty()) return@withLock null
+            val manifest = graph.games.manifest(session) ?: return@withLock null
+            val parts = operatorInventory(list, graph.catalog.resources.portraitOwners, session.index.logicalPaths, manifest)
+            Roster(partKey(session, ""), list, parts).also { roster = it }
+        }
+    }
+
+    init {
+        // Start as soon as the game and character list are available, before scrolling.
+        scope.launch {
+            combine(graph.games.sessions, operators) { session, _ -> session }.collect { session ->
+                if (session != null) inventory(session)
+            }
+        }
+    }
+
+    private fun partKey(session: GameSession, target: String) =
         "${session.server.packageName}|${session.index.versionId}|${session.index.manifestName}|$target"
 
     override fun cachedGameParts(target: String): List<PartRef>? {
         val session = graph.games.sessions.value ?: return null
         val status = game.value
         if (status.server != session.server || status.versionId != session.index.versionId) return null
+        if (target.startsWith(ViewerTarget.GAME)) {
+            readyRoster(session)?.parts?.get(target.removePrefix(ViewerTarget.GAME))?.let { return it }
+        }
         return gamePartLists[partKey(session, target)]
     }
 
@@ -401,6 +434,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
         }
         if (!target.startsWith(ViewerTarget.GAME)) return emptyList()
         val operatorId = target.removePrefix(ViewerTarget.GAME)
+        inventory(session)?.parts?.get(operatorId)?.let { return it }
         return runCatching {
             val splittable = setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC, ContentTypes.STORY)
             val applied = withContext(Dispatchers.IO) { graph.engine.appliedState(session.server) }

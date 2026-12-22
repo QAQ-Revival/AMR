@@ -271,7 +271,7 @@ internal fun TextureQualityAction(
                 Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (showCompare) CompareAction(hd = true, enabled = busy == null) {
+            if (showCompare) CompareAction(hd = true, enabled = busy == null, enhanced = policy.active(scope)) {
                 val target = if (active && record != null) ViewerTarget.bundle(logical) else source
                 navigator.push(Route.Compare(logical, part, target, active = active))
             }

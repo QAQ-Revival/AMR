@@ -4,6 +4,7 @@ import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.assets.SpineEntry
 import org.qaqrevival.amr.unity.merge.PartDifferences.Side
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** One open comparison, with pixels decoded for the currently visible page only.
  * With no right bundle, run the game enhancement on an independent copy. */
@@ -118,11 +119,26 @@ class DifferenceMask private constructor(
     val w: Int, val h: Int, private val values: ByteArray, val peak: Int, val changed: Int,
     val x: Float, val y: Float,
 ) {
-    fun overlay(threshold: Int): IntArray = IntArray(values.size) {
-        val d = values[it].toInt() and 255
-        if (d <= threshold) 0 else {
-            val alpha = (104 + (d - threshold) * 12).coerceAtMost(235)
-            (alpha shl 24) or if (d > threshold + 12) 0xff3d61 else 0xffbc22
+    /** Same red-to-yellow scale as the desktop comparison shader. Rebuild a
+     * 256-entry palette on sensitivity changes, not the original comparison. */
+    fun overlay(threshold: Int, gain: Int = 1, check: () -> Unit = {}): IntArray {
+        fun smooth(x: Float): Float {
+            val t = x.coerceIn(0f, 1f)
+            return t*t*(3f-2f*t)
+        }
+        val palette = IntArray(256) { d ->
+            if (d <= threshold) 0 else {
+                val value = (d - .5f) * gain / 255f
+                val strength = smooth((value-.36f)/.64f)
+                val alpha = (255*smooth(value/.4f)).roundToInt().coerceAtLeast(1)
+                val green = (31 + 199*strength).roundToInt()
+                val blue = (79 - 10*strength).roundToInt()
+                (alpha shl 24) or 0xff0000 or (green shl 8) or blue
+            }
+        }
+        return IntArray(values.size) { i ->
+            if (i and 0xffff == 0) check()
+            palette[values[i].toInt() and 255]
         }
     }
 

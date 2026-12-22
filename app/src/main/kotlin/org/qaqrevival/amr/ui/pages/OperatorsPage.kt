@@ -222,7 +222,7 @@ private fun OperatorRow(op: Operator, used: Int, total: Int?, online: Boolean, o
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (total != null && total > 0) Tag("$used/$total")
+            if (used > 0 || (total ?: 0) > 0) Tag("$used/${total ?: "…"}")
         }
     }
 }
@@ -246,7 +246,7 @@ private fun OperatorTile(op: Operator, total: Int?, used: Int, favorite: Boolean
         }
         // Badges hang over the portrait's corners, outside the clipped press area.
         Box(Modifier.padding(top = 6.dp).size(size)) {
-            if (total != null && total > 0) {
+            if (used > 0 || (total ?: 0) > 0) {
                 Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
                         .clip(CircleShape)
@@ -256,7 +256,7 @@ private fun OperatorTile(op: Operator, total: Int?, used: Int, favorite: Boolean
                         .background(if (used > 0) AmrColors.Success else scheme.onSurfaceContainerHigh)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
-                    Text("$used/$total", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                    Text("$used/${total ?: "…"}", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
                 }
             }
             if (favorite) {

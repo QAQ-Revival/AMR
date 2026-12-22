@@ -139,6 +139,13 @@ class BundleParts private constructor(
             return BundleParts(name, groups, paths)
         }
 
+        /** The game manifest lists the same prefabs as the AB container.
+         * Materials and half-body prefabs must not inflate the slot count. */
+        fun prefabKeys(bundle: String, assets: List<String>): Set<String> = assets.asSequence()
+            .filter { it.endsWith(".prefab", ignoreCase = true) }
+            .mapNotNull { key(bundle, it.lowercase()) }
+            .toCollection(linkedSetOf())
+
         internal fun key(bundle: String, path: String): String? {
             val stem = path.substringAfterLast('/').substringBeforeLast('.')
             val owner = operator.find(bundle)?.value

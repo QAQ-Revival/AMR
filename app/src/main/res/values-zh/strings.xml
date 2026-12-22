@@ -726,6 +726,8 @@
     <string name="compare_layout">布局、尺寸或骨骼图集数据不同</string>
     <string name="compare_pixels">%1$d 个像素不同 · 最大通道差 %2$d/255</string>
     <string name="compare_active">与使用中对比</string>
+    <string name="compare_hd_on">高清已开启，查看高清前后对比</string>
+    <string name="compare_hd_off">高清已关闭，查看高清前后对比</string>
     <string name="quality_compare">高清前后</string>
     <string name="quality_bundle">本包高清</string>
     <string name="quality_part">本部位高清</string>
@@ -753,10 +755,11 @@
     <string name="compare_wipe">滑动对比</string>
     <string name="compare_stack">上下并列</string>
     <string name="compare_overlay">叠图</string>
+    <string name="compare_sensitivity">差异强度</string>
     <string name="compare_highlight">差异高亮</string>
     <string name="compare_skipped">此贴图不符合增强条件，保留原图</string>
     <string name="compare_no_visible">没有可见的像素差异</string>
-    <string name="compare_legend">金色为细微差异，红色为明显差异</string>
+    <string name="compare_legend">灰色为参照，红色到黄色表示差异由小到大</string>
     <string name="compare_gestures">双指缩放，双击放大或复位</string>
     <string name="compare_atlas">看图集</string>
     <string name="compare_model">看模型</string>

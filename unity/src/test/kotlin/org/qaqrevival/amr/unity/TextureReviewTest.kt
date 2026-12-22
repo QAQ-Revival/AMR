@@ -100,6 +100,20 @@ class TextureReviewTest {
         assertArrayEquals(result.overlay(0), DifferenceMask.between(right, left)!!.overlay(0))
     }
 
+    @Test fun sensitivityAndFilteringOnlyChangeHeatColours() {
+        val a = Surface(4,1,IntArray(4) { 0xff000000.toInt() },false)
+        val b = Surface(4,1,intArrayOf(0,5,32,255).map { 0xff000000.toInt() or it }.toIntArray(),false)
+        val mask = DifferenceMask.between(a,b)!!
+        val normal = mask.overlay(0)
+        val strong = mask.overlay(6,4)
+        assertEquals(0, normal[0])
+        assertEquals(0, strong[1])
+        assertTrue((strong[2] ushr 24) > (normal[2] ushr 24))
+        assertEquals(0xffffe645.toInt(), strong[3])
+        assertArrayEquals(normal, mask.overlay(0))
+        assertEquals(3, mask.changed)
+    }
+
     @Test fun hdComparisonAlignsTheGridAndKeepsTheOriginal() {
         val data = IntArray(64 * 64) { 0xff304050.toInt() }
         val left = Surface(64, 64, data, false)

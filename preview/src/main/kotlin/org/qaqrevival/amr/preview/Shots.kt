@@ -1,6 +1,22 @@
 package org.qaqrevival.amr.preview
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.qaqrevival.amr.ui.pages.CompareMode
+import org.qaqrevival.amr.ui.pages.ComparisonView
+import org.qaqrevival.amr.ui.pages.Frame
+import org.qaqrevival.amr.ui.viewer.ZoomState
+import org.qaqrevival.amr.unity.merge.Surface
+import org.qaqrevival.amr.unity.merge.DifferenceMask
+import org.qaqrevival.amr.viewer.Pixels
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.navigationevent.DirectNavigationEventInput
@@ -258,6 +274,28 @@ object Shots {
             tabsFollowSample.checkPage(0)
         },
         Shot("preview-labels", content = { PreviewLabelsSample(it) }),
+        Shot("comparison-compact", content = { controller ->
+            org.qaqrevival.amr.ui.AmrTheme(org.qaqrevival.amr.core.ThemeMode.LIGHT, glass = false) {
+                CompositionLocalProvider(org.qaqrevival.amr.ui.LocalAmr provides controller) {
+                    val frame = remember {
+                        val a = IntArray(256*256) { i -> if (i%256 in 30..225 && i/256 in 30..225) 0xff2080dd.toInt() else 0 }
+                        val b = a.copyOf()
+                        for (y in 72..183) for (x in 64..191) b[y*256+x] += ((x-64)/2) shl 16
+                        val mask = DifferenceMask.between(Surface(256,256,a,false),Surface(256,256,b,false))
+                        Frame(controller.media.image(Pixels(256,256,a)),controller.media.image(Pixels(256,256,b)),
+                            mask,null,"256×256","256×256",false,false)
+                    }
+                    val mode = remember { mutableStateOf(CompareMode.WIPE) }
+                    Column(Modifier.width(320.dp).height(540.dp).background(androidx.compose.ui.graphics.Color.White)) {
+                        ComparisonView(frame, "A", "B", remember { ZoomState() }, Modifier.weight(1f).fillMaxWidth(),
+                            mode.value, { mode.value = it }, hd = true)
+                    }
+                }
+            }
+        }) {
+            snap("comparison-wipe")
+            tap(275,512)
+        },
         Shot("preview-inner", content = { previewSwipe.Content(it) }) {
             swipe(345, 245, 42, 245)
             snap("preview-second")
