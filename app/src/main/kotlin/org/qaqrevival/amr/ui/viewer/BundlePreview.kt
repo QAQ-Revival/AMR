@@ -903,14 +903,20 @@ internal val LocalViewerCache = androidx.compose.runtime.compositionLocalOf<View
 fun rememberViewerResult(file: ViewerFile?): Result<BundleViewer>? {
     val amr = LocalAmr.current
     val cache = LocalViewerCache.current
-    val kept = remember(file?.key, cache) { file?.let { cache?.get(it.key) } }
-    val viewer by produceState(kept?.let { Result.success(it) }, file) {
+    val settings by amr.settings.collectAsState()
+    val applied by amr.applied.collectAsState()
+    val quality = settings.quality
+    val record = file?.takeIf { it.key.startsWith("game/") }?.let { applied.bundles[it.title.lowercase()] }
+    val exclusions = file?.takeIf { quality.permits(it.title) && (record?.enhancedPages ?: 0) == 0 }
+        ?.let { quality.excluded(it.title) }
+    val kept = remember(file?.key, cache, exclusions, record) { file?.let { cache?.get(it.key) } }
+    val viewer by produceState(kept?.let { Result.success(it) }, file, exclusions, record) {
         if (kept != null) {
             value = Result.success(kept)
             return@produceState
         }
         value = null
-        value = file?.let { opening -> runCatching { BundleViewer.open(opening, amr.media) }.onSuccess { cache?.put(opening, it) } }
+        value = file?.let { opening -> runCatching { BundleViewer.open(opening, amr.media, exclusions) }.onSuccess { cache?.put(opening, it) } }
     }
     return viewer
 }

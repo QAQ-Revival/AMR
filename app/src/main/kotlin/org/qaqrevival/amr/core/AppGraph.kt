@@ -53,7 +53,7 @@ class AppGraph(val app: Application) {
         org.qaqrevival.amr.unity.merge.TextureCodec(stock, { bundle, key, pixels -> png.matches(bundle, key, pixels) }) { texture ->
             media.decode(texture, maxOf(texture.width, texture.height))?.argb
         }
-    }, texts = ContextTexts(app))
+    }, qualityProvider = settings::readQuality, texts = ContextTexts(app))
     val importer = ModImporter(app, library, catalog, engine, log, media)
     val partThumbnails = org.qaqrevival.amr.library.PartThumbnails(File(app.cacheDir, "part-thumbnails"), media, scope)
     val games = GameRepository(app, settings, access)

@@ -1,0 +1,134 @@
+package org.qaqrevival.amr.unity.merge
+
+import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.assets.SpineEntry
+import org.qaqrevival.amr.unity.merge.PartDifferences.Side
+import kotlin.math.abs
+
+/** One open comparison, with pixels decoded for the currently visible page only.
+ * With no right bundle, run the game enhancement on an independent copy. */
+class TextureReview(
+    val source: BundleContents, val other: BundleContents?, key: String?,
+    preferred: Set<Long> = emptySet(),
+) {
+    private val left = Side(source.files.single(), source, key)
+    private val right = other?.let { Side(it.files.single(), it, key) }
+
+    class Option internal constructor(
+        val name: String, internal val first: Page, internal val second: Page?, val spine: SpineEntry?,
+        val layoutChanged: Boolean,
+    ) {
+        val role get() = first.spine?.role
+    }
+    class Pairing(val before: Surface, val after: Surface, val factor: Int)
+
+    val options: List<Option> = buildList {
+        if (right != null && (left.pages.name.isBlank() || left.pages.name != right.pages.name)) return@buildList
+        for ((id, page) in left.colors) {
+            if (!page.primary && key == null || page.mask in left.pages.shared) continue
+            val name = left.pages.names[id] ?: continue
+            val peer = right?.colors?.get(id)
+            if (right != null && (peer == null || peer.mask in right.pages.shared || right.pages.names[id] != name ||
+                    page.spine?.role != peer.spine?.role)) continue
+            val spine = page.spine
+            val changed = if (spine != null && peer != null) {
+                val otherSpine = peer.spine!!
+                source.textBytes(spine.skel)?.contentEquals(other!!.textBytes(otherSpine.skel)) != true ||
+                    source.textBytes(spine.atlas)?.contentEquals(other.textBytes(otherSpine.atlas)) != true
+            } else false
+            val model = spine?.takeIf { !changed && it.pages.size == 1 }
+            add(Option(name, page, peer, model, changed))
+        }
+    }.sortedWith(compareByDescending<Option> { option ->
+        option.first.ids.any { it in preferred } || option.second?.ids?.any { it in preferred } == true
+    }.thenBy { it.first.spine?.role?.ordinal ?: -1 }.thenBy { it.name })
+
+    fun load(index: Int, codec: TextureCodec, check: () -> Unit = {}): Pairing? {
+        val item = options.getOrNull(index) ?: return null
+        val page = item.first
+        fun cost(s: Side, p: Page) = p.ids.maxOf { id -> s.dimensions(id).let { it.first.toLong() * it.second } }
+        val cells = maxOf(cost(left, page), if (right == null) 0L else cost(right, item.second!!))
+        val heap = Runtime.getRuntime()
+        if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return null
+        check()
+        val a = page.pixels(left.pages::read, codec) ?: return null
+        check()
+        if (right != null) {
+            val b = item.second!!.pixels(right.pages::read, codec) ?: return null
+            return Pairing(a, b, 0)
+        }
+        val factor = page.qualityFactor(left.pages.read(page.id) ?: return null, left.pages.shared)
+        return Pairing(a, if (factor == 0) a else page.enhance(a, factor, preserveInput = true), factor)
+    }
+}
+
+/** Interpolate the smaller image in premultiplied space. A two-fold enlargement
+ * should highlight detail beyond ordinary bilinear scaling, not the change of grid.
+ * Pool by maximum to retain even isolated edits when the overlay is downsampled. */
+class DifferenceMask private constructor(
+    val w: Int, val h: Int, private val values: ByteArray, val peak: Int, val changed: Int,
+    val x: Float, val y: Float,
+) {
+    fun overlay(threshold: Int): IntArray = IntArray(values.size) {
+        val d = values[it].toInt() and 255
+        if (d <= threshold) 0 else {
+            val alpha = (104 + (d - threshold) * 12).coerceAtMost(235)
+            (alpha shl 24) or if (d > threshold + 12) 0xff3d61 else 0xffbc22
+        }
+    }
+
+    companion object {
+        fun between(a: Surface, b: Surface, check: () -> Unit = {}): DifferenceMask? {
+            if (a.data.size < b.data.size) return between(b, a, check)
+            if (abs(a.w.toLong() * b.h - b.w.toLong() * a.h) > maxOf(a.w, b.w)) return null
+            val stride = (maxOf(a.w, a.h) + 2047) / 2048
+            val width = (a.w + stride - 1) / stride
+            val height = (a.h + stride - 1) / stride
+            val mask = ByteArray(width * height)
+            val resize = a.w != b.w || a.h != b.h
+            fun coords(n: Int, src: Int) = IntArray(n) {
+                (((it * 2L + 1) * src * 128 / n).toInt() - 128).coerceIn(0, (src - 1) * 256)
+            }
+            val xs = coords(a.w, b.w)
+            val ys = coords(a.h, b.h)
+            var peak = 0
+            var changed = 0
+            var at = 0
+            for (y in 0 until a.h) {
+                if (y and 31 == 0) check()
+                val y0 = ys[y] ushr 8
+                val y1 = minOf(y0 + 1, b.h - 1)
+                val fy = ys[y] and 255
+                for (x in 0 until a.w) {
+                    val i = y * a.w + x
+                    val p = a.data[i]
+                    if (!resize && p == b.data[i] && a.pma == b.pma) continue
+                    val x0 = xs[x] ushr 8
+                    val x1 = minOf(x0 + 1, b.w - 1)
+                    val fx = xs[x] and 255
+                    var delta = 0
+                    for (c in 0..3) {
+                        val shift = c * 8
+                        val u = if (!resize) channel(b.data[i], shift, b.pma) else {
+                            val top = channel(b.data[y0*b.w+x0], shift, b.pma) * (256-fx) + channel(b.data[y0*b.w+x1], shift, b.pma) * fx
+                            val bottom = channel(b.data[y1*b.w+x0], shift, b.pma) * (256-fx) + channel(b.data[y1*b.w+x1], shift, b.pma) * fx
+                            (top * (256-fy) + bottom * fy + 32768) ushr 16
+                        }
+                        delta = maxOf(delta, abs(channel(p, shift, a.pma) - u))
+                    }
+                    if (delta == 0) continue
+                    changed++
+                    if (delta > peak) { peak = delta; at = i }
+                    val cell = y / stride * width + x / stride
+                    if (delta > (mask[cell].toInt() and 255)) mask[cell] = delta.toByte()
+                }
+            }
+            return DifferenceMask(width, height, mask, peak, changed, (at % a.w + 0.5f) / a.w, (at / a.w + 0.5f) / a.h)
+        }
+
+        private fun channel(pixel: Int, shift: Int, pma: Boolean): Int {
+            val n = pixel ushr shift and 255
+            return if (pma || shift == 24) n else (n * (pixel ushr 24) + 127) / 255
+        }
+    }
+}

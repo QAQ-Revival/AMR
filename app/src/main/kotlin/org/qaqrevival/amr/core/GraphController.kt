@@ -230,6 +230,15 @@ class GraphController(private val graph: AppGraph) : AmrController {
                 })
             }
         }
+        target.startsWith(ViewerTarget.BEFORE) -> {
+            val session = graph.games.session()
+            val logical = target.removePrefix(ViewerTarget.BEFORE)
+            listOfNotNull(session.index.resolve(logical)?.let { info ->
+                ViewerFile("before/$logical", logical, ContentTypes.classify(logical), info.size) {
+                    withContext(Dispatchers.IO) { graph.engine.beforeEnhancement(session, info) ?: throw IOException(logical) }
+                }
+            })
+        }
         target.startsWith(ViewerTarget.ORIGINAL) -> {
             val session = graph.games.session()
             val info = session.index.resolve(target.removePrefix(ViewerTarget.ORIGINAL))
@@ -396,7 +405,9 @@ class GraphController(private val graph: AppGraph) : AmrController {
     override fun launchGame() = graph.operations.launchGame()
     override fun repair() = graph.operations.repair()
     override fun restoreAll() = graph.operations.restoreAll()
-    override fun setTextureQuality(logical: String, enabled: Boolean) = graph.operations.setTextureQuality(logical, enabled)
+    override fun setTextureQuality(scope: QualityScope, enabled: Boolean) = graph.operations.setTextureQuality(scope, enabled)
+    override fun applyAllArtwork() = graph.operations.applyAllArtwork()
+    override fun stopArtwork() = graph.operations.stopArtwork()
 
     override fun pickImport(folder: Boolean) {
         host?.pickImport(folder)

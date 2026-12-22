@@ -55,6 +55,7 @@ fun SettingsPage() {
     var backupSize by remember { mutableLongStateOf(-1L) }
     var clearBackups by remember { mutableStateOf(false) }
     var restoreAll by remember { mutableStateOf(false) }
+    var qualityAll by remember { mutableStateOf(false) }
     var catalogNote by remember { mutableStateOf<String?>(null) }
     var catalogBusy by remember { mutableStateOf(false) }
     var updateNote by remember { mutableStateOf<String?>(null) }
@@ -89,6 +90,21 @@ fun SettingsPage() {
                         checked = settings.stopGameBeforeApply,
                         onCheckedChange = { amr.setStopGame(it) },
                         title = stringResource(R.string.settings_stop_game),
+                    )
+                }
+            }
+            item("quality") {
+                Section(stringResource(R.string.quality_group)) {
+                    SwitchPreference(
+                        title = stringResource(R.string.quality_master),
+                        summary = stringResource(R.string.quality_master_hint),
+                        checked = settings.quality.enabled, enabled = !busy,
+                        onCheckedChange = { amr.setTextureQuality(org.qaqrevival.amr.core.QualityScope(), it) },
+                    )
+                    ArrowPreference(
+                        title = stringResource(R.string.quality_all),
+                        summary = stringResource(R.string.quality_all_summary),
+                        enabled = settings.quality.enabled && !busy, onClick = { qualityAll = true },
                     )
                 }
             }
@@ -264,6 +280,11 @@ fun SettingsPage() {
             }
         }
     }
+    ConfirmDialog(
+        show = qualityAll, title = stringResource(R.string.quality_all),
+        message = stringResource(R.string.quality_all_confirm),
+        onDismiss = { qualityAll = false }, onConfirm = { amr.applyAllArtwork() },
+    )
     ConfirmDialog(
         show = clearBackups,
         title = stringResource(R.string.backups_clear_title),

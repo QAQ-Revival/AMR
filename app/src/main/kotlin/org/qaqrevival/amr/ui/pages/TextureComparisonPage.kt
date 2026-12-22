@@ -1,0 +1,345 @@
+package org.qaqrevival.amr.ui.pages
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.qaqrevival.amr.R
+import org.qaqrevival.amr.core.QualityScope
+import org.qaqrevival.amr.library.partSlots
+import org.qaqrevival.amr.ui.*
+import org.qaqrevival.amr.ui.viewer.ChoiceStrip
+import org.qaqrevival.amr.ui.viewer.ScrubBar
+import org.qaqrevival.amr.ui.viewer.ZoomState
+import org.qaqrevival.amr.ui.viewer.zoomable
+import org.qaqrevival.amr.unity.assets.SpineRole
+import org.qaqrevival.amr.unity.assets.TextureDifference
+import org.qaqrevival.amr.unity.assets.TextureDifference.Kind
+import org.qaqrevival.amr.unity.merge.DifferenceMask
+import org.qaqrevival.amr.unity.merge.Surface
+import org.qaqrevival.amr.unity.merge.TextureCodec
+import org.qaqrevival.amr.unity.merge.TextureReview
+import org.qaqrevival.amr.viewer.*
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+private val comparisonLock = Mutex()
+
+private suspend fun <T> loadComparison(block: suspend CoroutineScope.() -> T): Result<T> = try {
+    Result.success(withContext(Dispatchers.Default) { comparisonLock.withLock { block() } })
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
+} catch (e: OutOfMemoryError) {
+    Result.failure(e)
+}
+
+private class Frame(
+    val a: ImageBitmap, val b: ImageBitmap, val mask: DifferenceMask?,
+    val stats: TextureDifference.Result?, val sizeA: String, val sizeB: String,
+    val skipped: Boolean, val pose: Boolean,
+)
+
+private fun Surface.image(media: ViewerMedia) = media.image(Pixels(w, h, data, pma))
+
+private fun ImageBitmap.surface(): Surface {
+    val pixels = IntArray(width * height)
+    readPixels(pixels)
+    return Surface(width, height, pixels, false)
+}
+
+/** The two sides always come from original decoded data, bypassing normal preview filters.
+ * Render single-page Spine on the same skeleton at the same time for both sides. */
+private fun frame(
+    review: TextureReview, index: Int, media: ViewerMedia, hd: Boolean, pose: Boolean, check: () -> Unit,
+): Frame {
+    val codec = TextureCodec { t -> media.decode(t, maxOf(t.width, t.height))?.argb }
+    val pair = review.load(index, codec, check) ?: error("Cannot decode page")
+    val entry = review.options[index]
+    val left = pair.before
+    val right = pair.after
+    val stats = when {
+        entry.layoutChanged -> TextureDifference.Result(Kind.LAYOUT)
+        hd -> null
+        else -> TextureDifference.compare(left.data, left.w, left.h, right.data, right.w, right.h, check)
+    }
+    check()
+    val sizeA = "${left.w}×${left.h}"
+    val sizeB = "${right.w}×${right.h}"
+    val a = left.image(media)
+    val b = if (left === right) a else right.image(media)
+    val spine = entry.spine
+    val skipped = hd && review.other == null && pair.factor == 0
+    if (pose && spine != null) {
+        fun snapshot(image: ImageBitmap): ImageBitmap? {
+            val data = ViewerDecode.spine(review.source, spine, media, enhance = false, singlePage = image)
+            return SpineSnapshot.render(data, media, 1536)
+        }
+        val first = runCatching { snapshot(a) }.getOrNull()
+        check()
+        val second = runCatching { snapshot(b) }.getOrNull()
+        if (first != null && second != null) {
+            val mask = DifferenceMask.between(first.surface(), second.surface(), check)
+            return Frame(first, second, mask, stats, sizeA, sizeB, skipped, true)
+        }
+    }
+    return Frame(a, b, DifferenceMask.between(left, right, check), stats, sizeA, sizeB, skipped, false)
+}
+
+@Composable
+internal fun TextureComparisonPage(route: Route.Compare) {
+    val amr = LocalAmr.current
+    val nav = LocalNavigator.current
+    val settings by amr.settings.collectAsState()
+    val applied by amr.applied.collectAsState()
+    val busy by amr.progress.collectAsState()
+    val hd = route.candidate == null
+    val scope = QualityScope(logical = route.logical, part = route.key)
+    val policy = settings.quality
+    val record = applied.bundles[route.logical.lowercase()]
+    val installed = hd && route.active && policy.active(scope) && (record?.enhancedPages ?: 0) > 0
+    var reference by rememberSaveable(route) { mutableStateOf(route.source) }
+    var choosing by remember { mutableStateOf(false) }
+    val versions = if (!hd) rememberVersions(remember(route.logical) { setOf(route.logical) }) else null
+    val offers = remember(versions) { versions?.let { partSlots(it.versions).firstOrNull { slot -> slot.key == route.key }?.offers }.orEmpty() }
+    val labels = mapOf(ViewerTarget.original(route.logical) to stringResource(R.string.parts_original)) +
+        offers.associate { ViewerTarget.mod(it.mod.id) to versionName(it.mod, offers) }
+    val ref = if (installed) ViewerTarget.BEFORE + route.logical else reference
+    val second = if (installed) ViewerTarget.bundle(route.logical) else route.candidate
+    val comparison by produceState<Result<TextureReview>?>(null, ref, second, record, busy != null) {
+        value = null
+        if (busy != null) return@produceState
+        value = loadComparison {
+            suspend fun read(target: String): BundleViewer {
+                val file = amr.viewerFiles(target).single { it.title.equals(route.logical, ignoreCase = true) }
+                return BundleViewer.open(file, amr.media)
+            }
+            val left = read(ref)
+            ensureActive()
+            val right = second?.let { read(it) }
+            TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed)
+                .also { require(it.options.isNotEmpty()) }
+        }
+    }
+    val review = comparison?.getOrNull()
+    var selection by rememberSaveable(route, reference) { mutableIntStateOf(0) }
+    val index = selection.coerceIn(0, (review?.options?.lastIndex ?: 0).coerceAtLeast(0))
+    var pose by rememberSaveable(route) { mutableStateOf(true) }
+    var mode by rememberSaveable { mutableIntStateOf(0) }
+    var highlight by rememberSaveable { mutableStateOf(false) }
+    var suppressNoise by rememberSaveable { mutableStateOf(false) }
+    var blend by rememberSaveable { mutableFloatStateOf(0.5f) }
+    val loaded by produceState<Result<Frame>?>(null, review, index, pose) {
+        value = null
+        if (review != null) value = loadComparison { frame(review, index, amr.media, hd, pose) { ensureActive() } }
+    }
+    val shown = loaded?.getOrNull()
+    val option = review?.options?.getOrNull(index)
+    val zoom = remember(shown) { ZoomState() }
+    var panel by remember { mutableStateOf(IntSize.Zero) }
+    val cutoff = if (suppressNoise && (shown?.mask?.peak ?: 0) > 6) 6 else 0
+    val overlay by produceState<ImageBitmap?>(null, shown, highlight, cutoff) {
+        value = null
+        val mask = shown?.mask
+        if (highlight && mask != null && mask.peak > 0) value = loadComparison {
+            amr.media.image(Pixels(mask.w, mask.h, mask.overlay(cutoff)))
+        }.getOrNull()
+    }
+    val scheme = MiuixTheme.colorScheme
+    Column(Modifier.fillMaxSize().background(scheme.surface).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TopBarButton(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.action_back)) { nav.pop() }
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(if (hd) R.string.quality_compare else R.string.compare_textures),
+                    style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(option?.name ?: route.logical.substringAfterLast('/'), style = MiuixTheme.textStyles.footnote1,
+                    color = scheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+            if (!hd && labels.size > 2) InlineAction(stringResource(R.string.compare_reference), { choosing = true })
+            if (hd && route.active) {
+                Text(stringResource(if (route.key == null) R.string.quality_bundle else R.string.quality_part), style = MiuixTheme.textStyles.footnote1)
+                Switch(checked = policy.active(scope), enabled = busy == null && policy.parentEnabled(scope),
+                    onCheckedChange = { amr.setTextureQuality(scope, it) })
+            }
+        }
+        if (review != null && review.options.size > 1) {
+            val names = review.options.map { item ->
+                when (item.role) {
+                    SpineRole.FRONT -> stringResource(R.string.viewer_role_front)
+                    SpineRole.BACK -> stringResource(R.string.viewer_role_back)
+                    SpineRole.BASE -> stringResource(R.string.viewer_role_base)
+                    else -> item.name
+                }
+            }
+            ChoiceStrip(names.mapIndexed { i, name -> if (names.count { it == name } > 1) "$name · ${i + 1}" else name }, index) { selection = it }
+        }
+        if (shown == null) {
+            val label = when {
+                busy != null -> R.string.compare_busy
+                comparison?.isFailure == true || loaded?.isFailure == true -> R.string.compare_unknown
+                else -> R.string.compare_reading
+            }
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { Footnote(stringResource(label)) }
+        } else {
+            val titleA = if (hd) stringResource(R.string.compare_before) else labels[reference] ?: stringResource(R.string.parts_in_use)
+            val titleB = if (hd) stringResource(if (installed) R.string.compare_written else R.string.compare_after)
+                else labels[route.candidate] ?: stringResource(R.string.compare_candidate)
+            val first = "A · $titleA  ${shown.sizeA}"
+            val last = "B · $titleB  ${shown.sizeB}"
+            val area = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp).onSizeChanged { current ->
+                if (panel.width > 0 && panel.height > 0 && zoom.zoomed && current != panel) {
+                    fun fit(size: IntSize) = min(size.width.toFloat() / shown.a.width, size.height.toFloat() / shown.a.height)
+                    zoom.transform(1f, zoom.offset * (fit(current) / fit(panel) - 1f), Offset.Zero, current)
+                }
+                panel = current
+            }
+            if (mode == 0) {
+                ComparePane(first, shown.a, null, overlay, 0f, zoom, area)
+                Spacer(Modifier.height(6.dp))
+                ComparePane(last, shown.b, null, overlay, 0f, zoom, area)
+            } else {
+                ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("A", Modifier.clickable { blend = 0f }.padding(6.dp), color = scheme.primary)
+                    val label = stringResource(R.string.compare_opacity)
+                    ScrubBar(blend, { blend = it }, Modifier.weight(1f).semantics {
+                        contentDescription = label
+                        progressBarRangeInfo = ProgressBarRangeInfo(blend, 0f..1f)
+                        setProgress { blend = it.coerceIn(0f, 1f); true }
+                    })
+                    Text("B ${(blend * 100).roundToInt()}%", Modifier.clickable { blend = 1f }.padding(6.dp), color = scheme.primary)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                fun tone(on: Boolean) = if (on) ActionTone.Primary else ActionTone.Neutral
+                InlineAction(stringResource(R.string.compare_stack), { mode = 0 }, tone = tone(mode == 0))
+                InlineAction(stringResource(R.string.compare_overlay), { mode = 1 }, tone = tone(mode == 1))
+                InlineAction(stringResource(R.string.compare_highlight), { highlight = !highlight },
+                    enabled = (shown.mask?.peak ?: 0) > 0, tone = tone(highlight && shown.mask != null))
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    val result = shown.stats
+                    val mask = shown.mask
+                    val label = when {
+                        shown.skipped -> stringResource(R.string.compare_skipped)
+                        mask == null -> stringResource(R.string.compare_layout)
+                        result != null -> findingText(result)
+                        mask.changed == 0 -> stringResource(R.string.compare_no_visible)
+                        else -> stringResource(R.string.compare_pixels, mask.changed, mask.peak)
+                    }
+                    Text(label, style = MiuixTheme.textStyles.footnote1, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = if (result?.kind == Kind.LOCAL) AmrColors.Warning else scheme.onSurface)
+                    val detail = when {
+                        highlight && mask != null && mask.peak > 0 -> stringResource(R.string.compare_legend)
+                        result != null && result.changed > 0 -> stringResource(R.string.compare_pixels, result.changed, result.peak)
+                        else -> stringResource(R.string.compare_gestures)
+                    }
+                    Text(detail, style = MiuixTheme.textStyles.footnote1, color = scheme.onSurfaceVariantSummary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (highlight && (shown.mask?.peak ?: 0) > 6) InlineAction(stringResource(R.string.compare_suppress),
+                    { suppressNoise = !suppressNoise }, tone = if (suppressNoise) ActionTone.Primary else ActionTone.Neutral)
+                if (option?.spine != null) InlineAction(stringResource(if (shown.pose) R.string.compare_atlas else R.string.compare_model), { pose = !pose })
+                if (zoom.zoomed) InlineAction(stringResource(R.string.compare_reset), zoom::reset)
+                else if ((shown.mask?.peak ?: 0) > 0) InlineAction(stringResource(R.string.compare_locate), {
+                    val m = shown.mask!!
+                    val scale = min(panel.width.toFloat() / shown.a.width, panel.height.toFloat() / shown.a.height)
+                    val focused = !shown.pose && shown.stats?.kind == Kind.LOCAL
+                    val px = if (focused) (shown.stats!!.x + .5f) / maxOf(shown.a.width, shown.b.width) else m.x
+                    val py = if (focused) (shown.stats!!.y + .5f) / maxOf(shown.a.height, shown.b.height) else m.y
+                    val location = Offset(panel.width / 2f + (px - .5f) * shown.a.width * scale,
+                        panel.height / 2f + (py - .5f) * shown.a.height * scale)
+                    zoom.transform(5f, Offset(panel.width / 2f, panel.height / 2f) - location, location, panel)
+                    suppressNoise = false
+                    highlight = true
+                })
+            }
+        }
+    }
+    AmrSheet(show = choosing, title = stringResource(R.string.compare_reference), onDismissRequest = { choosing = false }) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(labels.entries.filter { it.key != route.candidate }, key = { it.key }) { (target, title) ->
+                Text(title, modifier = Modifier.fillMaxWidth().clickable { reference = target; choosing = false }
+                    .padding(horizontal = AmrDimens.Page, vertical = 16.dp),
+                    color = if (target == reference) scheme.primary else scheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun findingText(r: TextureDifference.Result) = when (r.kind) {
+    Kind.EXACT -> stringResource(R.string.compare_same)
+    Kind.NOISE -> stringResource(R.string.compare_noise)
+    Kind.RESIZED -> stringResource(R.string.compare_resize)
+    Kind.LOCAL -> stringResource(R.string.compare_local, r.x, r.y, r.window)
+    Kind.DIFFERENT -> stringResource(R.string.compare_different)
+    Kind.LAYOUT -> stringResource(R.string.compare_layout)
+    Kind.UNAVAILABLE -> stringResource(R.string.compare_unknown)
+}
+
+@Composable
+private fun ComparePane(
+    title: String, first: ImageBitmap, second: ImageBitmap?, highlight: ImageBitmap?,
+    fraction: Float, zoom: ZoomState, modifier: Modifier,
+) {
+    Box(modifier.clip(RoundedCornerShape(16.dp))
+        .background(MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom)) {
+        // Redraw at the zoomed size so the preview never magnifies a screen-resolution cache.
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            fun layer(bitmap: ImageBitmap, alpha: Float, blend: BlendMode, fit: ImageBitmap = bitmap) {
+                val scale = min(size.width / fit.width, size.height / fit.height) * zoom.scale
+                val w = (fit.width * scale).roundToInt().coerceAtLeast(1)
+                val h = (fit.height * scale).roundToInt().coerceAtLeast(1)
+                val x = ((size.width - w) / 2 + zoom.offset.x).roundToInt()
+                val y = ((size.height - h) / 2 + zoom.offset.y).roundToInt()
+                drawImage(bitmap, srcOffset = IntOffset.Zero, srcSize = IntSize(bitmap.width, bitmap.height),
+                    dstOffset = IntOffset(x, y), dstSize = IntSize(w, h), alpha = alpha, blendMode = blend,
+                    filterQuality = FilterQuality.Low)
+            }
+            layer(first, 1f - fraction, BlendMode.SrcOver)
+            // Weighted additive blending on an isolated layer keeps transparent edges aligned.
+            if (second != null) layer(second, fraction, BlendMode.Plus)
+            if (highlight != null) layer(highlight, 1f, BlendMode.SrcOver, first)
+        }
+        Text(title, modifier = Modifier.padding(8.dp).background(Color.Black.copy(alpha = .62f), RoundedCornerShape(9.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp), color = Color.White, style = MiuixTheme.textStyles.footnote1,
+            maxLines = if (second == null) 1 else 2, overflow = TextOverflow.Ellipsis)
+    }
+}

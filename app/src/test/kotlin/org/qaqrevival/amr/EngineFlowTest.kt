@@ -11,6 +11,10 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.qaqrevival.amr.core.Hashes
+import org.qaqrevival.amr.core.ArtworkQuality
+import org.qaqrevival.amr.core.QualityScope
+import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.merge.TextureReview
 import org.qaqrevival.amr.core.OperationLog
 import org.qaqrevival.amr.engine.AppliedStore
 import org.qaqrevival.amr.engine.ApplyEngine
@@ -131,6 +135,85 @@ class EngineFlowTest {
         assertEquals(listOf(logical), engine.sync(session(), emptyList(), quality = mapOf(logical to false)).restored)
         assertArrayEquals(original, File(paths.bundle(logical)).readBytes())
         assertTrue(engine.appliedState(GameServer.OFFICIAL).bundles.isEmpty())
+    }
+
+    @Test
+    fun defaultHdAndNestedExclusionsPreserveTheActiveMod() = runBlocking {
+        val input = File(bundles, "skinpack__char_1012_skadi2.ab")
+        assumeTrue(bundles != null && input.isFile)
+        val bytes = input.readBytes()
+        val path = "skinpack/char_1012_skadi2.ab"
+        val part = "battle:char_1012_skadi2_boc#4"
+        val base = BundleFile.read(bytes)
+        val source = BundleContents.read(base)
+        val review = TextureReview(source, null, part)
+        assertTrue(BundleParts.inspect(bytes)!!.objects.keys.toString(), review.options.isNotEmpty())
+        val codec = TextureCodec { tex ->
+            Textures.decodeSoftware(tex) ?: if (tex.width <= 1024) IntArray(tex.width * tex.height) { -1 } else null
+        }
+        val pair = review.load(0, codec)!!
+        assertEquals(2, pair.factor)
+        assertEquals(pair.before.w * 2, pair.after.w)
+        val ids = BundleParts.inspect(bytes)!!.objects.getValue(part)
+        val node = base.serializedNodes.single()
+        val sf = SerializedFile.read(node.data)
+        val obj = sf.objects.first { it.pathId in ids && it.classId == ClassId.TEXTURE_2D }
+        val parsed = ParsedObject(sf, obj)
+        val ref = StreamRefs.find(parsed.tree!!.root, parsed.value).single { it.size > 0 }
+        val payload = base.resourceMap().getValue(ref.nodeName)
+        val offset = ref.offset.toInt() + 8
+        payload[offset] = (payload[offset].toInt() xor 16).toByte()
+        val modBytes = base.write()
+        val paths = GamePaths(GameServer.OFFICIAL, File(tmp, "storage").absolutePath)
+        writeGame(paths, path, bytes, "v1")
+        val library = ModLibrary(File(tmp, "library"), File(tmp, "state/mods.json"))
+        library.load()
+        val file = ModFile(path, path, size = modBytes.size.toLong(), sha1 = Hashes.sha1(modBytes),
+            md5 = Hashes.md5(modBytes), platform = 13, delta = listOf(obj.pathId), comparisonVersion = 2)
+        library.fileOf("m", file).apply { parentFile!!.mkdirs(); writeBytes(modBytes) }
+        library.save(ModInfo("m", "test", files = listOf(file)))
+        library.setStates(mapOf("m" to { it.copy(enabled = true) }))
+        var policy = ArtworkQuality()
+        val engine = ApplyEngine(library, BackupStore(File(tmp, "backups")), AppliedStore(File(tmp, "state")),
+            OperationLog(File(tmp, "log")), codecProvider = { codec }, qualityProvider = { policy }) { id, _ -> "text$id" }
+        fun session() = GameSession(GameServer.OFFICIAL, null, LocalFs(), GameIndex.parse(File(paths.hotUpdateList).readText()), paths)
+        suspend fun sync(): Int {
+            val report = engine.sync(session(), library.enabledInOrder())
+            assertTrue(report.errors.toString(), report.ok)
+            val record = engine.appliedState(GameServer.OFFICIAL).bundles.getValue(path)
+            assertEquals(listOf("m"), record.activeMods)
+            return record.enhancedPages
+        }
+        val all = sync()
+        assertTrue(all >= 2)
+        val raw = engine.beforeEnhancement(session(), session().index.resolve(path)!!)!!
+        val game = File(paths.bundle(path))
+        val rendered = TextureReview(BundleContents.read(BundleFile.read(raw)), BundleContents.read(BundleFile.read(game.readBytes())), part)
+        assertTrue(rendered.options.isNotEmpty())
+        val installed = rendered.load(0, codec)!!
+        assertEquals(pair.after.w, installed.after.w)
+        assertArrayEquals(pair.after.data, installed.after.data)
+        val one = QualityScope(logical = path, part = part)
+        policy = policy.with(one, false)
+        val remaining = sync()
+        assertTrue(remaining in 1 until all)
+        val restricted = game.readBytes()
+        val restrictedBundle = BundleFile.read(restricted)
+        val selected = Textures.extract(SerializedFile.read(restrictedBundle.serializedNodes.single().data), obj.pathId, restrictedBundle.resourceMap())!!
+        assertEquals(payload[offset], selected.data[8])
+        policy = policy.with(QualityScope(), false)
+        assertEquals(0, sync())
+        assertArrayEquals(raw, game.readBytes())
+        policy = policy.with(QualityScope(), true)
+        assertEquals(remaining, sync())
+        assertArrayEquals(restricted, game.readBytes())
+        val operator = QualityScope(setOf("char_1012_skadi2"))
+        policy = policy.with(operator, false)
+        assertEquals(0, sync())
+        policy = policy.with(operator, true)
+        assertEquals(remaining, sync())
+        engine.restoreAll(session())
+        assertArrayEquals(bytes, game.readBytes())
     }
 
     @Test

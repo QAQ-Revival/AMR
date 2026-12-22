@@ -26,6 +26,19 @@ internal class Page(val pair: TexturePair, val spine: SpineEntry?, val fixed: Bo
     val mask = pair.alpha?.pathId
     val ids = setOfNotNull(id, mask)
 
+    fun qualityFactor(tex: TextureData, shared: Set<Long>): Int {
+        if (!primary || mask in shared || tex.format in listOf(1, 9, 26, 27, 63) || tex.format in 66..71) return 0
+        return TextureQuality.scale(tex.width, tex.height, 2048, fixed)
+    }
+
+    /** The exact same pixel path is used for preview and for writing the game file. */
+    fun enhance(input: Surface, factor: Int, preserveInput: Boolean = false): Surface {
+        val repair = input.pma && spine != null && mask != null
+        val surface = if (repair && preserveInput) Surface(input.w, input.h, input.data.copyOf(), true) else input
+        if (repair) TextureQuality.repairSplitEdges(surface.data, surface.w, surface.h)
+        return surface.enhance(factor)
+    }
+
     fun pixels(read: (Long) -> TextureData?, codec: TextureCodec): Surface? {
         val color = read(id) ?: return null
         val rgb = codec.pixels(color) ?: return null
@@ -39,7 +52,7 @@ internal class Page(val pair: TexturePair, val spine: SpineEntry?, val fixed: Bo
     }
 }
 
-internal class Surface(val w: Int, val h: Int, val data: IntArray, val pma: Boolean) {
+class Surface(val w: Int, val h: Int, val data: IntArray, val pma: Boolean) {
     fun enhance(factor: Int) = Surface(w * factor, h * factor, TextureQuality.enhance(data, w, h, factor, pma), pma)
 
     /** Unity mip 0 is bottom-up. A linked mask owns coverage, so leave the colour opaque. */

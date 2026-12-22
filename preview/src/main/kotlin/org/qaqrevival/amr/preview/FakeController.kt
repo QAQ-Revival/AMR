@@ -232,7 +232,11 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     override fun repair() = operate("恢复 MOD", 5, "替换 5 个文件") { update.value = null }
 
-    override fun setTextureQuality(logical: String, enabled: Boolean) = Unit
+    override fun setTextureQuality(scope: org.qaqrevival.amr.core.QualityScope, enabled: Boolean) {
+        settings.value = settings.value.copy(quality = settings.value.quality.with(scope, enabled))
+    }
+    override fun applyAllArtwork() = Unit
+    override fun stopArtwork() = Unit
 
     override fun restoreAll() = operate("还原全部游戏文件", 4, "还原 ${applied.value.bundles.size} 个文件") {
         mods.update { list -> list.map { it.copy(state = it.state.copy(enabled = false)) } }

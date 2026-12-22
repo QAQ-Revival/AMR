@@ -46,6 +46,8 @@ import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import org.qaqrevival.amr.core.QualityScope
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.operatorName
@@ -140,6 +142,14 @@ fun OperatorPage(id: String) {
             }
             item("game-files") {
                 Section {
+                    val scope = QualityScope(operators = operator?.resourceIds ?: setOf(operatorId))
+                    val busy by amr.progress.collectAsState()
+                    SwitchPreference(
+                        title = stringResource(R.string.quality_operator),
+                        summary = stringResource(if (settings.quality.enabled) R.string.quality_operator_hint else R.string.quality_master_off),
+                        checked = settings.quality.active(scope), enabled = settings.quality.enabled && busy == null,
+                        onCheckedChange = { amr.setTextureQuality(scope, it) },
+                    )
                     ArrowPreference(
                         title = stringResource(R.string.viewer_game_open),
                         summary = stringResource(R.string.viewer_game_open_summary),

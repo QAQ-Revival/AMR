@@ -34,6 +34,8 @@ object ViewerTarget {
     const val BUNDLE = "bundle:"
     /** One file of the game's as the game shipped it, whatever mods are laid over it now. */
     const val ORIGINAL = "original:"
+    /** Reconstruct the active layers without the optional texture enhancement. */
+    const val BEFORE = "before:"
 
     fun mod(id: String) = MOD + id
     fun game(operatorId: String) = GAME + operatorId

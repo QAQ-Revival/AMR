@@ -126,7 +126,7 @@ object BundleMerger {
      *   mod is not held beside the output while that is written. The layers are useless afterwards.
      */
     fun merge(base: BundleFile, layers: List<MergeLayer>, compression: Int = CompressionType.LZ4, consume: Boolean = false,
-              codec: TextureCodec = TextureCodec(), enhance: Boolean = false): MergeResult {
+              codec: TextureCodec = TextureCodec(), enhance: Boolean = false, excludedParts: Set<String> = emptySet()): MergeResult {
         val baseResources = base.resourceMap()
         val reports = ArrayList<LayerReport>()
         val owners = HashMap<Pair<String, Long>, MutableList<String>>()
@@ -233,7 +233,7 @@ object BundleMerger {
         if (enhance) {
             val node = base.serializedNodes.singleOrNull() ?: throw UnityFormatException("Expected a single artwork file")
             val target = targets.getOrPut(node.path) { Target(node, SerializedFile.read(node.data), baseResources) }
-            enhanced = target.enhance(codec, budget)
+            enhanced = target.enhance(codec, budget, excludedParts)
         }
         for (target in targets.values) target.convertDesktopBlocks(codec, budget)
         val changedTargets = targets.values.filter { it.changed }
@@ -547,23 +547,25 @@ object BundleMerger {
             changed = true
         }
 
-        fun enhance(codec: TextureCodec, budget: TextureBudget): Int {
-            if (sf.targetPlatform != 13) throw UnityFormatException("Expected Android artwork")
+        fun enhance(codec: TextureCodec, budget: TextureBudget, excludedParts: Set<String>): Int {
+            if (sf.targetPlatform != 13) return 0
             val layout = Pages(sf, baseResources)
+            val blocked = if (excludedParts.isEmpty()) emptySet() else {
+                val spans = parts?.objects ?: return 0
+                if (!spans.keys.containsAll(excludedParts)) return 0
+                excludedParts.flatMapTo(hashSetOf()) { spans.getValue(it) }
+            }
             var count = 0
             for (page in layout.entries.values.sortedByDescending { it.ids.any(touched::contains) }) {
-                if (!page.primary || page.mask in layout.shared) continue
+                if (!page.primary || page.mask in layout.shared || page.ids.any { it in blocked }) continue
                 val tex = current(page.id) ?: continue
-                val factor = TextureQuality.scale(tex.width, tex.height, 2048, page.fixed)
-                if (factor == 0 || tex.format in listOf(1, 9, 26, 27, 63) || tex.format in 66..71) continue
+                val factor = page.qualityFactor(tex, layout.shared)
+                if (factor == 0) continue
                 val bytes = tex.width * tex.height * factor * factor * (if (page.mask == null) 4 else 5)
                 if (bytes > budget.remaining) continue
                 val surface = page.pixels(::current, codec) ?: continue
                 budget.reserve(bytes)
-                if (surface.pma && page.spine != null && page.mask != null) {
-                    TextureQuality.repairSplitEdges(surface.data, surface.w, surface.h)
-                }
-                install(page, surface.enhance(factor))
+                install(page, page.enhance(surface, factor))
                 count++
             }
             return count

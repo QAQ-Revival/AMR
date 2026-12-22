@@ -352,11 +352,15 @@ private const val PREVIEW_LINES = 4
  */
 @Composable
 private fun ProgressDialog(show: Boolean, progress: OperationProgress?, onHide: () -> Unit) {
+    val amr = LocalAmr.current
+    val canStop = progress?.title == stringResource(R.string.quality_all)
     AmrDialog(
         show = show,
         title = progress?.title,
         onDismissRequest = onHide,
         dismiss = stringResource(R.string.action_hide_progress),
+        confirm = if (canStop) stringResource(R.string.quality_stop) else null,
+        onConfirm = { amr.stopArtwork() },
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             val known = progress != null && progress.total > 0

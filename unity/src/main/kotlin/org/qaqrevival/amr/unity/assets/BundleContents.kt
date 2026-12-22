@@ -107,6 +107,15 @@ class BundleContents private constructor(
 ) {
     val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
 
+    /** Respect the same container spans as the game writer, including shared masks. */
+    fun excludedTextureIds(parts: Set<String>): Set<Long>? {
+        if (parts.isEmpty()) return emptySet()
+        val file = files.singleOrNull() ?: return null
+        val spans = org.qaqrevival.amr.unity.merge.BundleParts.read(file)?.objects ?: return null
+        if (!spans.keys.containsAll(parts)) return null
+        return parts.flatMapTo(hashSetOf()) { spans.getValue(it) }
+    }
+
     /** Only a redirect-only skin needs another file. The target is a prefab
      * from the game's manifest, never a filesystem path supplied by a mod. */
     fun effectTargets(): Set<String> {

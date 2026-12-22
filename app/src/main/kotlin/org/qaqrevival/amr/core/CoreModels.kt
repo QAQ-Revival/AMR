@@ -15,6 +15,7 @@ enum class ThemeMode(@StringRes val label: Int) {
 }
 
 data class AppSettings(
+    val quality: ArtworkQuality = ArtworkQuality(),
     val accessMode: AccessMode? = null,
     val logDays: Int = 7,
     val server: String? = null,

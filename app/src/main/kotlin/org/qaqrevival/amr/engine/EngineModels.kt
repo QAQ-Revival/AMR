@@ -29,6 +29,7 @@ data class AppliedBundle(
     /** A per-bundle choice, independent of the enabled MOD layers. */
     val enhancedPages: Int = 0,
     val enhancementVersion: Int = 0,
+    val excludedParts: Set<String> = emptySet(),
 )
 
 fun AppliedBundle.conflictingModIds(): List<String> = conflictMods
@@ -51,6 +52,8 @@ data class AppliedState(
      * is how the two are told apart without reading the file again.
      */
     val returned: Map<String, Long> = emptyMap(),
+    /** Originals explicitly prepared for HD, retained even while the master switch is off. */
+    val qualityPaths: Set<String> = emptySet(),
 )
 
 data class UpdateReport(

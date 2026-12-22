@@ -88,10 +88,19 @@ object TextureQuality {
             val b = if (y < h - 1) w else 0
             val start = (y * width + x) * factor
             if (factor == 2) {
-                dst[start] = subpixel(c, src[i+l], src[i+t], src[i+l+t], pma)
-                dst[start+1] = subpixel(c, src[i+r], src[i+t], src[i+r+t], pma)
-                dst[start+width] = subpixel(c, src[i+l], src[i+b], src[i+l+b], pma)
-                dst[start+width+1] = subpixel(c, src[i+r], src[i+b], src[i+r+b], pma)
+                // Compensate for the two filters (reconstruction and display sampling).
+                // Do not sharpen through transparent padding or across an atlas boundary.
+                val a = src[i+l]
+                val d = src[i+r]
+                val u = src[i+t]
+                val v = src[i+b]
+                val center = if ((c and a and d and u and v) ushr 24 == 255)
+                    pack(255, boost(c,a,d,u,v,16), boost(c,a,d,u,v,8), boost(c,a,d,u,v,0))
+                else c
+                dst[start] = subpixel(center, a, u, src[i+l+t], pma)
+                dst[start+1] = subpixel(center, d, u, src[i+r+t], pma)
+                dst[start+width] = subpixel(center, a, v, src[i+l+b], pma)
+                dst[start+width+1] = subpixel(center, d, v, src[i+r+b], pma)
             } else {
                 val a = src[i+l]
                 val d = src[i+r]
@@ -109,6 +118,14 @@ object TextureQuality {
             }
         }
         return dst
+    }
+
+    private fun boost(c: Int, a: Int, d: Int, u: Int, v: Int, shift: Int): Int {
+        val x = c ushr shift and 255
+        val sum = (a ushr shift and 255) + (d ushr shift and 255) + (u ushr shift and 255) + (v ushr shift and 255)
+        val high = 4 * x - sum
+        if (abs(high) <= 8) return x
+        return (x + (high / 3).coerceIn(-18, 18)).coerceIn(0, 255)
     }
 
     private fun detail(c: Int, a: Int, d: Int, u: Int, v: Int, shift: Int): Int {

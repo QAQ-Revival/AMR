@@ -50,6 +50,7 @@ class AndroidViewerMedia(private val context: Context) : ViewerMedia {
 
     private val tints = object : android.util.LruCache<Long, android.graphics.ColorMatrixColorFilter>(64) {}
 
+    @Synchronized
     override fun drawMesh(canvas: Canvas, image: ImageBitmap, batch: SpineBatch) {
         if (batch.indexCount == 0) return
         paint.shader = shaders.getOrPut(image) { BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }

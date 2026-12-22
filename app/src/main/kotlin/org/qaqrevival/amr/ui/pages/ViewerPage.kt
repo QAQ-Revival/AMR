@@ -35,8 +35,19 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.AmrButton
-import org.qaqrevival.amr.ui.ConfirmDialog
-import top.yukonga.miuix.kmp.preference.ArrowPreference
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import org.qaqrevival.amr.core.ArtworkQuality
+import org.qaqrevival.amr.core.QualityScope
+import org.qaqrevival.amr.ui.InlineAction
+import org.qaqrevival.amr.ui.Route
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
@@ -119,7 +130,8 @@ fun ViewerPage(target: String) {
     val subtitle = if (story != null || target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE)) stringResource(R.string.viewer_game_subtitle) else ""
 
     // Pictures of one album are read once while the page is open, and again after a switch.
-    val cache = remember(applied.bundles) { ViewerCache() }
+    val settings by amr.settings.collectAsState()
+    val cache = remember(applied.bundles, settings.quality) { ViewerCache() }
     CompositionLocalProvider(LocalViewerCache provides if (story != null) cache else null) {
     FullscreenHost {
         PageScaffold(
@@ -162,12 +174,12 @@ fun ViewerPage(target: String) {
             } else {
                 ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false, visual = shown.map { it.visual }, labels = shown.map { it.label }) { page ->
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-                        item(shown[page].key) { shown[page].content() }
                         if (story == null && target != ViewerTarget.PICKED) {
                             for (logical in shown[page].sources) {
                                 item("quality:$logical") { TextureQualityAction(logical) }
                             }
                         }
+                        item(shown[page].key) { shown[page].content() }
                     }
                 }
             }
@@ -220,7 +232,7 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
                     val applied by amr.applied.collectAsState()
                     // What the game has of the picture now: read again once a mod over it is switched.
                     key(applied.bundles[part.logical.lowercase()]) { PartPreview(ViewerTarget.bundle(part.logical), setOf(part.key)) }
-                    TextureQualityAction(part.logical)
+                    TextureQualityAction(part.logical, part.key)
                 }
             }
         }
@@ -230,26 +242,40 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
 private val natural = Regex("""\d+""")
 
 @Composable
-internal fun TextureQualityAction(logical: String) {
-    if (ContentTypes.classify(logical) !in setOf(ContentTypes.ORIGINAL, ContentTypes.SKIN, ContentTypes.DYNAMIC,
-            ContentTypes.CG, ContentTypes.STORY, ContentTypes.CHIBI, ContentTypes.ENEMY)) return
+internal fun TextureQualityAction(
+    logical: String, part: String? = null, source: String = ViewerTarget.bundle(logical), active: Boolean = true,
+) {
+    if (!ArtworkQuality.supportsMod(logical)) return
     val amr = LocalAmr.current
+    val navigator = LocalNavigator.current
+    val settings by amr.settings.collectAsState()
+    val busy by amr.progress.collectAsState()
     val applied by amr.applied.collectAsState()
-    val pages = applied.bundles[logical.lowercase()]?.enhancedPages ?: 0
-    val enable = pages == 0
-    var confirm by remember(logical, pages) { mutableStateOf(false) }
-    val title = stringResource(if (enable) R.string.quality_on else R.string.quality_off)
+    val scope = QualityScope(logical = logical, part = part)
+    val policy = settings.quality
+    val parent = policy.parentEnabled(scope)
+    val record = applied.bundles[logical.lowercase()]
     Section {
-        ArrowPreference(
-            title = title,
-            summary = if (enable) logical else stringResource(R.string.quality_count, logical, pages),
-            onClick = { confirm = true },
-        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(if (part == null) R.string.quality_bundle else R.string.quality_part), style = MiuixTheme.textStyles.body1)
+                val hint = when {
+                    !active -> stringResource(R.string.quality_preview_only)
+                    !policy.enabled -> stringResource(R.string.quality_master_off)
+                    !parent -> stringResource(R.string.quality_parent_off)
+                    part == null -> logical
+                    else -> stringResource(R.string.quality_shared)
+                }
+                Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            InlineAction(stringResource(R.string.quality_compare), {
+                val target = if (active && record != null) ViewerTarget.bundle(logical) else source
+                navigator.push(Route.Compare(logical, part, target, active = active))
+            }, enabled = busy == null)
+            if (active) Switch(checked = policy.active(scope), enabled = busy == null && parent,
+                onCheckedChange = { amr.setTextureQuality(scope, it) })
+        }
     }
-    ConfirmDialog(
-        show = confirm, title = title,
-        message = stringResource(if (enable) R.string.quality_explain else R.string.quality_restore, logical),
-        onDismiss = { confirm = false },
-        onConfirm = { amr.setTextureQuality(logical, enable) },
-    )
 }

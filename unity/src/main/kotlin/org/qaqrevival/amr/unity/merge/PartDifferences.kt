@@ -11,10 +11,10 @@ import org.qaqrevival.amr.unity.serialized.int
 object PartDifferences {
     data class Finding(val name: String, val result: Result, val sizes: String = "")
 
-    private class Side(val file: SerializedFile, contents: BundleContents, key: String) {
+    internal class Side(val file: SerializedFile, contents: BundleContents, key: String?) {
         val pages = Pages(file, contents.resources)
         val parts = BundleParts.read(file)
-        val selected = parts?.objects?.get(key).orEmpty()
+        val selected = if (key == null) pages.names.keys else parts?.objects?.get(key).orEmpty()
         val textures = selected.intersect(pages.names.keys)
         val colors = pages.entries.filterKeys { it in textures }
 

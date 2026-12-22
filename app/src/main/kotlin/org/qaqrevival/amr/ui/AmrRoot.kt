@@ -148,6 +148,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                         entry<Route.Operator>(swipeDismiss = swipe) { OperatorPage(it.id) }
                         entry<Route.Mod>(swipeDismiss = swipe) { ModPage(it.id) }
                         entry<Route.Part>(swipeDismiss = swipe) { PartPage(it.logical, it.key) }
+                        entry<Route.Compare> { org.qaqrevival.amr.ui.pages.TextureComparisonPage(it) }
                         entry<Route.Story>(swipeDismiss = swipe) { StoryPage(it.id) }
                         entry<Route.Subject>(swipeDismiss = swipe) { SubjectPage(it.key) }
                         entry<Route.Viewer>(swipeDismiss = swipe) { ViewerPage(it.target) }

@@ -221,11 +221,11 @@ internal class PartsModel(val versions: List<PartVersion>, val sections: List<Pa
     fun shown(type: String?): List<PartSection> = if (type == null) sections else sections.filter { it.category == type }
 }
 
-private class LoadedParts(val versions: List<PartVersion>)
+internal class LoadedParts(val versions: List<PartVersion>)
 
 /** Every mod's versions for the bundles at [paths]. Reading is cached, so only a first visit waits. */
 @Composable
-private fun rememberVersions(paths: Set<String>): LoadedParts? {
+internal fun rememberVersions(paths: Set<String>): LoadedParts? {
     val amr = LocalAmr.current
     val library by amr.mods.collectAsState()
     val relevant = remember(library, paths) { library.filter { it.partFile()?.logical?.lowercase() in paths } }
@@ -612,8 +612,9 @@ fun PartPage(logical: String, key: String) {
     }
     // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
     val first = remember(slot != null) { slot?.selected?.mapTo(hashSetOf()) { it.mod.id }.orEmpty() }
-    val cache = remember { ViewerCache() }
-    var comparing by remember(path, key) { mutableStateOf<String?>(null) }
+    val settings by amr.settings.collectAsState()
+    val record = applied.bundles[path]
+    val cache = remember(settings.quality, record) { ViewerCache() }
 
     FullscreenHost {
         CompositionLocalProvider(LocalViewerCache provides cache) {
@@ -627,6 +628,22 @@ fun PartPage(logical: String, key: String) {
                     val versions = loaded.versions
                     val conflict = slot.conflicting
                     val showing = slot.effective
+                    val current = showing?.let { ViewerTarget.mod(it.mod.id) } ?: ViewerTarget.original(path)
+                    val game = ViewerTarget.bundle(path)
+                    val displayed = if ((record?.enhancedPages ?: 0) > 0) game else current
+                    item("quality") { TextureQualityAction(path, key, current) }
+                    val compare: @Composable (String) -> Unit = { target ->
+                        if (target != current) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                InlineAction(stringResource(R.string.compare_active), {
+                                    navigator.push(Route.Compare(path, key, current, target))
+                                }, Modifier.weight(1f, fill = false), enabled = busy == null, tone = ActionTone.Primary)
+                                InlineAction(stringResource(R.string.quality_compare), {
+                                    navigator.push(Route.Compare(path, key, target))
+                                }, enabled = busy == null)
+                            }
+                        }
+                    }
                     if (conflict) item("conflict") {
                         Text(
                             stringResource(R.string.parts_conflict_hint, selected.size),
@@ -645,7 +662,11 @@ fun PartPage(logical: String, key: String) {
                                 enabled = busy == null,
                                 note = linkedNote(linked),
                                 onUse = { apply(amr, actions, listOf(slot), restoreChanges(versions, listOf(slot))) },
-                            ) { PartPreview(ViewerTarget.original(path), setOf(key)) }
+                            ) {
+                                val target = ViewerTarget.original(path)
+                                compare(target)
+                                PartPreview(if (current == target) displayed else target, setOf(key))
+                            }
                         }
                     }
                     val cards: LazyListScope.(List<PartVersion>) -> Unit = { list ->
@@ -665,9 +686,9 @@ fun PartPage(logical: String, key: String) {
                                 onOpen = { navigator.push(Route.Mod(version.mod.id)) },
                                 tags = { if (status?.needsAttention == true && !conflict) StatusTag(status) },
                             ) {
-                                PartPreview(ViewerTarget.mod(version.mod.id), setOf(key))
-                                InlineAction(stringResource(R.string.compare_textures), { comparing = version.mod.id },
-                                    Modifier.padding(horizontal = 12.dp), enabled = busy == null)
+                                val target = ViewerTarget.mod(version.mod.id)
+                                compare(target)
+                                PartPreview(if (current == target) displayed else target, setOf(key))
                             }
                         }
                     }
@@ -678,7 +699,6 @@ fun PartPage(logical: String, key: String) {
                     if (slot.offers.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
                 }
             }
-            if (slot != null) PartComparisonSheet(slot, comparing, busy != null) { comparing = null }
         }
     }
 }

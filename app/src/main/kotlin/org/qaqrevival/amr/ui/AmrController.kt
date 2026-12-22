@@ -97,7 +97,9 @@ interface AmrController {
     fun launchGame()
     fun repair()
     fun restoreAll()
-    fun setTextureQuality(logical: String, enabled: Boolean)
+    fun setTextureQuality(scope: org.qaqrevival.amr.core.QualityScope, enabled: Boolean)
+    fun applyAllArtwork()
+    fun stopArtwork()
 
     // ---- library -------------------------------------------------------------------------------
     /** Opens the system picker: files and archives, or one folder when [folder]. */

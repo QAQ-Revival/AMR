@@ -163,10 +163,10 @@ fun ModPage(id: String) {
                     }
                 }
                 // What the mod changes, part by part: each opens the page that compares its versions.
-                if (supportsParts) item("parts") { ModParts(mod) }
-                if (mod.enabled) for (logical in info.files.mapNotNull { it.logical }.distinct()) {
-                    item("quality:$logical") { TextureQualityAction(logical) }
+                for (logical in info.files.mapNotNull { it.logical }.distinct()) {
+                    item("quality:$logical") { TextureQualityAction(logical, source = ViewerTarget.mod(id), active = mod.enabled) }
                 }
+                if (supportsParts) item("parts") { ModParts(mod) }
                 if (info.warnings.isNotEmpty()) {
                     item("warnings") {
                         Section(stringResource(R.string.tag_attention)) {

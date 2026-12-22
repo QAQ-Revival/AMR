@@ -17,6 +17,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.AppGraph
+import org.qaqrevival.amr.core.ArtworkQuality
+import org.qaqrevival.amr.core.QualityScope
 import org.qaqrevival.amr.engine.GameSession
 import org.qaqrevival.amr.engine.Progress
 import org.qaqrevival.amr.engine.SyncReport
@@ -258,20 +260,56 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    fun setTextureQuality(logical: String, enabled: Boolean) {
+    @Volatile private var stopHd = false
+
+    fun stopArtwork() { stopHd = true }
+    fun applyAllArtwork() = updateArtwork(null, true)
+    fun setTextureQuality(choice: QualityScope, enabled: Boolean) = updateArtwork(choice, enabled)
+
+    /** A preference applies immediately to previews even when game storage is offline.
+     * A master toggle revisits installed layers and previously managed originals only.
+     * Scanning the entire client is an explicit, interruptible foreground operation. */
+    private fun updateArtwork(choice: QualityScope?, enabled: Boolean) {
         scope.launch {
-            val title = t(if (enabled) R.string.quality_on else R.string.quality_off)
-            val key = logical.lowercase()
+            val title = t(if (choice == null) R.string.quality_all else if (enabled) R.string.quality_on else R.string.quality_off)
             runCatching {
-                exclusive(title) { progress ->
+                exclusive(title, detailed = choice?.logical == null) { progress ->
+                    stopHd = false
+                    if (choice != null) graph.settings.setQuality(choice, enabled)
+                    val policy = graph.settings.readQuality()
                     val session = graph.games.session()
+                    val previous = graph.engine.appliedState(session.server)
+                    val mods = graph.library.enabledInOrder()
+                    val keys = linkedSetOf<String>()
+                    keys += previous.qualityPaths
+                    keys += previous.bundles.keys
+                    for (mod in mods) for (file in mod.info.files) if (file.kind == org.qaqrevival.amr.library.FileKind.BUNDLE)
+                        file.logical?.lowercase()?.let(keys::add)
+                    if (choice == null || enabled && choice.operators.isNotEmpty()) {
+                        for (info in session.index.all) {
+                            if (stopHd) break
+                            val path = info.logical.lowercase()
+                            if (ArtworkQuality.supports(path) && policy.permits(path) &&
+                                (choice == null || choice.matches(path)) && session.originals.has(info)) keys += path
+                        }
+                    }
+                    if (enabled) choice?.logical?.lowercase()?.let(keys::add)
+                    val target = keys.filter { path ->
+                        ArtworkQuality.supportsMod(path) && (choice == null || choice.matches(path)) &&
+                            (policy.permits(path) || (previous.bundles[path]?.enhancedPages ?: 0) > 0)
+                    }.associateWith(policy::permits)
+                    if (stopHd) return@exclusive SyncReport(skipped = listOf(t(R.string.quality_stopped)))
+                    if (target.isEmpty()) return@exclusive SyncReport()
                     prepare(session)
-                    val report = graph.engine.sync(session, graph.library.enabledInOrder(), progress = progress,
-                        quality = mapOf(key to enabled))
+                    val report = graph.engine.sync(session, mods, progress = progress, quality = target, stopRequested = { stopHd })
                     _update.value = graph.engine.check(session, graph.library.enabledInOrder(), targets = report.targets, previous = _update.value)
                     report
                 }
-            }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
+            }.onSuccess { report ->
+                if (choice != null && report.ok && report.written.isEmpty() && report.restored.isEmpty() && report.skipped.isEmpty())
+                    emit(OperationResult(title, t(R.string.quality_saved), true))
+                else emit(summary(title, report))
+            }.onFailure { failure(title, it) }
         }
     }
 

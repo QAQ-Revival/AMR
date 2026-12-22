@@ -40,7 +40,11 @@ class SoundItem(val key: String, val name: String, val seconds: Float, val parts
  * One opened bundle. Everything is read from the bundle bytes when it is asked for; nothing is
  * written to storage.
  */
-class BundleViewer private constructor(val file: ViewerFile, val contents: BundleContents, private val media: ViewerMedia) {
+class BundleViewer private constructor(
+    val file: ViewerFile, val contents: BundleContents, private val media: ViewerMedia,
+    private val excluded: Set<Long>?,
+) {
+    private fun enhance(pair: TexturePair) = excluded != null && pair.color.pathId !in excluded && pair.alpha?.pathId !in excluded
 
     /** Sounds, with `…_intro` and `…_loop` pairs joined into one piece. */
     val sounds: List<SoundItem> by lazy {
@@ -63,11 +67,11 @@ class BundleViewer private constructor(val file: ViewerFile, val contents: Bundl
     }
 
     suspend fun loadImage(entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? = withContext(Dispatchers.Default) {
-        ViewerDecode.image(contents, entry, maxSide, media)
+        ViewerDecode.image(contents, entry, maxSide, media, enhance = enhance(entry.texture))
     }
 
     suspend fun loadSpine(entry: SpineEntry): Result<LoadedSpine> = withContext(Dispatchers.Default) {
-        runCatching { ViewerDecode.spine(contents, entry, media) }
+        runCatching { ViewerDecode.spine(contents, entry, media, enhance = entry.pages.filterNotNull().all(::enhance)) }
     }
 
     /** Decodes the clips of [item]; null when a clip's codec is not handled. */
@@ -79,12 +83,13 @@ class BundleViewer private constructor(val file: ViewerFile, val contents: Bundl
     }
 
     companion object {
-        suspend fun open(file: ViewerFile, media: ViewerMedia): BundleViewer = withContext(Dispatchers.Default) {
+        suspend fun open(file: ViewerFile, media: ViewerMedia, exclusions: Set<String>? = null): BundleViewer = withContext(Dispatchers.Default) {
             val bytes = file.read()
             val bundle = BundleFile.read(bytes)
             val content = if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle)
             val linked = if (file.effects != null && content.isEmpty) file.effects.invoke(content.effectTargets()) else null
-            BundleViewer(file, linked ?: content, media)
+            val contents = linked ?: content
+            BundleViewer(file, contents, media, exclusions?.let { contents.excludedTextureIds(it) })
         }
     }
 }
@@ -94,23 +99,26 @@ object ViewerDecode {
     /** Atlas pages are drawn from, so they keep their full size up to this. */
     private const val SPINE_PAGE_SIDE = 4096
 
-    fun image(contents: BundleContents, entry: ImageEntry, maxSide: Int, media: ViewerMedia): ImageBitmap? =
-        pixels(contents, entry.texture, maxSide, entry.crop, media)?.let(media::image)
+    fun image(contents: BundleContents, entry: ImageEntry, maxSide: Int, media: ViewerMedia, enhance: Boolean = false): ImageBitmap? =
+        pixels(contents, entry.texture, maxSide, entry.crop, media, enhance)?.let(media::image)
 
-    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia): LoadedSpine {
+    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia, enhance: Boolean = false, singlePage: ImageBitmap? = null): LoadedSpine {
         val atlasText = contents.textBytes(entry.atlas)?.toString(Charsets.UTF_8) ?: error("No atlas")
         val atlas = SpineAtlas.parse(atlasText)
         val skel = contents.textBytes(entry.skel) ?: error("No skeleton")
         // Most skeletons are binary; some artwork ships the JSON export under the same name.
         val json = skel.firstOrNull { it > ' '.code.toByte() } == '{'.code.toByte()
         val data = if (json) SkeletonJson(atlas).read(skel.toString(Charsets.UTF_8)) else SkeletonBinary(atlas).read(skel)
-        val pages = atlas.pages.indices.map { i ->
-            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media)?.let(media::image) }
+        val pages = if (singlePage != null) {
+            require(atlas.pages.size == 1)
+            listOf(singlePage)
+        } else atlas.pages.indices.map { i ->
+            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media, enhance)?.let(media::image) }
         }
         return LoadedSpine(entry, data, pages)
     }
 
-    fun pixels(contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia): Pixels? {
+    fun pixels(contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia, enhance: Boolean = false): Pixels? {
         val color = contents.texture(pair.color) ?: return null
         // A sprite cut from a sheet is decoded at full size, so the cut stays sharp.
         val side = if (crop != null) maxOf(color.width, color.height) else maxSide
@@ -123,8 +131,9 @@ object ViewerDecode {
         // Materials do not say reliably whether colours are premultiplied: battle models are,
         // base models and animated artwork mostly are not. The pixels themselves tell.
         val premultiplied = pair.premultiplied && looksPremultiplied(argb)
-        if (premultiplied && mask != null) TextureQuality.repairSplitEdges(argb, pixels.width, pixels.height)
+        if (enhance && premultiplied && mask != null) TextureQuality.repairSplitEdges(argb, pixels.width, pixels.height)
         fun finish(w: Int, h: Int, data: IntArray): Pixels {
+            if (!enhance) return Pixels(w, h, data, premultiplied)
             val factor = TextureQuality.scale(w, h, maxSide)
             if (maxSide < 1024 || factor == 0 || maxOf(color.width, color.height) > side) return Pixels(w, h, data, premultiplied)
             return Pixels(w * factor, h * factor, TextureQuality.enhance(data, w, h, factor, premultiplied), premultiplied)

@@ -34,6 +34,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope, pr
         val online = booleanPreferencesKey("online_images")
         val repeatAnimations = booleanPreferencesKey("repeat_animations")
         val byPart = booleanPreferencesKey("by_part")
+        val hd = booleanPreferencesKey("texture_hd")
+        val hdOperators = stringSetPreferencesKey("texture_hd_excluded_operators")
+        val hdParts = stringSetPreferencesKey("texture_hd_excluded_parts")
         val favorites = stringSetPreferencesKey("favorite_characters")
         val hidden = stringSetPreferencesKey("hidden_characters")
         val scan = stringSetPreferencesKey("scan_folders")
@@ -43,10 +46,19 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope, pr
     }
 
     private fun retention(p: Preferences) = p[Keys.logDays]?.takeIf { it in LOG_RETENTION_DAYS } ?: 7
+    private fun quality(p: Preferences) = ArtworkQuality(p[Keys.hd] ?: true, p[Keys.hdOperators].orEmpty(), p[Keys.hdParts].orEmpty())
+    suspend fun readQuality() = quality(context.dataStore.data.first())
+    suspend fun setQuality(scope: QualityScope, enabled: Boolean) = change { p ->
+        val next = quality(p).with(scope, enabled)
+        p[Keys.hd] = next.enabled
+        p[Keys.hdOperators] = next.disabledOperators
+        p[Keys.hdParts] = next.disabledParts
+    }
     val retentionDays = context.dataStore.data.map(::retention)
 
     val settings: StateFlow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
+            quality = quality(p),
             logDays = retention(p),
             accessMode = p[Keys.access]?.let { runCatching { AccessMode.valueOf(it) }.getOrNull() },
             server = p[Keys.server],
