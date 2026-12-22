@@ -30,6 +30,9 @@ tasks.test {
     providers.gradleProperty("amr.bundles").orNull?.let { systemProperty("amr.bundles", it) }
     providers.gradleProperty("amr.dump").orNull?.let { systemProperty("amr.dump", it) }
     providers.gradleProperty("amr.samples").orNull?.let { systemProperty("amr.samples", it) }
+    // A folder with `<name>.ab`, `<name>.original.ab` and its record `<name>.json` for each mod to cut into parts:
+    // ./gradlew :unity:test --tests "*BundleCutTest" -Pamr.cuts="D:/tmp/cuts"
+    providers.gradleProperty("amr.cuts").orNull?.let { systemProperty("amr.cuts", it) }
     // A folder with `original.ab` and `mod.ab` of one large bundle, to merge under a phone-sized heap:
     // ./gradlew :unity:test --tests "*LargeMergeTest" -Pamr.large="D:/tmp/big" -Pamr.heap=512m
     providers.gradleProperty("amr.large").orNull?.let { systemProperty("amr.large", it) }

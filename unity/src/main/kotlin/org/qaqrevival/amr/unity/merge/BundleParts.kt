@@ -7,6 +7,7 @@ import org.qaqrevival.amr.unity.assets.ParsedObject
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.io.UnityFormatException
 import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.unity.serialized.SerializedType
 import org.qaqrevival.amr.unity.serialized.TypeTreeValues
 
 /** A stable key identifies a game asset, never a list position or a version-specific path ID.
@@ -21,61 +22,76 @@ class BundleParts private constructor(
         if (delta == null) ids else ids.intersect(delta)
     }.filterValues { it.isNotEmpty() }
 
+    /** Parts that only switch together, because a changed object belongs to all of them. */
+    class Group(val keys: Set<String>, val delta: Set<Long>)
+
+    /** What a change of [delta] is made of: each group can be taken without the others. */
+    fun groups(delta: Set<Long>?): List<Group> {
+        val changed = available(delta)
+        val group = changed.keys.associateWith { linkedSetOf(it) }.toMutableMap()
+        val first = mutableMapOf<Long, String>()
+        for ((key, ids) in changed) for (id in ids) {
+            val a = group.getValue(key)
+            val b = group.getValue(first.putIfAbsent(id, key) ?: continue)
+            if (a === b) continue
+            a += b
+            for (member in b) group[member] = a
+        }
+        return group.values.distinct().map { keys -> Group(keys.sorted().toSet(), keys.flatMapTo(linkedSetOf()) { changed.getValue(it) }) }
+    }
+
+    /** The changed objects no part holds; a file that has any is not made of its parts alone. */
+    fun loose(delta: Set<Long>): Set<Long> = delta - objects.values.flatten().toSet()
+
     /** Resolve the saved keys again against BOTH files on every build. The original owns the
      * container table. No unselected root, removed object or relocated dependency is guessed. */
     internal fun select(
-        base: BundleParts, original: SerializedFile, mod: SerializedFile, keys: Set<String>, delta: Set<Long>, masks: Set<Long> = emptySet(),
+        base: BundleParts, original: SerializedFile, mod: SerializedFile, keys: Set<String>, delta: Set<Long>,
     ): Set<Long> {
         fun checkPart(ok: Boolean, why: String) {
             if (!ok) throw UnityFormatException("Incompatible part ($why)")
         }
         checkPart(name.isNotBlank() && name == base.name, "bundle")
         checkPart(original.targetPlatform == mod.targetPlatform && mod.targetPlatform == 13, "platform")
-        checkPart(original.version == mod.version && original.bigEndian == mod.bigEndian, "format")
-        checkPart(original.unityVersion.substringBefore('.') == mod.unityVersion.substringBefore('.'), "Unity")
+        checkPart(original.bigEndian == mod.bigEndian, "format")
         checkPart(keys.isNotEmpty(), "empty")
+        val before = original.objects.associateBy { it.pathId }
+        val incoming = mod.objects.associateBy { it.pathId }
         val changed = linkedSetOf<Long>()
         val allowed = hashSetOf<Long>()
-        // Only a missing local Texture2D proven to be the selected material's
-        // alpha may be introduced. Existing IDs must still pass all checks.
-        val additions = masks.filterTo(hashSetOf()) { original.objectByPathId(it) == null }
         for (key in keys) {
             val source = objects[key] ?: throw UnityFormatException("Missing mod part $key")
             val target = base.objects[key] ?: throw UnityFormatException("Missing game part $key")
-            checkPart(base.paths.getValue(key).containsAll(paths.getValue(key)), key)
+            // A mod made for another version of the game may list assets of the part this one does not have.
+            checkPart(paths.getValue(key).any { it in base.paths.getValue(key) }, key)
             val ids = source.intersect(delta)
-            checkPart(ids.isNotEmpty() && target.containsAll(ids - additions), "$key / object")
+            // The game may not have an object the mod brings for this part; one it keeps elsewhere has moved.
+            checkPart(ids.isNotEmpty() && ids.all { it in target || it !in before }, "$key / object")
             changed += ids
             allowed += target
-            allowed += ids.intersect(additions)
+            allowed += ids
         }
         for (layout in listOf(this, base)) {
             for ((key, ids) in layout.objects) {
                 if (key !in keys) checkPart(ids.none { it in changed }, "$key / shared")
             }
         }
-        val before = original.objects.associateBy { it.pathId }
-        val incoming = mod.objects.associateBy { it.pathId }
         for (id in changed) {
             val src = incoming[id] ?: throw UnityFormatException("Missing mod object $id")
-            if (id in additions) {
-                checkPart(src.classId == ClassId.TEXTURE_2D && original.types.any { it.signature() == mod.typeOf(src)?.signature() }, "$id / mask")
-                continue
-            }
-            val dst = before[id] ?: throw UnityFormatException("Missing game object $id")
             val type = mod.typeOf(src)
-            checkPart(src.classId == dst.classId && type != null && type.signature() == original.typeOf(dst)?.signature(), "$id / type")
-            // No change of object identity under a recycled path ID.
             val a = ParsedObject(mod, src)
-            val b = ParsedObject(original, dst)
             val tree = a.tree ?: throw UnityFormatException("Missing type tree $id")
-            checkPart(a.name == b.name, "$id / name")
+            before[id]?.let { dst ->
+                checkPart(src.classId == dst.classId && type != null && type.becomes(original.typeOf(dst)), "$id / type")
+                // No change of object identity under a recycled path ID.
+                checkPart(a.name == ParsedObject(original, dst).name, "$id / name")
+            }
             val refs = mutableListOf<Pair<Int, Long>>()
             TypeTreeValues.collectPointers(tree.root, a.value, refs)
             for ((file, ref) in refs) {
                 if (ref == 0L) continue
                 if (file == 0) {
-                    checkPart(ref in allowed && (ref in additions || (before[ref]?.classId == incoming[ref]?.classId && ref in before)), "$id / reference")
+                    checkPart(ref in allowed && incoming[ref]?.let { it.classId == (before[ref] ?: it).classId } == true, "$id / reference")
                 } else {
                     val external = mod.externals.getOrNull(file - 1)
                     checkPart(external != null && original.externals.any { it.key == external.key }, "$id / external")
@@ -84,6 +100,10 @@ class BundleParts private constructor(
         }
         return changed
     }
+
+    /** The same type, or an older layout of it that the merge rewrites field by field. */
+    private fun SerializedType.becomes(other: SerializedType?): Boolean = other != null && (signature() == other.signature() ||
+        classId == other.classId && scriptId.contentEquals(other.scriptId) && typeTree != null && other.typeTree != null)
 
     companion object {
         const val ART = "art"
@@ -119,7 +139,7 @@ class BundleParts private constructor(
             return BundleParts(name, groups, paths)
         }
 
-        private fun key(bundle: String, path: String): String? {
+        internal fun key(bundle: String, path: String): String? {
             val stem = path.substringAfterLast('/').substringBeforeLast('.')
             val owner = operator.find(bundle)?.value
             return when {
@@ -130,8 +150,9 @@ class BundleParts private constructor(
                 owner == null -> null
                 "/battle/" in path && path.endsWith(".prefab") -> "$BATTLE:" + if (stem == "defaultskin") owner else stem
                 "/building/" in path && stem.startsWith("build_") -> "$BASE:" + stem.removePrefix("build_")
-                stem.startsWith("illust_") -> {
-                    val raw = stem.removePrefix("illust_").removeSuffix("_material")
+                stem.startsWith("illust_") || stem.startsWith("sp_illust_") -> {
+                    // A few outfits have a second artwork, `sp_illust_…`, that goes with the first.
+                    val raw = stem.removePrefix("sp_").removePrefix("illust_").removeSuffix("_material")
                     // The half-body prefab (…1b, …#12b) is a companion of the full artwork.
                     val id = if (raw.endsWith("b") && raw.dropLast(1).lastOrNull()?.let { it.isDigit() || it == '+' } == true) raw.dropLast(1) else raw
                     "$ART:$id"

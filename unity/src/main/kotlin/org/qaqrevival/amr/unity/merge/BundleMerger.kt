@@ -138,8 +138,7 @@ object BundleMerger {
             val warnings = layerWarnings.getOrPut(layer.id) { ArrayList() }
             val bundle = layer.open()
             val pairs = pairFiles(base, bundle)
-            if (layer.parts != null && (pairs.size != 1 || base.serializedNodes.size != 1 ||
-                    bundle.serializedNodes.size != 1 || bundle.formatVersion != base.formatVersion)) {
+            if (layer.parts != null && (pairs.size != 1 || base.serializedNodes.size != 1 || bundle.serializedNodes.size != 1)) {
                 throw UnityFormatException("Incompatible part bundle layout")
             }
             if (pairs.isEmpty()) {
@@ -198,7 +197,7 @@ object BundleMerger {
                 val selected = if (layer.parts == null) expanded else {
                     val modParts = BundleParts.read(modSf) ?: throw UnityFormatException("Missing mod containers")
                     val baseParts = target.parts ?: throw UnityFormatException("Missing game containers")
-                    modParts.select(baseParts, target.original, modSf, layer.parts, expanded, masks)
+                    modParts.select(baseParts, target.original, modSf, layer.parts, expanded)
                 }
                 val additions = if (layer.parts == null && links.isEmpty()) measured.added
                     else selected.count { it !in target.originalIds }
@@ -214,8 +213,9 @@ object BundleMerger {
                     owners.getOrPut(baseNode.path to obj.pathId) { ArrayList() } += layer.id
                     used += obj.pathId
                 }
-                val addedMasks = masks.filterTo(mutableSetOf()) { it in selected && target.original.objectByPathId(it) == null }
-                if (layer.parts == null || addedMasks.isNotEmpty()) transplant.mergeAssetBundle(changes.changed, warnings, addedMasks)
+                // The game loads what a part's containers list, so an object it does not have is listed with them.
+                val listed = (if (layer.parts == null) masks else selected).filterTo(mutableSetOf()) { it in selected && it !in target.originalIds }
+                if (layer.parts == null || listed.isNotEmpty()) transplant.mergeAssetBundle(changes.changed, warnings, listed)
                 warnings += transplant.warnings
             }
             reports += LayerReport(layer.id, replaced, added, identical, converted, used, warnings.distinct(), complete)
@@ -274,6 +274,61 @@ object BundleMerger {
         }
         if (!target.changed) return null
         return write(base, listOf(target), CompressionType.LZ4) to target.touched
+    }
+
+    /**
+     * Cuts the parts [keys] out of [source]: a bundle of the same name holding every object of
+     * theirs, what those objects refer to and the streams they use, and nothing of another part.
+     * Laid over the game's file it gives what [source] gives with only [keys] taken from it.
+     */
+    fun cut(source: BundleFile, keys: Set<String>, compression: Int = CompressionType.LZ4): ByteArray = Cutter(source).cut(keys, compression)
+
+    /** One bundle opened to have several parts cut out of it. */
+    class Cutter(private val source: BundleFile) {
+        private val node = source.serializedNodes.singleOrNull() ?: throw UnityFormatException("Expected one serialized file")
+        private val file = SerializedFile.read(node.data)
+        private val resources = source.resourceMap()
+        private val byId = file.objects.associateBy { it.pathId }
+        val parts = BundleParts.read(file) ?: throw UnityFormatException("Missing containers")
+
+        fun cut(keys: Set<String>, compression: Int = CompressionType.LZ4): ByteArray {
+            val kept = hashSetOf<Long>()
+            val open = ArrayDeque<Long>()
+            for (key in keys) open += parts.objects[key] ?: throw UnityFormatException("Missing part $key")
+            while (open.isNotEmpty()) {
+                val id = open.removeLast()
+                val obj = byId[id] ?: continue
+                if (obj.classId == ClassId.ASSET_BUNDLE || !kept.add(id)) continue
+                val parsed = ParsedObject(file, obj)
+                val refs = mutableListOf<Pair<Int, Long>>()
+                TypeTreeValues.collectPointers((parsed.tree ?: throw UnityFormatException("Missing type tree $id")).root, parsed.value, refs)
+                for ((at, ref) in refs) if (at == 0 && ref != 0L && ref !in kept) open += ref
+            }
+            val target = Target(node, file, resources)
+            target.keepOnly(kept, parts.name, keys)
+            val streams = target.finish()
+            val nodes = source.nodes.mapTo(ArrayList()) { BundleNode(it.path, it.flags, streams[it.path] ?: it.data) }
+            nodes.first { it.path == node.path }.data = target.sf.write()
+            for ((name, data) in streams) if (nodes.none { it.path == name }) nodes += BundleNode(name, 0, data)
+            val bytes = BundleFile(source.formatVersion, source.playerVersion, source.engineVersion, source.flags, nodes, compression).write(compression)
+            verify(bytes, keys, kept)
+            return bytes
+        }
+
+        /** The cut is what gets kept, so it is read back before the file it came from is let go. */
+        private fun verify(bytes: ByteArray, keys: Set<String>, kept: Set<Long>) {
+            val reread = SerializedFile.read(BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }.serializedNodes.single().data)
+            val now = BundleParts.read(reread)
+            if (now == null || now.name != parts.name || now.objects != parts.objects.filterKeys { it in keys })
+                throw UnityFormatException("Cut lost a part of ${parts.name}")
+            for (obj in reread.objects) {
+                if (obj.classId == ClassId.ASSET_BUNDLE) continue
+                val before = byId.getValue(obj.pathId)
+                if (obj.pathId !in kept || obj.classId != before.classId ||
+                    !StreamRefs.mayHaveStreams(obj.classId) && !obj.data.contentEquals(before.data)) throw UnityFormatException("Cut changed object ${obj.pathId}")
+            }
+            if (reread.objects.size != kept.size + 1) throw UnityFormatException("Object count mismatch after cut")
+        }
     }
 
     private fun write(base: BundleFile, changedTargets: List<Target>, compression: Int): ByteArray {
@@ -498,6 +553,46 @@ object BundleMerger {
         val restreamed = HashSet<Long>()
         val overrides = HashMap<Long, Override>()
         var changed = false
+        private var cut = false
+
+        /** Leaves only [ids] in the file, listed under the containers that make up the parts [keys]. */
+        fun keepOnly(ids: Set<Long>, bundle: String, keys: Set<String>) {
+            val holder = sf.objects.singleOrNull { it.classId == ClassId.ASSET_BUNDLE } ?: throw UnityFormatException("Missing containers")
+            val table = ParsedObject(sf, holder)
+            val tree = table.tree ?: throw UnityFormatException("Missing type tree")
+            val containers = table.value.list("m_Container") ?: throw UnityFormatException("Missing containers")
+            val preload = table.value.list("m_PreloadTable") ?: throw UnityFormatException("Missing preload table")
+            val listed = ArrayList<Any?>()
+            val moved = HashMap<Pair<Int, Int>, Int>()
+            fun move(holder: MutableMap<String, Any?>) {
+                val from = holder.int("preloadIndex")
+                val size = holder.int("preloadSize")
+                holder["preloadIndex"] = if (size <= 0) 0L else moved.getOrPut(from to size) {
+                    listed.size.also { listed.addAll(preload.subList(from, minOf(preload.size, from + size))) }
+                }.toLong()
+            }
+            containers.retainAll { item ->
+                @Suppress("UNCHECKED_CAST")
+                val pair = item as Map<String, Any?>
+                val asset = pair.map("second")?.map("asset")
+                asset != null && asset.int("m_FileID") == 0 && BundleParts.key(bundle, pair.string("first").lowercase()) in keys
+            }
+            for (item in containers) {
+                @Suppress("UNCHECKED_CAST")
+                move((item as Map<String, Any?>).map("second")!!)
+            }
+            table.value.map("m_MainAsset")?.let { main ->
+                main["preloadIndex"] = 0L
+                main["preloadSize"] = 0L
+                main.map("asset")?.let { it["m_FileID"] = 0L; it["m_PathID"] = 0L }
+            }
+            preload.clear()
+            preload.addAll(listed)
+            holder.data = TypeTreeValues.write(tree, table.value, sf.bigEndian, holder.data.size)
+            sf.objects.retainAll { it.pathId in ids || it.classId == ClassId.ASSET_BUNDLE }
+            if (sf.objects.any { StreamRefs.mayHaveStreams(it.classId) && sf.typeOf(it)?.typeTree == null }) throw UnityFormatException("Missing type tree")
+            cut = true
+        }
 
         private fun current(id: Long): TextureData? {
             val override = overrides[id] ?: return Textures.extract(sf, id, baseResources)
@@ -609,7 +704,7 @@ object BundleMerger {
          */
         fun finish(): Map<String, ByteArray> {
             val streamObjects = sf.objects.filter { StreamRefs.mayHaveStreams(it.classId) }
-            val needsWork = overrides.values.any { it.streams != null } || streamObjects.any { it.pathId in overrides }
+            val needsWork = cut || overrides.values.any { it.streams != null } || streamObjects.any { it.pathId in overrides }
             if (!needsWork) {
                 for ((pid, override) in overrides) encodeOverride(pid, override)
                 return emptyMap()
@@ -835,7 +930,7 @@ object BundleMerger {
         }
 
         /** Adds container entries for new objects and refreshes preload slices of changed ones. */
-        fun mergeAssetBundle(changed: Set<Long>, layerWarnings: MutableList<String>, addedMasks: Set<Long>) {
+        fun mergeAssetBundle(changed: Set<Long>, layerWarnings: MutableList<String>, added: Set<Long>) {
             val modAbObj = mod.objects.firstOrNull { it.classId == ClassId.ASSET_BUNDLE } ?: return
             val baseAbObj = target.sf.objects.firstOrNull { it.classId == ClassId.ASSET_BUNDLE } ?: return
             val modTree = mod.typeOf(modAbObj)?.typeTree
@@ -862,9 +957,9 @@ object BundleMerger {
             for (entry in modInfo.containers) {
                 if (entry.fileId != 0) continue
                 val extendOnly = partial || entry.pathId !in changed
-                if (extendOnly && addedMasks.isEmpty()) continue
+                if (extendOnly && added.isEmpty()) continue
                 var slice = modInfo.preloadOf(entry).map { (f, p) -> mapFile(f) to p }
-                if (extendOnly && slice.none { (f, p) -> f == 0 && p in addedMasks }) continue
+                if (extendOnly && slice.none { (f, p) -> f == 0 && p in added }) continue
                 @Suppress("UNCHECKED_CAST")
                 val existing = containers.firstOrNull { item ->
                     val pair = item as? Map<String, Any?> ?: return@firstOrNull false
@@ -874,7 +969,7 @@ object BundleMerger {
                     val second = existing.map("second") ?: continue
                     val current = preloadSlice((second["preloadIndex"] as Number).toInt(), (second["preloadSize"] as Number).toInt())
                     // Never replace a partial merge's container or pull in unrelated dependencies.
-                    if (extendOnly) slice = current + slice.filter { (f, p) -> f == 0 && p in addedMasks && (f to p) !in current }
+                    if (extendOnly) slice = current + slice.filter { (f, p) -> f == 0 && p in added && (f to p) !in current }
                     if (current.toSet() == slice.toSet() || slice.isEmpty()) continue
                     second["preloadIndex"] = preload.size.toLong()
                     second["preloadSize"] = slice.size.toLong()
