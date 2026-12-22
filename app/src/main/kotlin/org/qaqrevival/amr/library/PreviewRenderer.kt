@@ -112,8 +112,11 @@ object PreviewRenderer {
      */
     fun decodeRaw(texture: TextureData, maxSide: Int): Pixels? {
         if (texture.width !in 1..8192 || texture.height !in 1..8192 ||
-            texture.width.toLong() * texture.height > org.qaqrevival.amr.unity.assets.TextureQuality.MAX_PIXELS) return null
-        Textures.decodeSoftware(texture)?.let { return shrink(Pixels(texture.width, texture.height, it), maxSide) }
+            texture.width.toLong() * texture.height > 32_000_000) return null
+        if (texture.width.toLong() * texture.height > org.qaqrevival.amr.unity.assets.TextureQuality.MAX_PIXELS) {
+            if (maxSide > 1536) return null
+            // Only the GPU path keeps the CPU allocation bounded for large pages.
+        } else Textures.decodeSoftware(texture)?.let { return shrink(Pixels(texture.width, texture.height, it), maxSide) }
         val internal = glFormat(texture.format) ?: return null
         val size = Textures.compressedSize(texture.format, texture.width, texture.height) ?: return null
         if (texture.data.size < size) return null

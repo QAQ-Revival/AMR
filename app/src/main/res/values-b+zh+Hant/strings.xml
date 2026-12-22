@@ -325,6 +325,13 @@
     <string name="upgrade_unfinished">MOD 庫還沒有整理完</string>
     <string name="upgrade_stopped">MOD 庫還沒有整理完：%1$s</string>
     <string name="upgrade_space">整理需要 %1$s 可用空間，目前剩餘 %2$s。清出空間後重試，已整理的部分會保留。</string>
+    <string name="similar_import">發現相似版本</string>
+    <string name="import_existing">已有</string>
+    <string name="import_incoming">本次匯入</string>
+    <string name="import_match_hint">保留會新增一個版本，不會取代已有版本。返回將略過本項。</string>
+    <string name="import_skip_one">略過本項</string>
+    <string name="import_keep_one">保留新版本</string>
+    <string name="import_declined">已略過 %1$s · %2$s</string>
     <string name="held_title">已略過遊戲原檔</string>
     <string name="held_no">不匯入</string>
     <string name="held_yes">仍然匯入</string>

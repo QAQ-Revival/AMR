@@ -326,6 +326,13 @@
     <string name="upgrade_unfinished">The mod library is not converted yet</string>
     <string name="upgrade_stopped">The mod library is not converted yet: %1$s</string>
     <string name="upgrade_space">Converting needs %1$s of free space and %2$s is left. Make room and try again; what is done is kept.</string>
+    <string name="similar_import">Similar version found</string>
+    <string name="import_existing">Existing</string>
+    <string name="import_incoming">Incoming</string>
+    <string name="import_match_hint">Keep adds a separate version. Back skips just this one.</string>
+    <string name="import_skip_one">Skip this one</string>
+    <string name="import_keep_one">Keep new version</string>
+    <string name="import_declined">Skipped %1$s · %2$s</string>
     <string name="held_title">Skipped the game\'s own files</string>
     <string name="held_no">Leave out</string>
     <string name="held_yes">Import anyway</string>

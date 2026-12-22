@@ -230,8 +230,11 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onConfirm = { amr.confirmImport(it) },
     )
 
+    held?.takeIf { it.comparison != null }?.let { question ->
+        androidx.compose.runtime.key(question.sessionId) { ImportComparison(question) }
+    }
     ProgressDialog(
-        show = detailed && !chrome.progressHidden,
+        show = detailed && !chrome.progressHidden && held == null,
         progress = rememberLast(progress?.takeIf { it.detailed }),
         onHide = { chrome.progressHidden = true },
     )
@@ -244,7 +247,7 @@ fun GlobalOverlays(bottomBar: Dp?) {
         password == null && importRequest == null && found.isNullOrEmpty()
     val shownHeld = rememberLast(held)
     QuestionDialog(
-        show = asking && held != null,
+        show = asking && held != null && shownHeld?.comparison == null,
         title = stringResource(R.string.held_title),
         summary = shownHeld?.let { pluralStringResource(R.plurals.held_summary, it.files.size, it.files.size) }.orEmpty(),
         lines = shownHeld?.files.orEmpty(),

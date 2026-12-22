@@ -102,22 +102,88 @@ private fun frame(
     val sizeB = "${right.w}×${right.h}"
     val a = left.image(media)
     val b = if (left === right) a else right.image(media)
-    val spine = entry.spine
+    val spine = entry.spine ?: entry.originalSpine?.takeIf { entry.layoutChanged && it.pages.size == 1 }
     val skipped = hd && review.other == null && pair.factor == 0
     if (pose && spine != null) {
-        fun snapshot(image: ImageBitmap): ImageBitmap? {
-            val data = ViewerDecode.spine(review.source, spine, media, enhance = false, singlePage = image)
+        fun snapshot(image: ImageBitmap, other: Boolean = false): ImageBitmap? {
+            val owner = if (other) review.other ?: review.source else review.source
+            val rig = if (other) entry.incomingSpine ?: spine else spine
+            val data = ViewerDecode.spine(owner, rig, media, enhance = false, singlePage = image)
             return SpineSnapshot.render(data, media, 1536)
         }
         val first = runCatching { snapshot(a) }.getOrNull()
         check()
-        val second = runCatching { snapshot(b) }.getOrNull()
+        val second = runCatching { snapshot(b, true) }.getOrNull()
         if (first != null && second != null) {
             val mask = DifferenceMask.between(first.surface(), second.surface(), check)
             return Frame(first, second, mask, stats, sizeA, sizeB, skipped, true)
         }
     }
     return Frame(a, b, DifferenceMask.between(left, right, check), stats, sizeA, sizeB, skipped, false)
+}
+
+@Composable
+internal fun ImportComparison(offer: org.qaqrevival.amr.work.HeldImport) {
+    val amr = LocalAmr.current
+    val review = offer.comparison ?: return
+    val scheme = MiuixTheme.colorScheme
+    fun decide(keep: Boolean) { offer.decision.complete(keep) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { decide(false) },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        Column(Modifier.fillMaxSize().background(scheme.surface).systemBarsPadding().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.similar_import), style = MiuixTheme.textStyles.headline2)
+            Text(offer.files.last(), style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            var index by remember { mutableIntStateOf(0) }
+            var stack by remember { mutableStateOf(true) }
+            var highlight by remember { mutableStateOf(false) }
+            var blend by remember { mutableFloatStateOf(.5f) }
+            if (review.options.size > 1) {
+                ChoiceStrip(review.options.map { it.name }, index) { index = it }
+            }
+            val loaded by produceState<Result<Frame>?>(null, index) {
+                value = null
+                value = loadComparison { frame(review, index, amr.media, hd = false, pose = true) { ensureActive() } }
+            }
+            val shown = loaded?.getOrNull()
+            if (shown == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Footnote(stringResource(if (loaded == null) R.string.compare_reading else R.string.compare_unknown))
+                }
+            } else {
+                val zoom = remember(shown) { ZoomState() }
+                val area = Modifier.fillMaxWidth().weight(1f)
+                val first = "A · " + stringResource(R.string.import_existing) + " · " + offer.files[0] + "  " + shown.sizeA
+                val last = "B · " + stringResource(R.string.import_incoming) + " · " + offer.files[1] + "  " + shown.sizeB
+                val overlay by produceState<ImageBitmap?>(null, shown, highlight) {
+                    value = null
+                    val mask = shown.mask
+                    if (highlight && mask != null) value = loadComparison {
+                        amr.media.image(Pixels(mask.w, mask.h, mask.overlay(0)))
+                    }.getOrNull()
+                }
+                if (stack) {
+                    ComparePane(first, shown.a, null, overlay, 0f, zoom, area)
+                    ComparePane(last, shown.b, null, overlay, 0f, zoom, area)
+                } else {
+                    ComparePane("$first\n$last", shown.a, shown.b, overlay, blend, zoom, area)
+                    ScrubBar(blend, { blend = it }, Modifier.fillMaxWidth())
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    InlineAction(stringResource(if (stack) R.string.compare_overlay else R.string.compare_stack), { stack = !stack })
+                    InlineAction(stringResource(R.string.compare_highlight), { highlight = !highlight },
+                        enabled = (shown.mask?.peak ?: 0) > 0, tone = if (highlight) ActionTone.Primary else ActionTone.Neutral)
+                }
+            }
+            Footnote(stringResource(R.string.import_match_hint))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                InlineAction(stringResource(R.string.import_skip_one), { decide(false) })
+                InlineAction(stringResource(R.string.import_keep_one), { decide(true) }, tone = ActionTone.Primary)
+            }
+        }
+    }
 }
 
 @Composable

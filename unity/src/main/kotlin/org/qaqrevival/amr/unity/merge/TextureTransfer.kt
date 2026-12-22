@@ -24,7 +24,7 @@ internal fun Int.isDesktopBlock() = this == 10 || this == 12 || this in 24..29
 /** A transferable page, including its explicit red-channel coverage texture if any. */
 internal class Page(
     val pair: TexturePair, val spine: SpineEntry?, val fixed: Boolean, val primary: Boolean,
-    private val atlas: Lazy<SpineAtlas?>? = null, private val pageIndex: Int = 0,
+    internal val atlas: Lazy<SpineAtlas?>? = null, private val pageIndex: Int = 0,
 ) {
     val id = pair.color.pathId
     val mask = pair.alpha?.pathId

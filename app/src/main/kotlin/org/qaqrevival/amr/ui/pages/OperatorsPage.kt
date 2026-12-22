@@ -29,6 +29,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withPermit
+import org.qaqrevival.amr.library.LibraryMod
+import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.library.partSlots
+import org.qaqrevival.amr.viewer.ViewerTarget
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +79,33 @@ import top.yukonga.miuix.kmp.icon.symbol.Contacts
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
+
+// Read originals only for visible cards, after a fast scroll settles.
+// The detail page uses the same game part cache and the same slot union.
+private val countReads = kotlinx.coroutines.sync.Semaphore(2)
+
+@Composable
+private fun operatorCounts(op: Operator, offers: List<LibraryMod>): Pair<Int,Int> {
+    val amr = LocalAmr.current
+    val access by amr.access.collectAsState()
+    val status by amr.game.collectAsState()
+    val originals by produceState(emptyList<PartRef>(), op.id, access, status.versionId) {
+        delay(250)
+        countReads.withPermit {
+            value = try {
+                amr.gameParts(ViewerTarget.game(op.id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+    return remember(offers, originals) {
+        val slots = partSlots(offers, originals)
+        slots.count { it.chosen != null } to slots.size
+    }
+}
 
 private enum class OperatorFilter(@StringRes val label: Int) {
     WITH_MODS(R.string.filter_with_mods),
@@ -134,7 +169,8 @@ fun OperatorsPage(switch: PageSwitch? = null) {
                 .sortedByDescending { byOperator[it.id]?.size ?: 0 }
             if (found.isEmpty()) item("empty") { EmptyState(title = stringResource(R.string.operators_empty), icon = MiuixIcons.Symbol.Contacts) }
             items(found, key = { it.id }) { op ->
-                OperatorRow(op, byOperator[op.id]?.size ?: 0, settings.onlineImages) { navigator.push(Route.Operator(op.id)) }
+                val (used,total) = operatorCounts(op, byOperator[op.id].orEmpty())
+                OperatorRow(op, used, total, settings.onlineImages) { navigator.push(Route.Operator(op.id)) }
             }
         },
         pinned = {
@@ -178,7 +214,8 @@ fun OperatorsPage(switch: PageSwitch? = null) {
             }
             items(visible, key = { it.id }) { op ->
                 val list = byOperator[op.id].orEmpty()
-                OperatorTile(op, list.size, list.count { it.inUse }, op.id in settings.favoriteCharacters, settings.onlineImages) {
+                val (used,total) = operatorCounts(op, list)
+                OperatorTile(op, total, used, op.id in settings.favoriteCharacters, settings.onlineImages) {
                     navigator.push(Route.Operator(op.id))
                 }
             }
@@ -188,7 +225,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
 
 /** An operator in the search results. */
 @Composable
-private fun OperatorRow(op: Operator, mods: Int, online: Boolean, onClick: () -> Unit) {
+private fun OperatorRow(op: Operator, used: Int, total: Int, online: Boolean, onClick: () -> Unit) {
     Card(
         modifier = Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
         pressFeedbackType = PressFeedbackType.Sink,
@@ -207,7 +244,7 @@ private fun OperatorRow(op: Operator, mods: Int, online: Boolean, onClick: () ->
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (mods > 0) Tag(pluralStringResource(R.plurals.operator_mods, mods, mods))
+            if (total > 0) Tag("$used/$total")
         }
     }
 }
@@ -241,7 +278,7 @@ private fun OperatorTile(op: Operator, total: Int, used: Int, favorite: Boolean,
                         .background(if (used > 0) AmrColors.Success else scheme.onSurfaceContainerHigh)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
-                    Text(if (used > 0) "$used/$total" else "$total", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                    Text("$used/$total", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
                 }
             }
             if (favorite) {

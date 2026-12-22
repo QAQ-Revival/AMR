@@ -19,8 +19,13 @@ data class OperationResult(
 data class LockedArchive(val id: Int, val name: String, val wrong: Boolean = false)
 data class PasswordRequest(val sessionId: String, val archives: List<LockedArchive>, val imported: Int)
 
-/** Files of an import that are the game's own and were held back, until the user says whether to import them anyway. */
-data class HeldImport(val sessionId: String, val files: List<String>)
+/** One incoming part. Only its two current previews stay in memory. */
+data class HeldImport(
+    val sessionId: String, val files: List<String>,
+    val comparison: org.qaqrevival.amr.unity.merge.TextureReview? = null,
+) {
+    internal val decision = kotlinx.coroutines.CompletableDeferred<Boolean>()
+}
 
 /** Versions an import brought that are not in use yet, until the user says whether to use them all. */
 data class UsableImport(val ids: List<String>)

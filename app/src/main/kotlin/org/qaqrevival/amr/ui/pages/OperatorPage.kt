@@ -98,7 +98,10 @@ fun OperatorPage(id: String) {
     ) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (operator != null) {
-                item("header") { OperatorHeader(operator, own.size, hidden, settings.onlineImages) }
+                item("header") {
+                    val slots = parts.sections.flatMap { it.slots }
+                    OperatorHeader(operator, slots.count { it.chosen != null }, slots.size, hidden, settings.onlineImages)
+                }
             }
             item("game-files") {
                 Section {
@@ -143,7 +146,7 @@ internal fun LazyListScope.unmatchedVersions(mods: List<LibraryMod>) {
 }
 
 @Composable
-private fun OperatorHeader(operator: Operator, mods: Int, hidden: Boolean, online: Boolean) {
+private fun OperatorHeader(operator: Operator, used: Int, total: Int, hidden: Boolean, online: Boolean) {
     Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
         Row(Modifier.padding(AmrDimens.Card), verticalAlignment = Alignment.CenterVertically) {
             OperatorAvatar(operator.id, operator.name, 64.dp, online)
@@ -161,7 +164,7 @@ private fun OperatorHeader(operator: Operator, mods: Int, hidden: Boolean, onlin
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (operator.rarity > 0) Tag("★".repeat(operator.rarity.coerceAtMost(6)), color = AmrColors.rarity(operator.rarity))
                     Tag(stringResource(professionLabel(operator.profession)))
-                    Tag(pluralStringResource(R.plurals.operator_mods, mods, mods))
+                    Tag("$used/$total")
                     if (hidden) Tag(stringResource(R.string.filter_hidden), color = AmrColors.Warning)
                 }
             }

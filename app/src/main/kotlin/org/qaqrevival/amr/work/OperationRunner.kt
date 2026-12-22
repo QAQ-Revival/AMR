@@ -459,37 +459,20 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         }
     }
 
-    /** Imports the files a finished import held back as the game's own, or lets them go. */
     fun answerHeld(import: Boolean) {
-        val held = _held.value ?: return
-        _held.value = null
-        if (!import) {
-            scope.launch(Dispatchers.IO) {
-                graph.log.info("Skipped originals · ${held.files.size}\n${held.files.joinToString("\n")}", "Import")
-                graph.importer.discard(held.sessionId)
-            }
-            return
-        }
-        scope.launch {
-            val title = t(R.string.op_import)
-            runCatching {
-                exclusive(title, detailed = true) { progress ->
-                    val game = runCatching { graph.games.session(askPermission = false) }.getOrNull()
-                    graph.importer.importHeld(held.sessionId, game, progress)
-                }
-            }.onSuccess { outcome ->
-                val message = buildList {
-                    if (outcome.imported.isNotEmpty()) add(q(R.plurals.import_imported, outcome.imported.size))
-                    if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
-                }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
-                emit(OperationResult(title, message, outcome.failures.isEmpty(), outcome.failures))
-            }.onFailure { failure(title, it) }
+        _held.value?.decision?.complete(import)
+    }
+
+    private suspend fun review(offer: HeldImport): Boolean {
+        _held.value = offer
+        return try {
+            offer.decision.await()
+        } finally {
+            _held.value = null
         }
     }
 
     private fun runImport(items: List<ImportItem>, session: String?, answers: Map<Int, String>?) {
-        // A new import answers an unanswered question about the last one: those files are let go.
-        if (session == null) _held.value?.let { answerHeld(import = false) }
         scope.launch {
             val title = t(R.string.op_import)
             runCatching {
@@ -497,7 +480,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     val needsRemote = items.any { it.source is ImportSource.Remote }
                     val game = if (answers != null && answers.isEmpty()) null else runCatching { graph.games.session(askPermission = needsRemote) }.getOrNull()
                     val remote = game?.fs ?: if (needsRemote) graph.games.remote() else null
-                    graph.importer.import(items, remote, game, answers, session, progress)
+                    graph.importer.import(items, remote, game, answers, session, progress, ::review)
                 }
             }.onSuccess { outcome ->
                 if (outcome.locked.isNotEmpty() && outcome.sessionId != null) {
@@ -511,10 +494,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                     if (outcome.skipped.isNotEmpty()) add(t(R.string.import_skipped_passwords, outcome.skipped.size))
                     if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
                 }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
-                // Holding back the game's own files is no failure; the question about them follows.
-                val fine = outcome.imported.isNotEmpty() || (outcome.failures.isEmpty() && (outcome.identical.isNotEmpty() || outcome.skipped.isNotEmpty()))
+                val fine = outcome.imported.isNotEmpty() || (outcome.failures.isEmpty() && (outcome.identical.isNotEmpty() || outcome.skipped.isNotEmpty() || outcome.duplicates.isNotEmpty()))
                 emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates + outcome.skipped))
-                if (outcome.identical.isNotEmpty() && outcome.sessionId != null) _held.value = HeldImport(outcome.sessionId, outcome.identical)
                 offer(outcome.usable)
             }.onFailure { failure(title, it) }
         }

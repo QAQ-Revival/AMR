@@ -67,7 +67,7 @@ interface AmrController {
     val password: StateFlow<PasswordRequest?>
     /** What was picked to import, until it is named or the import is called off. */
     val importRequest: StateFlow<ImportRequest?>
-    /** Files the last import held back because they are the game's own, until [answerHeld]. */
+    /** One similar version awaiting a decision during import. */
     val held: StateFlow<HeldImport?>
     /** Versions the last import brought, until the user uses them all or leaves them; asked once. */
     val usable: StateFlow<UsableImport?>

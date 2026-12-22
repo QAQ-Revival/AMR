@@ -10,6 +10,7 @@ import kotlin.math.abs
 class TextureReview(
     val source: BundleContents, val other: BundleContents?, key: String?,
     preferred: Set<Long> = emptySet(), private val original: BundleContents? = null,
+    private val previewPage: ((org.qaqrevival.amr.unity.assets.TextureData) -> Surface?)? = null,
 ) {
     private val left = Side(source.files.single(), source, key)
     private val right = other?.let { Side(it.files.single(), it, key) }
@@ -19,8 +20,10 @@ class TextureReview(
         val layoutChanged: Boolean,
     ) {
         val role get() = first.spine?.role
+        val originalSpine get() = first.spine
+        val incomingSpine get() = second?.spine
     }
-    class Pairing(val before: Surface, val after: Surface, val factor: Int)
+    class Pairing(val before: Surface, val after: Surface, val factor: Int, val sampled: Boolean = false)
 
     val options: List<Option> = buildList {
         if (right != null && (left.pages.name.isBlank() || left.pages.name != right.pages.name)) return@buildList
@@ -43,13 +46,58 @@ class TextureReview(
         option.first.ids.any { it in preferred } || option.second?.ids?.any { it in preferred } == true
     }.thenBy { it.first.spine?.role?.ordinal ?: -1 }.thenBy { it.name })
 
+    /** A primary match with different companions is offered, never discarded.
+     * A changed rig or a different battle view remains a separate version. */
+    fun importMatch(codec: TextureCodec, edits: Set<Long>?, peerEdits: Set<Long>?, check: () -> Unit): ImportMatch {
+        val peer = right ?: return ImportMatch.DISTINCT
+        if (options.isEmpty() || left.colors.keys != peer.colors.keys || options.size != left.colors.size) return ImportMatch.DISTINCT
+        val textureIds = left.colors.values.flatMap { it.ids }.toSet()
+        var exact = !left.incomplete() && !peer.incomplete() && edits != null && peerEdits != null && edits == peerEdits && textureIds.containsAll(edits)
+        var primary = false
+        for ((index, option) in options.withIndex()) {
+            check()
+            val pair = load(index, codec, check) ?: return ImportMatch.DISTINCT
+            val match = if (option.layoutChanged && VisualMatch.repacked(pair.before, pair.after,
+                    option.first.atlas?.value, option.second?.atlas?.value)) ImportMatch.SIMILAR
+                else VisualMatch.compare(pair.before, pair.after, check)
+            if (match != ImportMatch.EXACT || option.layoutChanged || pair.sampled) exact = false
+            val main = option.first.primary && option.role != org.qaqrevival.amr.unity.assets.SpineRole.PORTRAIT
+            if (main) {
+                primary = true
+                if (match == ImportMatch.DISTINCT) return ImportMatch.DISTINCT
+            }
+        }
+        return when {
+            exact -> ImportMatch.EXACT
+            primary -> ImportMatch.SIMILAR
+            else -> ImportMatch.DISTINCT
+        }
+    }
+
+    /** A bounded preview can invite a decision on a very large compressed
+     * page. It must never be used as proof of equality. */
+    private fun sampled(option: Option, peer: Side): Pairing? {
+        val preview = previewPage ?: return null
+        fun decode(page: Page, side: Side): Surface? {
+            val colour = side.pages.read(page.id) ?: return null
+            val sample = preview(colour) ?: return null
+            if (page.mask != null) {
+                val alpha = preview(side.pages.read(page.mask) ?: return null) ?: return null
+                org.qaqrevival.amr.unity.assets.Textures.applyAlphaInPlace(sample.data, alpha.data, sample.w, sample.h, alpha.w, alpha.h)
+            }
+            val pma = page.pair.premultiplied && org.qaqrevival.amr.unity.assets.TextureQuality.looksPremultiplied(sample.data)
+            return Surface(sample.w, sample.h, sample.data, pma)
+        }
+        return Pairing(decode(option.first, left) ?: return null, decode(option.second ?: return null, peer) ?: return null, 0, sampled = true)
+    }
+
     fun load(index: Int, codec: TextureCodec, check: () -> Unit = {}): Pairing? {
         val item = options.getOrNull(index) ?: return null
         val page = item.first
         fun cost(s: Side, p: Page) = p.ids.maxOf { id -> s.dimensions(id).let { it.first.toLong() * it.second } }
         val cells = maxOf(cost(left, page), if (right == null) 0L else cost(right, item.second!!))
         val heap = Runtime.getRuntime()
-        if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return null
+        if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return right?.let { sampled(item, it) }
         check()
         val a = page.pixels(left.pages::read, codec) ?: return null
         check()
