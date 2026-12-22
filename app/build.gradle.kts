@@ -28,7 +28,7 @@ val localProperties = Properties().apply {
 
 fun secret(name: String): String? = System.getenv(name) ?: localProperties.getProperty(name)
 
-val androidNdkVersion = "30.0.15729638"
+val androidNdkVersion = providers.gradleProperty("amrNdkVersion").getOrElse("30.0.15729638")
 
 @Suppress("UnstableApiUsage")
 android {
@@ -46,7 +46,7 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 37
         versionCode = gitCommitCount
-        versionName = "1.0.3"
+        versionName = "1.1.0"
         buildConfigField("String", "SOURCE_COMMIT", "\"$gitShortHash\"")
         buildConfigField("String", "REPOSITORY", "\"QAQ-Revival/AMR\"")
     }

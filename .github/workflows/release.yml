@@ -18,8 +18,11 @@ concurrency:
 jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
+    env:
+      # Use the stable NDK already on this image for both AGP and Rust.
+      ORG_GRADLE_PROJECT_amrNdkVersion: "30.0.16248370"
     permissions:
       contents: write
     steps:
@@ -67,7 +70,7 @@ jobs:
       - name: Prepare the ARM64 native build
         run: |
           rustup target add aarch64-linux-android
-          sdkmanager "ndk;30.0.15729638"
+          test -x "$ANDROID_HOME/ndk/$ORG_GRADLE_PROJECT_amrNdkVersion/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 
       - name: Restore the release signing key
         env:
