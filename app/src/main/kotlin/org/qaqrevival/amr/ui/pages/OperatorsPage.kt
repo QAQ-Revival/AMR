@@ -29,12 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.withPermit
 import org.qaqrevival.amr.library.LibraryMod
-import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.partSlots
 import org.qaqrevival.amr.viewer.ViewerTarget
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,30 +75,13 @@ import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
-// Read originals only for visible cards, after a fast scroll settles.
-// The detail page uses the same game part cache and the same slot union.
-private val countReads = kotlinx.coroutines.sync.Semaphore(2)
-
+// Do not turn a missing catalog into a denominator counting only modded slots.
 @Composable
-private fun operatorCounts(op: Operator, offers: List<LibraryMod>): Pair<Int,Int> {
-    val amr = LocalAmr.current
-    val access by amr.access.collectAsState()
-    val status by amr.game.collectAsState()
-    val originals by produceState(emptyList<PartRef>(), op.id, access, status.versionId) {
-        delay(250)
-        countReads.withPermit {
-            value = try {
-                amr.gameParts(ViewerTarget.game(op.id))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
-    }
+private fun operatorCounts(op: Operator, offers: List<LibraryMod>): Pair<Int, Int?> {
+    val originals = rememberGameParts(ViewerTarget.game(op.id))
     return remember(offers, originals) {
-        val slots = partSlots(offers, originals)
-        slots.count { it.chosen != null } to slots.size
+        val slots = partSlots(offers, originals.orEmpty())
+        slots.count { it.chosen != null } to originals?.let { slots.size }
     }
 }
 
@@ -225,7 +203,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
 
 /** An operator in the search results. */
 @Composable
-private fun OperatorRow(op: Operator, used: Int, total: Int, online: Boolean, onClick: () -> Unit) {
+private fun OperatorRow(op: Operator, used: Int, total: Int?, online: Boolean, onClick: () -> Unit) {
     Card(
         modifier = Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(),
         pressFeedbackType = PressFeedbackType.Sink,
@@ -244,13 +222,13 @@ private fun OperatorRow(op: Operator, used: Int, total: Int, online: Boolean, on
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (total > 0) Tag("$used/$total")
+            if (total != null && total > 0) Tag("$used/$total")
         }
     }
 }
 
 @Composable
-private fun OperatorTile(op: Operator, total: Int, used: Int, favorite: Boolean, online: Boolean, onClick: () -> Unit) {
+private fun OperatorTile(op: Operator, total: Int?, used: Int, favorite: Boolean, online: Boolean, onClick: () -> Unit) {
     val scheme = MiuixTheme.colorScheme
     val size = 72.dp
     Box(contentAlignment = Alignment.TopCenter) {
@@ -268,7 +246,7 @@ private fun OperatorTile(op: Operator, total: Int, used: Int, favorite: Boolean,
         }
         // Badges hang over the portrait's corners, outside the clipped press area.
         Box(Modifier.padding(top = 6.dp).size(size)) {
-            if (total > 0) {
+            if (total != null && total > 0) {
                 Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
                         .clip(CircleShape)

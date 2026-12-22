@@ -379,10 +379,22 @@ class GraphController(private val graph: AppGraph) : AmrController {
         }
     }
 
+    private fun partKey(session: org.qaqrevival.amr.engine.GameSession, target: String) =
+        "${session.server.packageName}|${session.index.versionId}|${session.index.manifestName}|$target"
+
+    override fun cachedGameParts(target: String): List<PartRef>? {
+        val session = graph.games.sessions.value ?: return null
+        val status = game.value
+        if (status.server != session.server || status.versionId != session.index.versionId) return null
+        return gamePartLists[partKey(session, target)]
+    }
+
     override suspend fun gameParts(target: String): List<PartRef> {
-        // Never asks for access: the list shows what mods offer until the game can be read.
-        val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return emptyList()
-        val cacheKey = "${session.server.packageName}|${session.index.versionId}|$target"
+        // Never ask for access when listing the operator cards.
+        val status = game.value
+        val session = graph.games.sessions.value?.takeIf { it.server == status.server && it.index.versionId == status.versionId }
+            ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return emptyList()
+        val cacheKey = partKey(session, target)
         gamePartLists[cacheKey]?.let { return it }
         if (target.startsWith(ViewerTarget.STORY)) {
             return runCatching { storyParts(session, target.removePrefix(ViewerTarget.STORY)) }.getOrNull()?.also { gamePartLists[cacheKey] = it }.orEmpty()

@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import org.qaqrevival.amr.core.ArtworkQuality
 import org.qaqrevival.amr.core.QualityScope
-import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.Route
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -245,6 +244,7 @@ private val natural = Regex("""\d+""")
 @Composable
 internal fun TextureQualityAction(
     logical: String, part: String? = null, source: String = ViewerTarget.bundle(logical), active: Boolean = true,
+    showCompare: Boolean = true,
 ) {
     if (!ArtworkQuality.supportsMod(logical)) return
     val amr = LocalAmr.current
@@ -271,10 +271,10 @@ internal fun TextureQualityAction(
                 Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            InlineAction(stringResource(R.string.quality_compare), {
+            if (showCompare) CompareAction(hd = true, enabled = busy == null) {
                 val target = if (active && record != null) ViewerTarget.bundle(logical) else source
                 navigator.push(Route.Compare(logical, part, target, active = active))
-            }, enabled = busy == null)
+            }
             if (active) Switch(checked = policy.active(scope), enabled = busy == null && parent,
                 onCheckedChange = { amr.setTextureQuality(scope, it) })
         }

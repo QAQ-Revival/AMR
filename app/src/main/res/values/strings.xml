@@ -168,7 +168,7 @@
     <string name="group_count">%1$s (%2$d)</string>
     <string name="operator_mods_empty">No mods</string>
     <string name="operator_mods_empty_hint">Mods are placed here by the operator code names inside their bundles</string>
-    <string name="mods_subtitle">%1$d versions · %2$d in use</string>
+    <string name="mods_subtitle">%1$d MODs · %2$d in use</string>
     <string name="mods_search_hint">Name, author or operator</string>
     <string name="mods_empty">No mods yet</string>
     <string name="mods_empty_filtered">No matching mods</string>
@@ -432,16 +432,16 @@
     <string name="scan_folders_hint">Scan looks in these folders of internal storage, three levels deep, for zip, 7z, rar and .ab files.</string>
     <string name="scan_folders_empty">No folder to scan</string>
     <plurals name="upgrade_done">
-        <item quantity="one">Sorted by part: %1$d version</item>
-        <item quantity="other">Sorted by part: %1$d versions</item>
+        <item quantity="one">Sorted by part: %1$d MOD</item>
+        <item quantity="other">Sorted by part: %1$d MODs</item>
     </plurals>
     <plurals name="deleted_mods">
-        <item quantity="one">Deleted %1$d version</item>
-        <item quantity="other">Deleted %1$d versions</item>
+        <item quantity="one">Deleted %1$d MOD</item>
+        <item quantity="other">Deleted %1$d MODs</item>
     </plurals>
     <plurals name="home_affected">
-        <item quantity="one">%1$d version in use needs to be applied again</item>
-        <item quantity="other">%1$d versions in use need to be applied again</item>
+        <item quantity="one">%1$d MOD in use needs to be applied again</item>
+        <item quantity="other">%1$d MODs in use need to be applied again</item>
     </plurals>
     <plurals name="home_overwritten">
         <item quantity="one">%1$d replaced file was reverted by the game</item>
@@ -456,16 +456,16 @@
         <item quantity="other">%1$d files are byte for byte what the game already has, so importing them would change nothing. Import them anyway?</item>
     </plurals>
     <plurals name="usable_summary">
-        <item quantity="one">%1$d version was imported. Use it now? It takes the place of what its part has.</item>
-        <item quantity="other">%1$d versions were imported. Use them all? They take the place of what those parts have now.</item>
+        <item quantity="one">%1$d MOD was imported. Use it now? It takes the place of what its part has.</item>
+        <item quantity="other">%1$d MODs were imported. Use them all? They take the place of what those parts have now.</item>
     </plurals>
     <plurals name="absent_summary">
-        <item quantity="one">%1$d version in use is for a file the game in its current version no longer has, so it cannot take effect. Delete it?</item>
-        <item quantity="other">%1$d versions in use are for files the game in its current version no longer has, so they cannot take effect. Delete them?</item>
+        <item quantity="one">%1$d MOD in use is for a file the game in its current version no longer has, so it cannot take effect. Delete it?</item>
+        <item quantity="other">%1$d MODs in use are for files the game in its current version no longer has, so they cannot take effect. Delete them?</item>
     </plurals>
     <plurals name="redundant_summary">
-        <item quantity="one">%1$d version in use is the same as the game\'s own file. Keeping it has no effect. Delete it?</item>
-        <item quantity="other">%1$d versions in use are the same as the game\'s own files. Keeping them has no effect. Delete them?</item>
+        <item quantity="one">%1$d MOD in use is the same as the game\'s own file. Keeping it has no effect. Delete it?</item>
+        <item quantity="other">%1$d MODs in use are the same as the game\'s own files. Keeping them has no effect. Delete them?</item>
     </plurals>
     <plurals name="import_duplicates">
         <item quantity="one">%1$d already imported</item>
@@ -476,16 +476,16 @@
         <item quantity="other">%1$d failed</item>
     </plurals>
     <plurals name="import_imported">
-        <item quantity="one">Imported %1$d version</item>
-        <item quantity="other">Imported %1$d versions</item>
+        <item quantity="one">Imported %1$d MOD</item>
+        <item quantity="other">Imported %1$d MODs</item>
     </plurals>
     <plurals name="interval_hours">
         <item quantity="one">Every hour</item>
         <item quantity="other">Every %1$d hours</item>
     </plurals>
     <plurals name="mods_delete_title">
-        <item quantity="one">Delete %1$d version?</item>
-        <item quantity="other">Delete %1$d versions?</item>
+        <item quantity="one">Delete %1$d MOD?</item>
+        <item quantity="other">Delete %1$d MODs?</item>
     </plurals>
     <plurals name="scan_found">
         <item quantity="one">Found %1$d file</item>
@@ -520,8 +520,8 @@
         <item quantity="other">Resources %1$s, %2$d files applied again</item>
     </plurals>
     <plurals name="operator_mods">
-        <item quantity="one">%1$d version</item>
-        <item quantity="other">%1$d versions</item>
+        <item quantity="one">%1$d MOD</item>
+        <item quantity="other">%1$d MODs</item>
     </plurals>
     <plurals name="mods_selected">
         <item quantity="one">%1$d selected</item>
@@ -654,7 +654,7 @@
     <string name="tab_categories">Categories</string>
     <string name="category_operators">Operators</string>
     <string name="category_story">Stories</string>
-    <string name="stories_subtitle">%1$d stories · %2$d versions</string>
+    <string name="stories_subtitle">%1$d stories · %2$d MODs</string>
     <string name="stories_all_subtitle">%1$d stories · %2$d with mods</string>
     <string name="stories_search">Search stories, characters, mods or files</string>
     <string name="story_main">Main story</string>
@@ -691,9 +691,9 @@
     <string name="category_audio">Music &amp; sound</string>
     <string name="category_interface">Interface</string>
     <string name="category_other">Other</string>
-    <string name="subjects_subtitle">%1$d files · %2$d versions</string>
+    <string name="subjects_subtitle">%1$d files · %2$d MODs</string>
     <string name="subjects_all_subtitle">%1$d files · %2$d with mods</string>
-    <string name="operators_category_subtitle">%1$d operators · %2$d versions</string>
+    <string name="operators_category_subtitle">%1$d operators · %2$d MODs</string>
     <string name="subjects_search_empty">No matching subjects</string>
     <string name="subjects_search_hint">Search files</string>
     <string name="subjects_empty">No mods of this kind yet</string>

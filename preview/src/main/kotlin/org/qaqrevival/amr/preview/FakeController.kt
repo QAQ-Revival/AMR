@@ -349,8 +349,14 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
         out
     }
 
+    private val partLists = mutableMapOf<String, List<org.qaqrevival.amr.library.PartRef>>()
+    override fun cachedGameParts(target: String) = partLists[target]?.takeIf { gameReadable }
+    override suspend fun gameParts(target: String) = cachedGameParts(target) ?: loadParts(target).also {
+        if (gameReadable) partLists[target] = it
+    }
+
     /** From the sample bundles where there are any, else what the catalog says the operator has. */
-    override suspend fun gameParts(target: String): List<org.qaqrevival.amr.library.PartRef> {
+    private suspend fun loadParts(target: String): List<org.qaqrevival.amr.library.PartRef> {
         if (!gameReadable) return emptyList()
         if (target.startsWith(ViewerTarget.STORY)) {
             // What the catalog says the story shows: its pictures (in their album where it has one) and portraits.

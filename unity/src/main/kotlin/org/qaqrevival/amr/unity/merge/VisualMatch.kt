@@ -43,8 +43,110 @@ internal object VisualMatch {
     }
 
     fun compare(a: Surface, b: Surface, check: () -> Unit = {}): ImportMatch {
+        val result = comparePages(a, b, check)
+        if (result != ImportMatch.DISTINCT || a.w != b.w || a.h != b.h || minOf(a.w,a.h) < 128) return result
+        return if (similarEdges(a,b,check)) ImportMatch.SIMILAR else ImportMatch.DISTINCT
+    }
+
+    // Strokes on re-encoded sprites and split shadow masks can have large
+    // point errors. Require small signed residuals on multiple scales, both
+    // over the common coverage and separately inside the opaque painting.
+    // This path can only request a decision. It cannot skip an import.
+    private fun similarEdges(a: Surface, b: Surface, check: () -> Unit): Boolean {
+        val n = a.w * a.h
+        val large = minOf(a.w,a.h) >= 1024
+        val sizes = intArrayOf(4,8,16,32,64)
+        val peaks = IntArray(5)
+        val inside = IntArray(5)
+        val masks = IntArray(5)
+        val sums = Array(5) { IntArray(((a.w + sizes[it]-1)/sizes[it])*7) }
+        var colour = 0L
+        var alpha = 0L
+        var strong = 0
+        var high = 0
+        var peak = 0
+        var fringe = 0
+        var cut = 0
+        var opaque = 0
+        val row = IntArray(7)
+        fun channel(p: Int, c: Int, pma: Boolean, coverage: Int): Int {
+            if (coverage == 0) return 0
+            val denominator = if (pma) p ushr 24 else 255
+            return ((p ushr (c*8) and 255)*coverage + denominator/2)/denominator
+        }
+        for (y in 0 until a.h) {
+            if (y%32 == 0) check()
+            for (x in 0 until a.w) {
+                val i = y*a.w+x
+                val p = a.data[i]
+                val q = b.data[i]
+                val cover = minOf(p ushr 24,q ushr 24)
+                val da = abs((p ushr 24)-(q ushr 24))
+                alpha += da
+                if (da > 32) fringe++
+                if (da >= 96) cut++
+                if (cover > 210) opaque++
+                var d = 0
+                for (c in 0..2) {
+                    val diff = channel(p,c,a.pma,cover) - channel(q,c,b.pma,cover)
+                    row[c] = diff
+                    row[c+3] = if (cover > 210) diff else 0
+                    d = maxOf(d,abs(diff))
+                }
+                row[6] = da
+                colour += d
+                if (d > 32) strong++
+                if (d >= 96) high++
+                peak = maxOf(peak,d)
+                for (j in sizes.indices) {
+                    val t = sizes[j]
+                    val off = x/t*7
+                    val sum = sums[j]
+                    for (c in 0..6) sum[off+c] += row[c]
+                    if ((x+1)%t != 0 && x+1 != a.w || (y+1)%t != 0 && y+1 != a.h) continue
+                    val area = (x%t+1)*(y%t+1)
+                    for (c in 0..2) {
+                        peaks[j] = maxOf(peaks[j],abs(sum[off+c])/area)
+                        inside[j] = maxOf(inside[j],abs(sum[off+c+3])/area)
+                    }
+                    masks[j] = maxOf(masks[j],sum[off+6]/area)
+                    sum.fill(0,off,off+7)
+                }
+            }
+            if (alpha>n*2.6 || colour>n*4.5 || strong>n*.03 || cut>n*.004) return false
+        }
+        fun fits(values: IntArray, vararg limits: Int) = limits.indices.all { values[it] <= limits[it] }
+        if (colour < n*.25 || alpha < n*.2) return false
+        if (masks[1] <= 20 && alpha < n*2L && colour < n*3L && peak < 100 && strong <= n*.015)
+            return fits(peaks,43,18,11,7)
+        if (!large || fringe < n*.002 || fringe > n*.04 || high > n*.0015 ||
+            masks[3]>90 || masks[4]>55 || opaque < n*.08) return false
+        if (colour <= n*3.2 && peak <= 120) return fits(peaks,54,48,28,15,8) && fits(inside,38,18,10,6,5)
+        if (!fits(peaks,78,46,38,30,20) || !fits(inside,74,42,24,14,8)) return false
+        // A consistent subpixel shift improves one direction and worsens its opposite.
+        fun error(step: Int): Long {
+            var sum = 0L
+            for (y in 1 until a.h-1 step 3) {
+                if (y%32 == 1) check()
+                for (x in 1 until a.w-1 step 3) {
+                    val i = y*a.w+x
+                    val p = a.data[i+step]
+                    val q = b.data[i]
+                    val cover = minOf(p ushr 24,q ushr 24)
+                    var diff = 0
+                    for (c in 0..2) diff = maxOf(diff,abs(channel(p,c,a.pma,cover)-channel(q,c,b.pma,cover)))
+                    sum += diff
+                }
+            }
+            return sum
+        }
+        val baseline = error(0)
+        return intArrayOf(-1,1,-a.w,a.w).any { error(it)<baseline*.96 && error(-it)>baseline*1.3 }
+    }
+
+    private fun comparePages(a: Surface, b: Surface, check: () -> Unit): ImportMatch {
         if (a.w == b.w && a.h == b.h && a.pma == b.pma && a.data.contentEquals(b.data)) return ImportMatch.EXACT
-        if (a.w > b.w) return compare(b, a, check)
+        if (a.w > b.w) return comparePages(b, a, check)
         if (minOf(a.w, a.h) < 4 || a.w * 2 < b.w ||
             abs(a.w.toLong() * b.h - a.h.toLong() * b.w) > b.w) return ImportMatch.DISTINCT
         val resized = a.w != b.w || a.h != b.h

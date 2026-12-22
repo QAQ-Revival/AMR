@@ -12,6 +12,7 @@ class TextureReview(
     preferred: Set<Long> = emptySet(), private val original: BundleContents? = null,
     private val previewPage: ((org.qaqrevival.amr.unity.assets.TextureData) -> Surface?)? = null,
 ) {
+    private val story = key?.substringBefore(':') == BundleParts.STORY
     private val left = Side(source.files.single(), source, key)
     private val right = other?.let { Side(it.files.single(), it, key) }
 
@@ -61,7 +62,7 @@ class TextureReview(
                     option.first.atlas?.value, option.second?.atlas?.value)) ImportMatch.SIMILAR
                 else VisualMatch.compare(pair.before, pair.after, check)
             if (match != ImportMatch.EXACT || option.layoutChanged || pair.sampled) exact = false
-            val main = option.first.primary && option.role != org.qaqrevival.amr.unity.assets.SpineRole.PORTRAIT
+            val main = story || option.first.primary && option.role != org.qaqrevival.amr.unity.assets.SpineRole.PORTRAIT
             if (main) {
                 primary = true
                 if (match == ImportMatch.DISTINCT) return ImportMatch.DISTINCT

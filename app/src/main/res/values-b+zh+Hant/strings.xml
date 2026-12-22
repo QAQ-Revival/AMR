@@ -167,7 +167,7 @@
     <string name="group_count">%1$s（%2$d）</string>
     <string name="operator_mods_empty">暫無 MOD</string>
     <string name="operator_mods_empty_hint">匯入的 MOD 會根據資源包裡的幹員代號自動歸到這裡</string>
-    <string name="mods_subtitle">%1$d 個版本 · %2$d 個使用中</string>
+    <string name="mods_subtitle">%1$d 個 MOD · %2$d 個使用中</string>
     <string name="mods_search_hint">名稱、作者或幹員</string>
     <string name="mods_empty">還沒有 MOD</string>
     <string name="mods_empty_filtered">沒有符合條件的 MOD</string>
@@ -431,10 +431,10 @@
     <string name="scan_folders_hint">「掃描」會在內部儲存空間的這些目錄裡向下尋找三層，尋找 zip、7z、rar 和 .ab 檔案。</string>
     <string name="scan_folders_empty">沒有要掃描的目錄</string>
     <plurals name="upgrade_done">
-        <item quantity="other">已依部位整理，共 %1$d 個版本</item>
+        <item quantity="other">已依部位整理，共 %1$d 個 MOD</item>
     </plurals>
     <plurals name="deleted_mods">
-        <item quantity="other">已刪除 %1$d 個版本</item>
+        <item quantity="other">已刪除 %1$d 個 MOD</item>
     </plurals>
     <plurals name="home_affected">
         <item quantity="other">%1$d 個使用中的版本需要重新套用</item>
@@ -449,7 +449,7 @@
         <item quantity="other">%1$d 個檔案和遊戲裡的原檔完全相同，匯入後不會有任何效果。仍要匯入嗎？</item>
     </plurals>
     <plurals name="usable_summary">
-        <item quantity="other">新匯入了 %1$d 個版本。要全部用上嗎？同一部位現在的版本會被換下。</item>
+        <item quantity="other">新匯入了 %1$d 個 MOD。要全部用上嗎？同一部位現在的版本會被換下。</item>
     </plurals>
     <plurals name="absent_summary">
         <item quantity="other">%1$d 個使用中的版本對應的檔案在目前遊戲版本裡已經不存在，無法生效。要刪除嗎？</item>
@@ -464,13 +464,13 @@
         <item quantity="other">%1$d 個失敗</item>
     </plurals>
     <plurals name="import_imported">
-        <item quantity="other">匯入 %1$d 個版本</item>
+        <item quantity="other">匯入 %1$d 個 MOD</item>
     </plurals>
     <plurals name="interval_hours">
         <item quantity="other">每 %1$d 小時</item>
     </plurals>
     <plurals name="mods_delete_title">
-        <item quantity="other">刪除 %1$d 個版本？</item>
+        <item quantity="other">刪除 %1$d 個 MOD？</item>
     </plurals>
     <plurals name="scan_found">
         <item quantity="other">找到 %1$d 個檔案</item>
@@ -491,13 +491,13 @@
         <item quantity="other">取代 %1$d 個檔案</item>
     </plurals>
     <plurals name="notify_mods_need_repair">
-        <item quantity="other">%1$d 個版本需要恢復（資源版本 %2$s）</item>
+        <item quantity="other">%1$d 個 MOD需要恢復（資源版本 %2$s）</item>
     </plurals>
     <plurals name="notify_repaired_detail">
         <item quantity="other">遊戲資源版本 %1$s，已重新套用 %2$d 個檔案</item>
     </plurals>
     <plurals name="operator_mods">
-        <item quantity="other">%1$d 個版本</item>
+        <item quantity="other">%1$d 個 MOD</item>
     </plurals>
     <plurals name="mods_selected">
         <item quantity="other">已選擇 %1$d 項</item>
@@ -629,7 +629,7 @@
     <string name="tab_categories">分類</string>
     <string name="category_operators">幹員</string>
     <string name="category_story">劇情</string>
-    <string name="stories_subtitle">%1$d 組劇情 · %2$d 個版本</string>
+    <string name="stories_subtitle">%1$d 組劇情 · %2$d 個 MOD</string>
     <string name="stories_all_subtitle">%1$d 組劇情 · %2$d 組有 MOD</string>
     <string name="stories_search">搜索劇情、人物、MOD 或檔案名稱</string>
     <string name="story_main">主線</string>
@@ -666,9 +666,9 @@
     <string name="category_audio">音樂音效</string>
     <string name="category_interface">介面主題</string>
     <string name="category_other">其他</string>
-    <string name="subjects_subtitle">%1$d 個物件 · %2$d 個版本</string>
+    <string name="subjects_subtitle">%1$d 個物件 · %2$d 個 MOD</string>
     <string name="subjects_all_subtitle">%1$d 個對象 · %2$d 個有 MOD</string>
-    <string name="operators_category_subtitle">%1$d 名幹員 · %2$d 個版本</string>
+    <string name="operators_category_subtitle">%1$d 名幹員 · %2$d 個 MOD</string>
     <string name="subjects_search_empty">沒有符合的對象</string>
     <string name="subjects_search_hint">搜尋對象</string>
     <string name="subjects_empty">這個分類還沒有 MOD</string>

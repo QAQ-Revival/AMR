@@ -18,6 +18,15 @@ class ImportMatchTest {
         assertEquals(ImportMatch.DISTINCT,VisualMatch.compare(base,same))
     }
 
+    @Test fun shadowMaskCanPromptButNotSkipOrHideAnEdit() {
+        val first=page(1024,0xff555577.toInt())
+        val other=page(1024,0xff565678.toInt())
+        for (y in 0 until 1024) for (x in 0 until 10) other.data[y*1024+x]=0xaa565678.toInt()
+        assertEquals(ImportMatch.SIMILAR, VisualMatch.compare(first,other))
+        for (y in 500..507) for (x in 500..507) other.data[y*1024+x]=0xffaa5511.toInt()
+        assertEquals(ImportMatch.DISTINCT, VisualMatch.compare(first,other))
+    }
+
     @Test fun distinguishHiddenColourAndLocalAlpha() {
         val first=page(64,0x00aaaaaa)
         val second=page(64,0x00111111)

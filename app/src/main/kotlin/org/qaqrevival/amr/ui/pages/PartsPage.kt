@@ -1,6 +1,9 @@
 package org.qaqrevival.amr.ui.pages
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withPermit
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.ArtworkQuality
 import org.qaqrevival.amr.library.ContentTypes
@@ -45,7 +57,6 @@ import org.qaqrevival.amr.library.PartSlot
 import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.library.partOutfit
 import org.qaqrevival.amr.library.partSlots
-import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Footnote
@@ -59,7 +70,6 @@ import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.StatusTag
 import org.qaqrevival.amr.ui.Subject
-import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.UNASSIGNED
 import org.qaqrevival.amr.ui.cardSegment
 import org.qaqrevival.amr.ui.dateTime
@@ -67,7 +77,9 @@ import org.qaqrevival.amr.ui.keyStories
 import org.qaqrevival.amr.ui.listSeparator
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.partLabel
+import org.qaqrevival.amr.ui.pressState
 import org.qaqrevival.amr.ui.resourceStem
+import org.qaqrevival.amr.ui.touchTarget
 import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.storyBackground
 import org.qaqrevival.amr.ui.storyTitle
@@ -165,6 +177,33 @@ internal class PartsModel(val sections: List<PartSection>) {
     fun shown(type: String?): List<PartSection> = if (type == null) sections else sections.filter { it.category == type }
 }
 
+private val inventoryReads = kotlinx.coroutines.sync.Semaphore(2)
+
+/** Share the game inventory across search, tiles and details. The initial
+ * composition uses the cached list, even after a lazy grid recycled the item. */
+@Composable
+internal fun rememberGameParts(target: String?): List<PartRef>? {
+    if (target == null) return emptyList()
+    val amr = LocalAmr.current
+    val access by amr.access.collectAsState()
+    val status by amr.game.collectAsState()
+    return androidx.compose.runtime.key(amr, target, status.server, status.versionId, access) {
+        val initial = amr.cachedGameParts(target)
+        val parts by produceState(initial, target) {
+            if (initial == null) inventoryReads.withPermit {
+                value = try {
+                    amr.gameParts(target)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        }
+        parts
+    }
+}
+
 /**
  * The parts [mods] are versions of, each with every version the library has of it.
  *
@@ -175,17 +214,7 @@ internal class PartsModel(val sections: List<PartSection>) {
 internal fun rememberParts(mods: List<LibraryMod>, storyId: String? = null, game: String? = null): PartsModel {
     val amr = LocalAmr.current
     val library by amr.mods.collectAsState()
-    val access by amr.access.collectAsState()
-    val status by amr.game.collectAsState()
-    val own by produceState(emptyList<PartRef>(), game, access, status.versionId) {
-        if (game != null) value = try {
-            amr.gameParts(game)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
+    val own = rememberGameParts(game).orEmpty()
     return remember(library, own, mods, storyId, amr.resources) {
         val ids = mods.mapTo(hashSetOf()) { it.id }
         val known = own.toHashSet()
@@ -403,18 +432,19 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                             )
                         }
                     }
-                    item("quality") { TextureQualityAction(path, part, current) }
-                    val preview: @Composable (String, LibraryMod?) -> Unit = { target, mod ->
-                        if (target != current && ArtworkQuality.supportsMod(path)) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                InlineAction(stringResource(R.string.compare_active), {
-                                    navigator.push(Route.Compare(path, part, current, target))
-                                }, Modifier.weight(1f, fill = false), enabled = busy == null, tone = ActionTone.Primary)
-                                InlineAction(stringResource(R.string.quality_compare), {
-                                    navigator.push(Route.Compare(path, part, target))
-                                }, enabled = busy == null)
+                    item("quality") { TextureQualityAction(path, part, current, showCompare = false) }
+                    val comparisons: @Composable (String) -> Unit = { target ->
+                        if (ArtworkQuality.supportsMod(path)) {
+                            val active = target == current
+                            if (!active) CompareAction(hd = false, enabled = busy == null) {
+                                navigator.push(Route.Compare(path, part, current, target))
+                            }
+                            CompareAction(hd = true, enabled = busy == null) {
+                                navigator.push(Route.Compare(path, part, target, active = active))
                             }
                         }
+                    }
+                    val preview: @Composable (String, LibraryMod?) -> Unit = { target, mod ->
                         val shown = if (target == current) displayed else target
                         if (whole) FilePreview(shown, path, mod) else PartPreview(shown, setOf(key))
                     }
@@ -426,6 +456,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                                 title = versionName(mod, slot.offers),
                                 summary = listOfNotNull(mod.info.author.takeIf { it.isNotBlank() }, dateTime(mod.info.importedAt)).joinToString(" · "),
                                 used = used,
+                                comparisons = { comparisons(ViewerTarget.mod(mod.id)) },
                                 enabled = busy == null,
                                 note = linkedNote(mod.info, key),
                                 onUse = { actions.choose(listOf(mod.id)) },
@@ -442,6 +473,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                             title = stringResource(R.string.parts_original),
                             summary = stringResource(R.string.parts_original_summary),
                             used = chosen == null,
+                            comparisons = { comparisons(ViewerTarget.original(path)) },
                             enabled = busy == null,
                             // Going back to the game's own takes along what the version in use shares with other parts.
                             note = chosen?.let { linkedNote(it.info, key) },
@@ -465,6 +497,45 @@ internal fun linkedNote(info: org.qaqrevival.amr.library.ModInfo, key: String): 
     return stringResource(R.string.parts_linked_with, others.map { partLabel(it, info.file.logical) }.distinct().joinToString(separator))
 }
 
+private enum class CardIcon(val label: Int, val path: String) {
+    Compare(R.string.compare_active, "M12 2v20M8.5 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3.5M15.5 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3.5M8.5 10l-2 2 2 2m7-4 2 2-2 2"),
+    Hd(R.string.quality_compare, "M4 4.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2ZM6.5 9v6M10.5 9v6M6.5 12h4M14 9v6h1a3 3 0 0 0 0-6Z"),
+    Use(R.string.parts_use, "M7.5 12.2l3.1 3.1 6-6.5"),
+    Current(R.string.parts_in_use, "M7.5 12.2l3.1 3.1 6-6.5"),
+}
+
+@Composable
+internal fun CompareAction(hd: Boolean, enabled: Boolean, onClick: () -> Unit) =
+    PartAction(if (hd) CardIcon.Hd else CardIcon.Compare, enabled, onClick)
+
+@Composable
+private fun PartAction(icon: CardIcon, enabled: Boolean, onClick: () -> Unit) {
+    val description = stringResource(icon.label)
+    val scheme = MiuixTheme.colorScheme
+    val current = icon == CardIcon.Current
+    val accent = when (icon) {
+        CardIcon.Current -> AmrColors.Success
+        CardIcon.Use -> scheme.primary
+        else -> scheme.onSurface
+    }
+    val tint = if (enabled || current) accent else accent.copy(alpha = 0.38f)
+    val source = remember { MutableInteractionSource() }
+    val path = remember(icon) { PathParser().parsePathString(icon.path).toPath() }
+    val target = if (current) Modifier.semantics { selected = true } else Modifier.touchTarget(source, enabled, onClick)
+    Box(Modifier.size(48.dp).semantics { contentDescription = description }.then(target), contentAlignment = Alignment.Center) {
+        val alpha = if (current || icon == CardIcon.Use) 0.12f else 0.06f
+        Canvas(Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = alpha))
+            .pressState(source).padding(7.dp)) {
+            scale(size.width / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                if (current) drawCircle(tint, radius = 10.5f, center = androidx.compose.ui.geometry.Offset(12f,12f))
+                if (icon == CardIcon.Use) drawCircle(tint, radius = 9.5f, center = androidx.compose.ui.geometry.Offset(12f,12f), style = Stroke(2f))
+                drawPath(path, if (current) androidx.compose.ui.graphics.Color.White else tint,
+                    style = Stroke(width = if (current) 2.3f else 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    }
+}
+
 /** One version: what it is, whether it is the one in use, and its preview. */
 @Composable
 private fun VersionCard(
@@ -474,6 +545,7 @@ private fun VersionCard(
     enabled: Boolean,
     note: String?,
     onUse: () -> Unit,
+    comparisons: @Composable () -> Unit,
     onOpen: (() -> Unit)? = null,
     onMenu: (() -> Unit)? = null,
     tags: @Composable () -> Unit = {},
@@ -487,8 +559,8 @@ private fun VersionCard(
                     .combinedClickable(enabled = onOpen != null, onLongClick = onMenu) { onOpen?.invoke() }.padding(vertical = 6.dp),
             )
             Spacer(Modifier.width(8.dp))
-            if (used) Tag(stringResource(R.string.parts_in_use), Modifier.padding(end = 4.dp), color = AmrColors.Success)
-            else InlineAction(stringResource(R.string.parts_use), onUse, enabled = enabled, tone = ActionTone.Primary)
+            comparisons()
+            PartAction(if (used) CardIcon.Current else CardIcon.Use, enabled, onUse)
         }
         preview()
         if (note != null) {

@@ -338,6 +338,19 @@ object Shots {
         Shot("home-updated", Scenario.UPDATED),
         Shot("home-busy", prepare = { it.progress.value = OperationProgress("应用 MOD", "skinpack/char_103_angel.ab", 2, 5) }),
         Shot("operators", tab = MainTab.OPERATORS),
+        Shot("operators-return", tab = MainTab.OPERATORS) {
+            tap(130, 136) // All, so the list is long enough to recycle rows.
+            val target = org.qaqrevival.amr.viewer.ViewerTarget.game("char_002_amiya")
+            val first = checkNotNull(controller.cachedGameParts(target))
+            snap("operators-before-scroll")
+            scroll(950)
+            snap("operators-scrolled")
+            scroll(-1200)
+            snap("operators-after-scroll")
+            tap(50, 210)
+            back()
+            check(controller.cachedGameParts(target) === first)
+        },
         Shot("operators-filter-reset", tab = MainTab.OPERATORS) {
             scroll(500)
             snap("operators-filter-reset-before")
