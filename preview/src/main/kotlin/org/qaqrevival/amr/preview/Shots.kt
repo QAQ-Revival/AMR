@@ -467,6 +467,18 @@ object Shots {
         Shot("subject-npc", routes = listOf(Route.Subject("avg/characters/avg_npc_083.ab"))) { settle(1500) },
         Shot("operators-all", tab = MainTab.OPERATORS) { tap(128, 191) },
         Shot("operators-empty", Scenario.EMPTY, tab = MainTab.OPERATORS),
+        Shot("liskarm-battle", routes = listOf(Route.Part("chararts/char_107_liskam.ab", "battle:char_107_liskam"))) {
+            settle(1700)
+            snap("liskarm-front")
+            tap(162, 211)
+            settle(700)
+        },
+        Shot("viewer-pack-quality", routes = listOf(Route.Viewer(org.qaqrevival.amr.viewer.ViewerTarget.game("char_4202_haruka")))) {
+            settle(1700)
+            snap("viewer-packs")
+            tap(354, 26)
+        },
+        Shot("liskarm-outfits", routes = listOf(Route.Viewer(org.qaqrevival.amr.viewer.ViewerTarget.game("char_107_liskam")))) { settle(1800) },
         Shot("parts-operator", routes = listOf(Route.Operator("char_002_amiya"))) { settle(1500) },
         Shot("parts-list", routes = listOf(Route.Operator("char_1012_skadi2")), prepare = ::partsSample) { settle(2500) },
         // An operator without a single mod still lists what the game has, as what is left to do.

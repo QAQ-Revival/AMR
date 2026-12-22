@@ -57,7 +57,6 @@ import org.qaqrevival.amr.unity.merge.Surface
 import org.qaqrevival.amr.unity.merge.TextureCodec
 import org.qaqrevival.amr.unity.merge.TextureReview
 import org.qaqrevival.amr.viewer.*
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
@@ -332,9 +331,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
             }
             if (!hd && labels.size > 2) InlineAction(stringResource(R.string.compare_reference), { choosing = true })
             if (hd && route.active) {
-                Text(stringResource(if (route.key == null) R.string.quality_bundle else R.string.quality_part), style = MiuixTheme.textStyles.footnote1)
-                Switch(checked = policy.active(scope), enabled = busy == null && policy.parentEnabled(scope),
-                    onCheckedChange = { amr.setTextureQuality(scope, it) })
+                QualityToggle(scope, stringResource(if (route.key == null) R.string.quality_bundle else R.string.quality_part))
             }
         }
         if (review != null && (review.options.size > 1 || option?.spine != null)) {

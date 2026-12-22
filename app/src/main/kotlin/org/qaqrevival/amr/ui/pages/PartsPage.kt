@@ -414,7 +414,17 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
 
     FullscreenHost {
         CompositionLocalProvider(LocalViewerCache provides cache) {
-            PageScaffold(title = title ?: partLabel(key, path), subtitle = subtitle ?: partOwner(path, key), onBack = { navigator.pop() }) { padding, modifier ->
+            val part = key.takeUnless { whole }
+            val quality = QualityScope(logical = path, part = part)
+            PageScaffold(
+                title = title ?: partLabel(key, path), subtitle = subtitle ?: partOwner(path, key),
+                onBack = { navigator.pop() },
+                actions = {
+                    if (ready && ArtworkQuality.supportsMod(path)) {
+                        QualityToggle(quality, stringResource(if (whole) R.string.quality_bundle else R.string.quality_part))
+                    }
+                },
+            ) { padding, modifier ->
                 LazyColumn(modifier = modifier, contentPadding = padding) {
                     header()
                     if (!ready) {
@@ -424,7 +434,6 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                     val chosen = slot.chosen
                     val current = chosen?.let { ViewerTarget.mod(it.id) } ?: ViewerTarget.original(path)
                     val displayed = if ((record?.enhancedPages ?: 0) > 0) ViewerTarget.bundle(path) else current
-                    val part = key.takeUnless { whole }
                     if (whole) item("game-files") {
                         Section {
                             ArrowPreference(
@@ -434,8 +443,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                             )
                         }
                     }
-                    item("quality") { TextureQualityAction(path, part, current, showCompare = false) }
-                    val enhanced = settings.quality.active(QualityScope(logical = path, part = part))
+                    val enhanced = settings.quality.active(quality)
                     val comparisons: @Composable (String) -> Unit = { target ->
                         if (ArtworkQuality.supportsMod(path)) {
                             val active = target == current

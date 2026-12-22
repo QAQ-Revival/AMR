@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.unity.assets
 
 import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.merge.BundleParts
 import org.qaqrevival.amr.unity.serialized.SerializedFile
 import org.qaqrevival.amr.unity.serialized.UnityString
 import org.qaqrevival.amr.unity.serialized.int
@@ -36,10 +37,12 @@ class SpineEntry(
      * minX, minY, maxX, maxY. Parts waiting outside it to come in are left out of the frame.
      */
     val view: FloatArray? = null,
+    private val prefabSubject: String? = null,
 ) {
     /** The outfit/form: render prefixes are removed and `sp_` becomes the pictures' `_sp` suffix. */
     val subject: String
         get() {
+            prefabSubject?.let { return it }
             val special = name.startsWith("sp_", true)
             val base = (if (special) name.drop(3) else name).removePrefix("build_")
                 .removePrefix("dyn_illust_").removePrefix("dyn_entrance_").removePrefix("dyn_portrait_")
@@ -260,6 +263,7 @@ class BundleContents private constructor(
             val faceGroups = ArrayList<Map<String, Any?>>()
             val faceGroupFile = ArrayList<Int>()
             var abName: String? = null
+            val modelParts = mutableMapOf<Int, Map<String, Set<Long>>>()
 
             for ((fi, sf) in files.withIndex()) {
                 fun ref(pptr: Map<String, Any?>?): ObjectRef? {
@@ -268,7 +272,12 @@ class BundleContents private constructor(
                     if (path == 0L || pptr.int("m_FileID") != 0) return null
                     return ObjectRef(fi, path)
                 }
-                if (abName == null) abName = AssetBundleInfo.read(sf)?.name
+                AssetBundleInfo.read(sf)?.let { bundle ->
+                    if (abName == null) abName = bundle.name
+                    if (bundle.name.startsWith("chararts/", true) || bundle.name.startsWith("skinpack/", true)) {
+                        modelParts[fi] = BundleParts.from(bundle).objects
+                    }
+                }
                 for (info in sf.objects) {
                     val classId = info.classId
                     if (classId !in INTERESTING) continue
@@ -375,6 +384,19 @@ class BundleContents private constructor(
             val spineTextures = HashSet<ObjectRef>()
             val usedTexts = HashSet<ObjectRef>()
             val spines = ArrayList<SpineEntry>()
+            // A skeleton's internal name can differ from its outfit (Liskarm).
+            // Only trust a unique prefab of the right role in the same serialized file.
+            fun modelOwner(skel: ObjectRef, role: SpineRole): String? {
+                val parts = modelParts[skel.file] ?: return null
+                val kind = when (role) {
+                    SpineRole.BASE -> BundleParts.BASE
+                    SpineRole.FRONT, SpineRole.BACK, SpineRole.BATTLE -> BundleParts.BATTLE
+                    else -> return null
+                }
+                return parts.entries.singleOrNull { (key, ids) ->
+                    key.startsWith("$kind:") && skel.pathId in ids
+                }?.key?.substringAfter(':')
+            }
             for (asset in skelAssets.values) {
                 val skel = asset.skel?.takeIf { it in textAssets } ?: continue
                 val atlasAsset = asset.atlases.firstNotNullOfOrNull { atlasAssets[it] } ?: continue
@@ -392,7 +414,8 @@ class BundleContents private constructor(
                 val (holder, animation) = shownBy[asset.ref] ?: (null to null)
                 val camera = componentOf[asset.ref]?.let { c -> cameras.firstOrNull { it.skeleton == c } }
                 val view = if (camera != null && holder != null) viewOf(files, camera, asset.scale, goComponents[holder].orEmpty()) else null
-                spines += SpineEntry(name, roleOf(name, holder?.let { gameObjects[it] }, abName), skel, atlas, pages, animation, view)
+                val role = roleOf(name, holder?.let { gameObjects[it] }, abName)
+                spines += SpineEntry(name, role, skel, atlas, pages, animation, view, modelOwner(skel, role))
             }
             // Bundles without Spine components (or made by tools that drop them): pair by name.
             val skelTexts = textAssets.filter { (ref, t) -> ref !in usedTexts && t.first.endsWith(".skel", true) }
@@ -403,7 +426,8 @@ class BundleContents private constructor(
                 val atlasRef = freeAtlases.firstOrNull { atlasTexts[it]!!.first.substringBeforeLast('.') == base } ?: continue
                 freeAtlases -= atlasRef
                 // Page textures are matched later, by the page names in the atlas text.
-                spines += SpineEntry(base, roleOf(base, null, abName), skelRef, atlasRef, emptyList(), null)
+                val role = roleOf(base, null, abName)
+                spines += SpineEntry(base, role, skelRef, atlasRef, emptyList(), null, prefabSubject = modelOwner(skelRef, role))
                 usedTexts += skelRef
                 usedTexts += atlasRef
             }

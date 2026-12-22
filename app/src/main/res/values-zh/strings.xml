@@ -729,6 +729,7 @@
     <string name="compare_hd_on">高清已开启，查看高清前后对比</string>
     <string name="compare_hd_off">高清已关闭，查看高清前后对比</string>
     <string name="quality_compare">高清前后</string>
+    <string name="quality_short">高清</string>
     <string name="quality_bundle">本包高清</string>
     <string name="quality_part">本部位高清</string>
     <string name="quality_parent_off">角色或资源包已关闭高清</string>

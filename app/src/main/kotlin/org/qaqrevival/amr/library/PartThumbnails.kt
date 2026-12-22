@@ -89,7 +89,7 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
     private companion object {
         const val VERSION = 1
         /** Raised when more kinds of part get a still: 2 draws a portrait that is one picture. */
-        const val DRAWS = 2
+        const val DRAWS = 3
         const val SIDE = 360
     }
 }

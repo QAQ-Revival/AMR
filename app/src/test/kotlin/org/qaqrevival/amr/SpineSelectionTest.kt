@@ -2,6 +2,11 @@ package org.qaqrevival.amr
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.Assume.assumeTrue
+import java.io.File
+import org.qaqrevival.amr.unity.assets.BundleContents
+import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.viewer.part
 import org.qaqrevival.amr.unity.assets.ObjectRef
 import org.qaqrevival.amr.unity.assets.SpineEntry
 import org.qaqrevival.amr.unity.assets.SpineRole
@@ -13,6 +18,19 @@ import org.qaqrevival.amr.viewer.animationNames
 import org.qaqrevival.amr.viewer.startAnimation
 
 class SpineSelectionTest {
+    @Test
+    fun battlePreviewUsesThePrefabOwnerWhenTheSkeletonIsSpelledDifferently() {
+        val root = System.getProperty("amr.bundles")?.let(::File)
+        val file = File(root, "chararts/char_107_liskam.ab")
+        assumeTrue(root != null && file.isFile)
+        val contents = BundleContents.read(BundleFile.read(file.readBytes()))
+        val battle = contents.part(setOf("battle:char_107_liskam")).spines
+        assertEquals(setOf(SpineRole.FRONT, SpineRole.BACK), battle.map { it.role }.toSet())
+        assertEquals(2, battle.size)
+        assertEquals(listOf(SpineRole.BASE), contents.part(setOf("base:char_107_liskam")).spines.map { it.role })
+        assertEquals(0, contents.part(setOf("battle:char_107_other")).spines.size)
+    }
+
     @Test
     fun distinguishPremultipliedEdgesFromStraightPagesWithBlackOrColouredPadding() {
         fun page(edge: Int, padding: Int) = IntArray(400) { if (it < 100) edge else padding }

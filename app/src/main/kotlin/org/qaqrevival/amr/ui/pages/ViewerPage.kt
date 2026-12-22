@@ -44,7 +44,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import org.qaqrevival.amr.core.ArtworkQuality
 import org.qaqrevival.amr.core.QualityScope
 import org.qaqrevival.amr.ui.Route
-import top.yukonga.miuix.kmp.basic.Switch
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import org.qaqrevival.amr.ui.AmrColors
+import org.qaqrevival.amr.ui.AmrSheet
+import org.qaqrevival.amr.ui.pressState
+import org.qaqrevival.amr.ui.symbol
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import org.qaqrevival.amr.ui.EmptyState
@@ -139,6 +164,9 @@ fun ViewerPage(target: String) {
             subtitle = subtitle,
             onBack = { navigator.pop() },
             actions = {
+                if (story == null && target != ViewerTarget.PICKED) {
+                    shown.getOrNull(pager.currentPage)?.let { ViewerQualityMenu(it.sources) }
+                }
                 if (modded.isNotEmpty()) ModdedAction(modded) { moddedShown = true }
                 if (target == ViewerTarget.PICKED) TopBarButton(MiuixIcons.Symbol.Folder, stringResource(R.string.viewer_pick)) { amr.pickViewerFiles() }
             },
@@ -174,11 +202,6 @@ fun ViewerPage(target: String) {
             } else {
                 ContentPager(state = pager, modifier = modifier, key = { shown[it].key }, matchContentHeight = false, visual = shown.map { it.visual }, labels = shown.map { it.label }) { page ->
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-                        if (story == null && target != ViewerTarget.PICKED) {
-                            for (logical in shown[page].sources) {
-                                item("quality:$logical") { TextureQualityAction(logical) }
-                            }
-                        }
                         item(shown[page].key) { shown[page].content() }
                     }
                 }
@@ -244,7 +267,6 @@ private val natural = Regex("""\d+""")
 @Composable
 internal fun TextureQualityAction(
     logical: String, part: String? = null, source: String = ViewerTarget.bundle(logical), active: Boolean = true,
-    showCompare: Boolean = true,
 ) {
     if (!ArtworkQuality.supportsMod(logical)) return
     val amr = LocalAmr.current
@@ -265,18 +287,111 @@ internal fun TextureQualityAction(
                     !active -> stringResource(R.string.quality_preview_only)
                     !policy.enabled -> stringResource(R.string.quality_master_off)
                     !parent -> stringResource(R.string.quality_parent_off)
-                    part == null -> logical
+                    part == null -> stringResource(ContentTypes.label(ContentTypes.classify(logical)))
                     else -> stringResource(R.string.quality_shared)
                 }
                 Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (showCompare) CompareAction(hd = true, enabled = busy == null, enhanced = policy.active(scope)) {
+            CompareAction(hd = true, enabled = busy == null, enhanced = policy.active(scope)) {
                 val target = if (active && record != null) ViewerTarget.bundle(logical) else source
                 navigator.push(Route.Compare(logical, part, target, active = active))
             }
-            if (active) Switch(checked = policy.active(scope), enabled = busy == null && parent,
-                onCheckedChange = { amr.setTextureQuality(scope, it) })
+            if (active) QualityToggle(scope, stringResource(if (part == null) R.string.quality_bundle else R.string.quality_part))
+        }
+    }
+}
+
+/** A scope switch changes the setting. The round HD action always opens a comparison. */
+@Composable
+internal fun QualityToggle(scope: QualityScope, label: String) {
+    val amr = LocalAmr.current
+    val settings by amr.settings.collectAsState()
+    val busy by amr.progress.collectAsState()
+    val policy = settings.quality
+    val allowed = policy.parentEnabled(scope)
+    val checked = policy.active(scope)
+    val scheme = MiuixTheme.colorScheme
+    val tint = when {
+        !allowed -> scheme.disabledOnSurface
+        checked -> AmrColors.Success
+        else -> scheme.onSurfaceVariantSummary
+    }
+    val state = when {
+        !policy.enabled -> stringResource(R.string.quality_master_off)
+        !allowed -> stringResource(R.string.quality_parent_off)
+        scope.operators.isNotEmpty() -> stringResource(R.string.quality_operator_hint)
+        scope.part != null -> stringResource(R.string.quality_shared)
+        else -> ""
+    }
+    val description = listOf(label, state).filter { it.isNotBlank() }.joinToString(" · ")
+    val interaction = remember { MutableInteractionSource() }
+    val progress by animateFloatAsState(if (checked) 1f else 0f, label = "HD")
+    Box(Modifier.heightIn(min = 48.dp).semantics { contentDescription = description }
+        .toggleable(checked, interactionSource = interaction, indication = null, enabled = busy == null && allowed,
+            role = Role.Switch, onValueChange = { amr.setTextureQuality(scope, it) }),
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.clip(CircleShape).background(tint.copy(alpha = if (checked) .11f else .08f))
+            .pressState(interaction).padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.quality_short), style = MiuixTheme.textStyles.footnote1,
+                fontWeight = FontWeight.Medium, color = tint, maxLines = 1)
+            Canvas(Modifier.size(30.dp,18.dp)) {
+                val r = size.height/2
+                drawRoundRect(if (checked) tint else tint.copy(alpha = .38f), cornerRadius = CornerRadius(r))
+                drawCircle(Color.White, r - 2.dp.toPx(), Offset(r + progress * (size.width - size.height), r))
+            }
+        }
+    }
+}
+
+/** One entry point for this outfit, even when it spans multiple game bundles. */
+@Composable
+private fun ViewerQualityMenu(sources: Set<String>) {
+    val bundles = sources.filter(ArtworkQuality::supportsMod)
+    if (bundles.isEmpty()) return
+    val amr = LocalAmr.current
+    val settings by amr.settings.collectAsState()
+    val navigator = LocalNavigator.current
+    val busy by amr.progress.collectAsState()
+    var open by remember(sources) { mutableStateOf(false) }
+    val count = bundles.count { settings.quality.active(QualityScope(logical = it)) }
+    val title = stringResource(R.string.quality_group)
+    val tint = if (count > 0) AmrColors.Success else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = title) { open = true },
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.clip(CircleShape).background(tint.copy(alpha = .11f)).padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.quality_short) + "  $count/${bundles.size}", color = tint,
+                fontWeight = FontWeight.Medium, style = MiuixTheme.textStyles.footnote1, maxLines = 1)
+            Icon(symbol(MiuixIcons.Symbol.ChevronForward), null, tint = tint, modifier = Modifier.size(14.dp).rotate(90f))
+        }
+    }
+    AmrSheet(show = open, title = title, onDismissRequest = { open = false }) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(bundles, key = { it }) { logical ->
+                val scope = QualityScope(logical = logical)
+                val policy = settings.quality
+                val type = ContentTypes.classify(logical)
+                val kind = stringResource(ContentTypes.label(type))
+                val name = if (bundles.count { ContentTypes.classify(it) == type } > 1)
+                    "$kind · ${resourceName(logical)}" else kind
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (!policy.parentEnabled(scope)) {
+                            Text(stringResource(if (policy.enabled) R.string.quality_parent_off else R.string.quality_master_off),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                        }
+                    }
+                    CompareAction(hd = true, enabled = busy == null, enhanced = policy.active(scope)) {
+                        open = false
+                        navigator.push(Route.Compare(logical, null, ViewerTarget.bundle(logical), active = true))
+                    }
+                    QualityToggle(scope, name)
+                }
+            }
         }
     }
 }

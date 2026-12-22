@@ -729,6 +729,7 @@
     <string name="compare_hd_on">高畫質已開啟，檢視高畫質前後對比</string>
     <string name="compare_hd_off">高畫質已關閉，檢視高畫質前後對比</string>
     <string name="quality_compare">高畫質前後</string>
+    <string name="quality_short">高畫質</string>
     <string name="quality_bundle">本包高畫質</string>
     <string name="quality_part">本部位高畫質</string>
     <string name="quality_parent_off">角色或資源包已關閉高畫質</string>

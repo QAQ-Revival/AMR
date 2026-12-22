@@ -754,6 +754,7 @@
     <string name="compare_hd_on">HD on. Compare before and after</string>
     <string name="compare_hd_off">HD off. Compare before and after</string>
     <string name="quality_compare">Before / after</string>
+    <string name="quality_short">HD</string>
     <string name="quality_bundle">Bundle HD</string>
     <string name="quality_part">Part HD</string>
     <string name="quality_parent_off">Disabled for this operator or bundle</string>

@@ -42,7 +42,6 @@ import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import org.qaqrevival.amr.core.QualityScope
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
@@ -84,6 +83,7 @@ fun OperatorPage(id: String) {
         scrollKey = currentType,
         onBack = { navigator.pop() },
         actions = {
+            if (operator == null) QualityToggle(QualityScope(operators = setOf(operatorId)), stringResource(R.string.quality_operator))
             TopBarButton(
                 if (hidden) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide,
                 stringResource(if (hidden) R.string.action_unhide else R.string.action_hide),
@@ -105,14 +105,6 @@ fun OperatorPage(id: String) {
             }
             item("game-files") {
                 Section {
-                    val scope = QualityScope(operators = operator?.resourceIds ?: setOf(operatorId))
-                    val busy by amr.progress.collectAsState()
-                    SwitchPreference(
-                        title = stringResource(R.string.quality_operator),
-                        summary = stringResource(if (settings.quality.enabled) R.string.quality_operator_hint else R.string.quality_master_off),
-                        checked = settings.quality.active(scope), enabled = settings.quality.enabled && busy == null,
-                        onCheckedChange = { amr.setTextureQuality(scope, it) },
-                    )
                     ArrowPreference(
                         title = stringResource(R.string.viewer_game_open),
                         summary = stringResource(R.string.viewer_game_open_summary),
@@ -154,15 +146,14 @@ private fun OperatorHeader(operator: Operator, used: Int, total: Int?, hidden: B
             OperatorAvatar(operator.id, operator.name, 64.dp, online)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                // The page title already carries the name; this line gives the other language's.
-                Text(
-                    operatorSecondaryName(operator).ifEmpty { operator.id },
-                    style = MiuixTheme.textStyles.headline1,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        operatorSecondaryName(operator).ifEmpty { operator.id }, modifier = Modifier.weight(1f),
+                        style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.Medium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    QualityToggle(QualityScope(operators = operator.resourceIds), stringResource(R.string.quality_operator))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (operator.rarity > 0) Tag("★".repeat(operator.rarity.coerceAtMost(6)), color = AmrColors.rarity(operator.rarity))
                     Tag(stringResource(professionLabel(operator.profession)))
