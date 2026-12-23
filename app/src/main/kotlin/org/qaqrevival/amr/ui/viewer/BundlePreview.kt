@@ -99,6 +99,9 @@ import kotlin.math.min
 /** What a bundle can be looked at as; each kind is one tab. */
 enum class PreviewTab { PICTURES, DYNAMIC, MODELS, ARTWORK, STORY, SOUNDS, TEXTURES, TEXTS }
 
+private val ViewerFile.appliedObjects: Set<Long>
+    get() = if (key.startsWith("game/")) changed else emptySet()
+
 private val ANIMATED = setOf(SpineRole.DYNAMIC, SpineRole.ENTRANCE, SpineRole.PORTRAIT)
 
 /** The tabs [viewer] has content for, in the order they are shown. */
@@ -106,7 +109,7 @@ fun tabsOf(viewer: BundleViewer): List<PreviewTab> {
     val c = viewer.contents
     // Outfits lead with their artwork, the models after it.
     val artworkFirst = viewer.file.type == ContentTypes.ORIGINAL || viewer.file.type == ContentTypes.SKIN
-    val edits = viewer.file.changed
+    val edits = viewer.file.appliedObjects
     return buildList {
         if (artworkFirst && c.images.any { it.primary }) add(PreviewTab.ARTWORK)
         if (c.spines.any { it.role in ANIMATED }) add(PreviewTab.DYNAMIC)
@@ -151,7 +154,7 @@ fun TabContent(viewer: BundleViewer, tab: PreviewTab) {
         PreviewTab.MODELS -> SpinePanel(viewer, c.spines.filter { it.role !in ANIMATED })
         PreviewTab.ARTWORK -> ArtworkPanel(viewer, c.images.filter { it.primary })
         PreviewTab.STORY -> StoryPanel(viewer, c.faces)
-        PreviewTab.SOUNDS -> Column(Modifier.padding(vertical = 4.dp)) { viewer.sounds.sortedByDescending { sound -> sound.parts.any { it.ref.pathId in viewer.file.changed } }.forEach { SoundRow(viewer, it) } }
+        PreviewTab.SOUNDS -> Column(Modifier.padding(vertical = 4.dp)) { viewer.sounds.sortedByDescending { sound -> sound.parts.any { it.ref.pathId in viewer.file.appliedObjects } }.forEach { SoundRow(viewer, it) } }
         PreviewTab.TEXTURES -> TextureGrid(viewer, c.images.filter { !it.primary })
         PreviewTab.TEXTS -> Column(Modifier.padding(vertical = 6.dp)) {
             c.texts.forEach {
@@ -420,7 +423,7 @@ internal fun numberedLabels(labels: List<String>): List<String> = labels.mapInde
 private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
     val subjects = remember(entries) { entries.map { it.subject }.distinct().sortedBy { it.endsWith("_sp", true) } }
     val labels = numberedLabels(subjects.map { outfitLabel(it) })
-    val edits = viewer.file.changed
+    val edits = viewer.file.appliedObjects
     val changed = entries.filter { it.changedBy(edits) }.mapTo(hashSetOf()) { it.subject }
     val namedMember = viewer.file.type in setOf(ContentTypes.OTHER, ContentTypes.CHIBI, ContentTypes.ENEMY) ||
         subjects.any { it.startsWith("token_") || it.startsWith("trap_") }
@@ -621,7 +624,7 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
                 else -> stringResource(R.string.viewer_image_label, 0).substringBefore('0').trim()
             }
         }
-        fun edited(entry: ImageEntry) = entry.texture.changedBy(viewer.file.changed)
+        fun edited(entry: ImageEntry) = entry.texture.changedBy(viewer.file.appliedObjects)
         PreviewChoices(titles, Modifier.padding(vertical = 8.dp), changed = groups.marked { it.any(::edited) }) { kind ->
             val group = groups[kind]
             PreviewChoices(group.indices.map { "${titles[kind]} ${it + 1}" }, tabsBelow = true, changed = group.marked(::edited)) { ImageRow(viewer, group[it]) }
@@ -642,7 +645,7 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
     }
     // Two pictures of one outfit get numbered rather than sharing a name.
     val shown = numberedLabels(labels)
-    PreviewChoices(shown, Modifier.padding(vertical = 8.dp), changed = ordered.marked { it.texture.changedBy(viewer.file.changed) },
+    PreviewChoices(shown, Modifier.padding(vertical = 8.dp), changed = ordered.marked { it.texture.changedBy(viewer.file.appliedObjects) },
         showSingle = ordered.singleOrNull()?.let { catalog.memberName(it.name) } != null) {
         ImageRow(viewer, ordered[it])
     }
@@ -696,13 +699,13 @@ private fun Portrait(set: FaceSet, body: ImageBitmap?, face: ImageBitmap?, whole
 @Composable
 private fun StoryPanel(viewer: BundleViewer, sets: List<FaceSet>) {
     val labels = sets.indices.map { stringResource(R.string.viewer_portrait_label, it + 1) }
-    PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = sets.marked { it.changedBy(viewer.file.changed) }) { index ->
+    PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = sets.marked { it.changedBy(viewer.file.appliedObjects) }) { index ->
         val set = sets[index]
         val body = rememberImage(viewer, set.body)
         val faces = set.faces.map {
             if (it.label.toIntOrNull() != null) stringResource(R.string.viewer_expression_label, it.label) else it.label
         }
-        PreviewChoices(faces.ifEmpty { listOf("") }, tabsBelow = true, changed = set.faces.marked { it.image.texture.changedBy(viewer.file.changed) }) { faceIndex ->
+        PreviewChoices(faces.ifEmpty { listOf("") }, tabsBelow = true, changed = set.faces.marked { it.image.texture.changedBy(viewer.file.appliedObjects) }) { faceIndex ->
             val selected = set.faces.getOrNull(faceIndex)
             val face = selected?.let { rememberImage(viewer, it.image, if (it.wholeBody) 2048 else 1024) }
             val wholeBody = selected?.wholeBody == true
@@ -880,9 +883,9 @@ private fun OutfitPanel(key: String, choices: List<Choice>) {
 @Composable
 private fun outfitChoices(art: BundleViewer?, images: List<ImageEntry>, models: BundleViewer?, spines: List<SpineEntry>, dynamic: List<ViewerFile>): List<Choice> {
     val list = ArrayList<Choice>()
-    if (art != null && images.isNotEmpty()) list += Choice(stringResource(R.string.viewer_illustrations), images.any { it.texture.changedBy(art.file.changed) }) { ArtworkPanel(art, images) }
+    if (art != null && images.isNotEmpty()) list += Choice(stringResource(R.string.viewer_illustrations), images.any { it.texture.changedBy(art.file.appliedObjects) }) { ArtworkPanel(art, images) }
     if (models != null) {
-        for (entry in spines.sortedBy { it.role.ordinal }) list += Choice(roleLabel(entry.role), entry.changedBy(models.file.changed)) { SpineView(models, entry) }
+        for (entry in spines.sortedBy { it.role.ordinal }) list += Choice(roleLabel(entry.role), entry.changedBy(models.file.appliedObjects)) { SpineView(models, entry) }
     }
     dynamic.forEachIndexed { i, file ->
         val label = stringResource(R.string.content_dynamic) + if (dynamic.size > 1) " ${i + 1}" else ""
@@ -992,7 +995,7 @@ fun rememberPages(viewer: BundleViewer): List<PreviewPage> {
         }
         animated.isNotEmpty() && artwork.isEmpty() && models.isEmpty() -> {
             // Animated artwork is one outfit: its tabs are the artwork, its entrance and its portrait.
-            for (role in animated.map { it.role }.distinct().sortedBy { it.ordinal }.sortedByDescending { role -> animated.any { it.role == role && it.changedBy(viewer.file.changed) } }) {
+            for (role in animated.map { it.role }.distinct().sortedBy { it.ordinal }.sortedByDescending { role -> animated.any { it.role == role && it.changedBy(viewer.file.appliedObjects) } }) {
                 val entries = animated.filter { it.role == role }
                 pages += PreviewPage("role:$role", roleLabel(role)) {
                     Column(Modifier.padding(vertical = 8.dp)) {

@@ -700,6 +700,7 @@ fun InlineAction(
     icon: VariableSymbol? = null,
     enabled: Boolean = true,
     tone: ActionTone = ActionTone.Neutral,
+    marked: Boolean = false,
 ) {
     val scheme = MiuixTheme.colorScheme
     val accent = when (tone) {
@@ -722,6 +723,7 @@ fun InlineAction(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (marked) StatusDot(AmrColors.Success, size = 5.dp)
             if (icon != null) Icon(symbol(icon), contentDescription = null, modifier = Modifier.size(16.dp), tint = content)
             Text(text, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

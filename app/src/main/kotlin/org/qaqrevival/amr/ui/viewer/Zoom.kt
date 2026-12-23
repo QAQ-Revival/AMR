@@ -296,7 +296,7 @@ private fun FullscreenView(root: PreviewSlot, onClose: () -> Unit) {
                         .background(Color.Black.copy(alpha = 0.6f)).statusBarsPadding().then(swallow),
                 ) {
                     for (level in levels.filter { !it.below }) key(level) {
-                        ChoiceStrip(level.labels.orEmpty(), level.index) { level.select(it) }
+                        ChoiceStrip(level.labels.orEmpty(), level.index, marked = level.marked) { level.select(it) }
                     }
                 }
                 Column(
@@ -305,7 +305,7 @@ private fun FullscreenView(root: PreviewSlot, onClose: () -> Unit) {
                         .background(Color.Black.copy(alpha = 0.6f)).navigationBarsPadding().padding(bottom = 8.dp).then(swallow),
                 ) {
                     for (level in levels.filter { it.below }) key(level) {
-                        ChoiceStrip(level.labels.orEmpty(), level.index) { level.select(it) }
+                        ChoiceStrip(level.labels.orEmpty(), level.index, marked = level.marked) { level.select(it) }
                     }
                     current.renderer?.controls?.invoke()
                 }

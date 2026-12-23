@@ -101,6 +101,7 @@ internal class PreviewLevel(
     private val visual: List<Boolean>?,
     val labels: List<String>? = null,
     val below: Boolean = false,
+    val marked: Set<Int> = emptySet(),
 ) {
     val slots = List(count) { PreviewSlot(this, it) }
     private var picked by mutableIntStateOf(0)
@@ -154,10 +155,10 @@ private val LocalSlot = compositionLocalOf<PreviewSlot?> { null }
 
 @Composable
 internal fun rememberPreviewLevel(
-    count: Int, pager: PagerState? = null, visual: List<Boolean>? = null, labels: List<String>? = null, below: Boolean = false,
+    count: Int, pager: PagerState? = null, visual: List<Boolean>? = null, labels: List<String>? = null, below: Boolean = false, marked: Set<Int> = emptySet(),
 ): PreviewLevel {
     val owner = LocalSlot.current ?: remember { PreviewSlot() }
-    val level = remember(owner, count, pager, visual, labels, below) { PreviewLevel(owner, count, pager, visual, labels, below) }
+    val level = remember(owner, count, pager, visual, labels, below, marked) { PreviewLevel(owner, count, pager, visual, labels, below, marked) }
     DisposableEffect(level) {
         owner.children = level
         onDispose { if (owner.children === level) owner.children = null }
@@ -200,29 +201,22 @@ internal fun PreviewChoices(
     content: @Composable (Int) -> Unit,
 ) {
     if (labels.isEmpty()) return
-    if (changed.isNotEmpty() && changed.size < labels.size) {
-        // Reorder indices rather than labels alone. A tap still opens the matching resource.
-        val order = labels.indices.sortedByDescending { it in changed }
-        androidx.compose.runtime.key(order) {
-            PreviewChoices(order.map { if (it in changed) "• ${labels[it]}" else labels[it] }, modifier, tabsBelow) {
-                content(order[it])
-            }
-        }
-        return
-    }
+    val order = remember(labels.size, changed) { labels.indices.sortedByDescending { it in changed } }
+    val sorted = order.map { labels[it] }
+    val marks = order.indices.filterTo(hashSetOf()) { order[it] in changed }
     val owner = LocalSlot.current
     val fromRight = owner?.parent?.let { owner.index < it.current.index } == true
     val pager = rememberPagerState(initialPage = if (fromRight) labels.lastIndex else initial.coerceIn(labels.indices)) { labels.size }
     val scope = rememberCoroutineScope()
     val tabs: @Composable () -> Unit = {
-        if (showSingle || labels.size > 1) ChoiceStrip(labels, pager.currentPage) { i ->
+        if (showSingle || labels.size > 1) ChoiceStrip(sorted, pager.currentPage, marked = marks) { i ->
             scope.launch { pager.animateScrollToPage(i) }
         }
     }
     Column(modifier.fillMaxWidth()) {
         if (!tabsBelow) tabs()
         if (labels.size == 1) content(0)
-        else ContentPager(pager, preload = false, labels = labels, labelsBelow = tabsBelow, content = content)
+        else ContentPager(pager, preload = false, labels = sorted, labelsBelow = tabsBelow, marked = marks) { content(order[it]) }
         if (tabsBelow) tabs()
     }
 }
@@ -279,7 +273,7 @@ internal val LocalStripHost = compositionLocalOf<StripHost?> { null }
  * end opens them all at once, and picking one closes them again.
  */
 @Composable
-internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier = Modifier, marked: Set<Int> = emptySet(), onSelect: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     // Starts at the picked one, with the one before it showing that there is more that way.
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 1).coerceAtLeast(0))
@@ -315,7 +309,7 @@ internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 labels.forEachIndexed { index, label ->
-                    InlineAction(label, { expanded = false; onSelect(index) }, tone = tone(index))
+                    InlineAction(label, { expanded = false; onSelect(index) }, tone = tone(index), marked = index in marked)
                 }
             }
         } else {
@@ -323,7 +317,7 @@ internal fun ChoiceStrip(labels: List<String>, selected: Int, modifier: Modifier
                 Modifier.weight(1f), state = state,
                 contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(labels.size) { index -> InlineAction(labels[index], { onSelect(index) }, tone = tone(index)) }
+                items(labels.size) { index -> InlineAction(labels[index], { onSelect(index) }, tone = tone(index), marked = index in marked) }
             }
         }
         if (expanded || state.canScrollForward || state.canScrollBackward) {

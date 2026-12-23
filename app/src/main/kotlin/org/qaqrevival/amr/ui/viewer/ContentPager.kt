@@ -33,9 +33,10 @@ fun ContentPager(
     visual: List<Boolean>? = null,
     labels: List<String>? = null,
     labelsBelow: Boolean = false,
+    marked: Set<Int> = emptySet(),
     content: @Composable (Int) -> Unit,
 ) {
-    val level = rememberPreviewLevel(state.pageCount, state, visual, labels, labelsBelow)
+    val level = rememberPreviewLevel(state.pageCount, state, visual, labels, labelsBelow, marked)
     // Over the whole screen a swipe brings the next page in beside this one, so it is there already.
     val showing = LocalFullscreen.current.shown?.let { it === level.owner.root } == true
     val heights = remember { mutableStateMapOf<Any, Int>() }
