@@ -196,6 +196,7 @@ internal fun PreviewChoices(
     /** The choice shown first, where that is not the first one. */
     initial: Int = 0,
     changed: Set<Int> = emptySet(),
+    showSingle: Boolean = false,
     content: @Composable (Int) -> Unit,
 ) {
     if (labels.isEmpty()) return
@@ -214,7 +215,7 @@ internal fun PreviewChoices(
     val pager = rememberPagerState(initialPage = if (fromRight) labels.lastIndex else initial.coerceIn(labels.indices)) { labels.size }
     val scope = rememberCoroutineScope()
     val tabs: @Composable () -> Unit = {
-        if (labels.size > 1) ChoiceStrip(labels, pager.currentPage) { i ->
+        if (showSingle || labels.size > 1) ChoiceStrip(labels, pager.currentPage) { i ->
             scope.launch { pager.animateScrollToPage(i) }
         }
     }

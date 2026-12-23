@@ -350,7 +350,7 @@ fun outfitLabel(name: String): String {
         val suffix = lower.substringAfterLast('_')
         val operators by amr.operators.collectAsState()
         val outfit = operators.firstOrNull { it.id.substringAfterLast('_') == owner }
-            ?.skins?.firstOrNull { skin -> skin.aliases.any { it.endsWith("_$suffix") } }
+            ?.skins?.firstOrNull { skin -> skin.aliases.any { it.replace('@', '#').endsWith("_$suffix") } }
         outfit?.name?.takeIf { it.isNotBlank() }?.let { return it }
     }
     amr.resources.memberName(lower)?.let { return it }
@@ -422,7 +422,9 @@ private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
     val labels = numberedLabels(subjects.map { outfitLabel(it) })
     val edits = viewer.file.changed
     val changed = entries.filter { it.changedBy(edits) }.mapTo(hashSetOf()) { it.subject }
-    PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = subjects.marked { it in changed }) { subject ->
+    val namedMember = viewer.file.type in setOf(ContentTypes.OTHER, ContentTypes.CHIBI, ContentTypes.ENEMY) ||
+        subjects.any { it.startsWith("token_") || it.startsWith("trap_") }
+    PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = subjects.marked { it in changed }, showSingle = namedMember) { subject ->
         val roles = remember(entries, subject) { entries.filter { it.subject == subjects[subject] }.sortedBy { it.role.ordinal } }
         PreviewChoices(roles.map { roleLabel(it.role) }, changed = roles.marked { it.changedBy(edits) }) { role ->
             SpineView(viewer, roles[role])
@@ -640,7 +642,8 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
     }
     // Two pictures of one outfit get numbered rather than sharing a name.
     val shown = numberedLabels(labels)
-    PreviewChoices(shown, Modifier.padding(vertical = 8.dp), changed = ordered.marked { it.texture.changedBy(viewer.file.changed) }) {
+    PreviewChoices(shown, Modifier.padding(vertical = 8.dp), changed = ordered.marked { it.texture.changedBy(viewer.file.changed) },
+        showSingle = ordered.singleOrNull()?.let { catalog.memberName(it.name) } != null) {
         ImageRow(viewer, ordered[it])
     }
 }
