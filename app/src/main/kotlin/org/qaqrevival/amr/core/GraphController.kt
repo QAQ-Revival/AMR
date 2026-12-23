@@ -423,6 +423,20 @@ class GraphController(private val graph: AppGraph) : AmrController {
         return gamePartLists[partKey(session, target)]
     }
 
+    override suspend fun apkOnly(logical: String): Boolean = withContext(Dispatchers.IO) {
+        val status = game.value
+        val session = graph.games.sessions.value?.takeIf { it.server == status.server && it.index.versionId == status.versionId }
+            ?: return@withContext false
+        val info = session.index.resolve(logical) ?: return@withContext false
+        try {
+            session.originals.apkOnly(info)
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     override suspend fun gameParts(target: String): List<PartRef> {
         // Never ask for access when listing the operator cards.
         val status = game.value

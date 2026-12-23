@@ -92,6 +92,27 @@ private class OwnedFs(private val inner: LocalFs = LocalFs()) : GameFs by inner 
  * Runs with `-Pamr.bundles=<StreamingAssets/AB/Windows>`.
  */
 class EngineFlowTest {
+    @Test fun onlyAnOriginalSuppliedByTheApkGetsTheBadge() {
+        val dir = createTempDirectory("amr-apk-origin").toFile()
+        try {
+            val paths = GamePaths(GameServer.OFFICIAL, dir.absolutePath)
+            val info = org.qaqrevival.amr.game.AbInfo("chararts/char_002_amiya.ab", "", 1L)
+            val apk = File(dir, "game.apk")
+            java.util.zip.ZipOutputStream(apk.outputStream()).use {
+                it.putNextEntry(java.util.zip.ZipEntry(paths.apkBundlePrefix + info.name))
+                it.write(1)
+                it.closeEntry()
+            }
+            val source = org.qaqrevival.amr.game.OriginalSource(LocalFs(), paths, apk.path)
+            assertTrue(source.apkOnly(info))
+            assertFalse(source.apkOnly(info.copy(name = "other.ab")))
+            File(source.persistentPath(info)).apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(2)) }
+            assertFalse(source.apkOnly(info))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private lateinit var tmp: File
     private val bundles = System.getProperty("amr.bundles")?.let(::File)?.takeIf { it.isDirectory }
 

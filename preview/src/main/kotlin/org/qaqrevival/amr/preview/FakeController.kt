@@ -353,6 +353,7 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     private val partLists = mutableMapOf<String, List<org.qaqrevival.amr.library.PartRef>>()
     override fun cachedGameParts(target: String) = partLists[target]?.takeIf { gameReadable }
+    override suspend fun apkOnly(logical: String) = logical == "chararts/char_002_amiya.ab"
     override suspend fun gameParts(target: String) = cachedGameParts(target) ?: loadParts(target).also {
         if (gameReadable) partLists[target] = it
     }

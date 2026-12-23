@@ -177,6 +177,8 @@ object SampleData {
                 logical = logical,
                 physical = logical.replace('/', '_'),
                 originalMd5 = "md5",
+                originalLocation = if (logical == "chararts/char_002_amiya.ab") org.qaqrevival.amr.engine.OriginalLocation.APK
+                    else org.qaqrevival.amr.engine.OriginalLocation.DOWNLOADED,
                 originalSize = list.first().info.file.size - 400_000,
                 outputMd5 = "out",
                 outputSize = list.maxOf { it.info.file.size },

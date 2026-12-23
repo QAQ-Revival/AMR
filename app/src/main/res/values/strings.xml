@@ -195,6 +195,8 @@
     <string name="mod_file_cut">This part only</string>
     <string name="mod_description">Notes</string>
     <string name="mod_name">Name</string>
+    <string name="parts_in_apk">APK</string>
+    <string name="compare_original_only">Only a preview of the original is shown to save memory</string>
     <string name="parts_pending">Waiting for the original game file to separate these parts automatically.</string>
     <string name="part_delete">Delete this %1$s version</string>
     <string name="part_delete_scope">Only this %1$s version will be deleted. Other parts will remain.</string>

@@ -51,14 +51,14 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
                 val contents = opened?.takeIf { it.first == stamp }?.second ?: run {
                     opened = null
                     val bytes = read() ?: return@withLock null
-                    val raw = BundleContents.read(BundleFile.read(bytes))
+                    val raw = BundleContents.read(BundleFile.read(bytes), consume = true)
                     val linked = if (effects != null && raw.isEmpty) effects(raw.effectTargets()) else null
-                    (linked ?: raw).also { opened = stamp to it }
+                    (linked ?: raw).also { if (it.retainedBytes <= (32L shl 20)) opened = stamp to it }
                 }
                 val still = PartStill.render(contents, key, media, SIDE)?.asAndroidBitmap()
                 folder.mkdirs()
                 if (still == null) {
-                    none.createNewFile()
+                    if (contents.isEmpty) none.createNewFile()
                     return@withLock null
                 }
                 val scale = SIDE.toFloat() / maxOf(still.width, still.height)
@@ -89,7 +89,7 @@ class PartThumbnails(private val dir: File, private val media: ViewerMedia, priv
     private companion object {
         const val VERSION = 1
         /** Raised when more kinds of part get a still: 2 draws a portrait that is one picture. */
-        const val DRAWS = 3
+        const val DRAWS = 4
         const val SIDE = 360
     }
 }

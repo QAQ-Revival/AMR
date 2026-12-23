@@ -99,8 +99,20 @@ private fun ImageBitmap.surface(): Surface {
 private fun frame(
     review: TextureReview, index: Int, media: ViewerMedia, hd: Boolean, pose: Boolean, check: () -> Unit,
 ): Frame {
-    val codec = TextureCodec { t -> media.decode(t, maxOf(t.width, t.height))?.argb }
-    val pair = review.load(index, codec, check) ?: error("Cannot decode page")
+    return try {
+        val codec = TextureCodec { t -> media.decode(t, maxOf(t.width, t.height))?.argb }
+        val pair = review.load(index, codec, check) ?: error("Cannot decode page")
+        renderFrame(review, index, media, hd, pose, pair, check)
+    } catch (low: OutOfMemoryError) {
+        check()
+        renderFrame(review, index, media, hd, false, review.preview(index) ?: throw low, check)
+    }
+}
+
+private fun renderFrame(
+    review: TextureReview, index: Int, media: ViewerMedia, hd: Boolean, pose: Boolean,
+    pair: TextureReview.Pairing, check: () -> Unit,
+): Frame {
     val entry = review.options[index]
     val left = pair.before
     val right = pair.after
@@ -117,6 +129,7 @@ private fun frame(
     val b = if (left === right) a else right.image(media)
     val spine = entry.spine ?: entry.originalSpine?.takeIf { entry.layoutChanged && it.pages.size == 1 }
     val skipped = hd && review.other == null && pair.factor == 0
+    if (skipped && pair.sampled) return Frame(a, a, null, null, sizeA, sizeA, true, false, true)
     if (pose && spine != null) {
         fun snapshot(image: ImageBitmap, other: Boolean = false): ImageBitmap? {
             val owner = if (other) review.other ?: review.source else review.source
@@ -450,6 +463,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
                     val result = shown.stats
                     val mask = shown.mask
                     val label = when {
+                        shown.sampled && shown.skipped -> stringResource(R.string.compare_original_only)
                         shown.sampled -> stringResource(R.string.compare_sampled)
                         shown.skipped -> stringResource(R.string.compare_skipped)
                         mask == null -> stringResource(R.string.compare_layout)

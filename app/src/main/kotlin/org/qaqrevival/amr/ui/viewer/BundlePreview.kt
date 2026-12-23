@@ -882,14 +882,19 @@ private fun DynamicFile(file: ViewerFile) {
  * between versions to compare them does not read each one again. The few most recent, within a
  * size that a phone's memory takes.
  */
-internal class ViewerCache(private val count: Int = 3, private val bytes: Long = 96L shl 20) {
+internal class ViewerCache(private val count: Int = 3, private val bytes: Long = minOf(96L shl 20, Runtime.getRuntime().maxMemory() / 8)) {
     private val opened = LinkedHashMap<String, Pair<Long, BundleViewer>>(8, 0.75f, true)
 
     @Synchronized fun get(key: String): BundleViewer? = opened[key]?.second
 
     @Synchronized fun put(file: ViewerFile, viewer: BundleViewer) {
-        opened[file.key] = file.size to viewer
-        while (opened.size > 1 && (opened.size > count || opened.values.sumOf { it.first } > bytes)) opened.remove(opened.keys.first())
+        val cost = viewer.contents.retainedBytes
+        if (cost > bytes) {
+            opened.clear()
+            return
+        }
+        opened[file.key] = cost to viewer
+        while (opened.size > count || opened.values.sumOf { it.first } > bytes) opened.remove(opened.keys.first())
     }
 }
 

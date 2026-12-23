@@ -194,6 +194,8 @@
     <string name="mod_file_cut">只含这个部位</string>
     <string name="mod_description">说明</string>
     <string name="mod_name">名称</string>
+    <string name="parts_in_apk">包内</string>
+    <string name="compare_original_only">可用内存较少，仅显示原图缩略预览</string>
     <string name="parts_pending">尚未核对原版，暂未拆分。读取原版后会自动按部位整理。</string>
     <string name="part_delete">删除此版本的%1$s</string>
     <string name="part_delete_scope">只删除当前的%1$s版本，其他部位不受影响。</string>

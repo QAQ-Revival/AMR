@@ -113,6 +113,7 @@ object PreviewRenderer {
     fun decodeRaw(texture: TextureData, maxSide: Int): Pixels? {
         if (texture.width !in 1..8192 || texture.height !in 1..8192 ||
             texture.width.toLong() * texture.height > 32_000_000) return null
+        org.qaqrevival.amr.unity.merge.sampleRgba(texture, maxSide)?.let { return Pixels(it.w, it.h, it.data) }
         if (texture.width.toLong() * texture.height > org.qaqrevival.amr.unity.assets.TextureQuality.MAX_PIXELS) {
             if (maxSide > 1536) return null
             // Only the GPU path keeps the CPU allocation bounded for large pages.

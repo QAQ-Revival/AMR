@@ -143,6 +143,7 @@ interface AmrController {
      * Empty while the game cannot be read.
      */
     suspend fun gameParts(target: String): List<PartRef>
+    suspend fun apkOnly(logical: String): Boolean
     /** Synchronous snapshot for recycled cards. Never opens a game file. */
     fun cachedGameParts(target: String): List<PartRef>? = null
     /**

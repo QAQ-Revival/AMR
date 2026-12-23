@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.qaqrevival.amr.unity.merge.AtlasReference
 import org.qaqrevival.amr.unity.merge.TextureCodec
 import org.qaqrevival.amr.unity.merge.Surface
@@ -71,13 +73,15 @@ class BundleViewer private constructor(
     }
 
     suspend fun loadImage(entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? = withContext(Dispatchers.Default) {
-        ViewerDecode.image(contents, entry, maxSide, media, enhance = enhance(entry.texture))
+        decodeLock.withLock { ViewerDecode.image(contents, entry, maxSide, media, enhance = enhance(entry.texture)) }
     }
 
     suspend fun loadSpine(entry: SpineEntry): Result<LoadedSpine> = withContext(Dispatchers.Default) {
-        val hd = entry.pages.filterNotNull().all(::enhance)
-        val original = if (hd && AtlasReference.eligible(entry)) originalAtlas() else null
-        runCatching { ViewerDecode.spine(contents, entry, media, enhance = hd, original = original) }
+        decodeLock.withLock {
+            val hd = entry.pages.filterNotNull().all(::enhance)
+            val original = if (hd && AtlasReference.eligible(entry)) originalAtlas() else null
+            runCatching { ViewerDecode.spine(contents, entry, media, enhance = hd, original = original) }
+        }
     }
 
     suspend fun originalAtlas(): BundleContents? {
@@ -85,9 +89,11 @@ class BundleViewer private constructor(
         if (contents.spines.none(AtlasReference::eligible)) return null
         return try {
             val bytes = read() ?: return null
-            withContext(Dispatchers.Default) { BundleContents.read(BundleFile.read(bytes)) }
+            withContext(Dispatchers.Default) { BundleContents.read(BundleFile.read(bytes), consume = true) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: OutOfMemoryError) {
+            null // This optional reference must not prevent the model from opening.
         } catch (_: Exception) {
             null // Offline viewing and absent backups still use normal reconstruction.
         }
@@ -102,10 +108,15 @@ class BundleViewer private constructor(
     }
 
     companion object {
+        // A lazy list can compose several large versions on the same frame.
+        private val decodeLock = Mutex()
+
         suspend fun open(file: ViewerFile, media: ViewerMedia, exclusions: Set<String>? = null): BundleViewer = withContext(Dispatchers.Default) {
             val bytes = file.read()
-            val bundle = BundleFile.read(bytes)
-            val content = if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle)
+            val content = decodeLock.withLock {
+                val bundle = BundleFile.read(bytes)
+                if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle, consume = true)
+            }
             val linked = if (file.effects != null && content.isEmpty) file.effects.invoke(content.effectTargets()) else null
             val contents = linked ?: content
             BundleViewer(file, contents, media, exclusions?.let { contents.excludedTextureIds(it) })
@@ -142,9 +153,29 @@ object ViewerDecode {
         enhance: Boolean = false, atlas: SpineAtlas? = null, page: Int = 0,
         spine: SpineEntry? = null, original: BundleContents? = null,
     ): Pixels? {
+        val heap = Runtime.getRuntime()
+        val room = heap.maxMemory() - heap.totalMemory() + heap.freeMemory()
+        val cap = when {
+            room < (64L shl 20) -> 768
+            room < (128L shl 20) -> 1536
+            else -> Int.MAX_VALUE
+        }
+        fun decode(limit: Int): Pixels? = try {
+            decodePixels(contents, pair, maxSide, crop, media, enhance, atlas, page, spine, original, limit)
+        } catch (_: OutOfMemoryError) {
+            null // Unwind the full-resolution attempt before retrying at a smaller size.
+        }
+        decode(cap)?.let { return it }
+        if (cap > 1536 && (maxSide > 1536 || crop != null)) decode(1536)?.let { return it }
+        return if (cap > 768 && (maxSide > 768 || crop != null || enhance)) decode(768) else null
+    }
+
+    private fun decodePixels(
+        contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia,
+        enhance: Boolean, atlas: SpineAtlas?, page: Int, spine: SpineEntry?, original: BundleContents?, limit: Int,
+    ): Pixels? {
         val color = contents.texture(pair.color) ?: return null
-        // A sprite cut from a sheet is decoded at full size, so the cut stays sharp.
-        val side = if (crop != null) maxOf(color.width, color.height) else maxSide
+        val side = minOf(limit, if (crop != null) maxOf(color.width, color.height) else maxSide)
         val pixels = media.decode(color, side) ?: return null
         val argb = pixels.argb
         val mask = pair.alpha?.takeUnless { pair.fallbackAlpha && argb.any { pixel -> pixel ushr 24 != 255 } }
@@ -156,7 +187,7 @@ object ViewerDecode {
         // base models and animated artwork mostly are not. The pixels themselves tell.
         val premultiplied = pair.premultiplied && looksPremultiplied(argb)
         fun finish(w: Int, h: Int, data: IntArray): Pixels {
-            if (!enhance) return Pixels(w, h, data, premultiplied)
+            if (!enhance || limit != Int.MAX_VALUE) return Pixels(w, h, data, premultiplied)
             val factor = TextureQuality.scale(w, h, maxSide)
             if (maxSide < 1024 || factor == 0 || maxOf(color.width, color.height) > side) return Pixels(w, h, data, premultiplied)
             val enhanced = if (atlas != null) AtlasReconstruction.enhance(data, w, h, factor, premultiplied, atlas, page)
@@ -169,11 +200,12 @@ object ViewerDecode {
             return Pixels(w * factor, h * factor, enhanced, premultiplied)
         }
         if (crop == null) return finish(pixels.width, pixels.height, argb)
-        val scale = pixels.width.toFloat() / color.width
-        val x = (crop[0] * scale).toInt().coerceIn(0, pixels.width - 1)
-        val y = (crop[1] * scale).toInt().coerceIn(0, pixels.height - 1)
-        val w = (crop[2] * scale).toInt().coerceIn(1, pixels.width - x)
-        val h = (crop[3] * scale).toInt().coerceIn(1, pixels.height - y)
+        val sx = pixels.width.toFloat() / color.width
+        val sy = pixels.height.toFloat() / color.height
+        val x = (crop[0] * sx).toInt().coerceIn(0, pixels.width - 1)
+        val y = (crop[1] * sy).toInt().coerceIn(0, pixels.height - 1)
+        val w = (crop[2] * sx).toInt().coerceIn(1, pixels.width - x)
+        val h = (crop[3] * sy).toInt().coerceIn(1, pixels.height - y)
         val out = IntArray(w * h)
         for (row in 0 until h) System.arraycopy(argb, (y + row) * pixels.width + x, out, row * w, w)
         return finish(w, h, out)

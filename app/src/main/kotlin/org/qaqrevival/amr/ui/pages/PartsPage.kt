@@ -59,6 +59,8 @@ import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.library.partOutfit
 import org.qaqrevival.amr.library.partSlots
 import org.qaqrevival.amr.ui.AmrColors
+import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.engine.OriginalLocation
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
@@ -296,9 +298,10 @@ internal fun PartThumbnail(modId: String?, logical: String, part: String, modifi
 // ---- the list of parts ---------------------------------------------------------------------------
 
 @Composable
-private fun PartLine(title: String, summary: String, accent: Boolean, modifier: Modifier = Modifier, opens: Boolean = false, tags: @Composable () -> Unit = {}) {
+private fun PartLine(title: String, summary: String, accent: Boolean, modifier: Modifier = Modifier, opens: Boolean = false, apk: Boolean = false, tags: @Composable () -> Unit = {}) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (apk) Tag(stringResource(R.string.parts_in_apk), Modifier.padding(end = 6.dp), color = AmrColors.rarity(5))
             Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             // A name that leads somewhere carries its arrow, wherever the line ends.
             if (opens) Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 2.dp).size(14.dp))
@@ -342,6 +345,13 @@ internal fun PartRow(slot: PartSlot, modifier: Modifier, title: String, onClick:
     val applied by amr.applied.collectAsState()
     val update by amr.update.collectAsState()
     val current = slot.chosen
+    val game by amr.game.collectAsState()
+    val origin = applied.bundles[slot.logical]?.originalLocation
+    // The installed MOD itself may be in Bundles even when its original is in the APK.
+    val apk by produceState(false, slot.logical, game, origin) {
+        value = false
+        value = if (origin != null) origin == OriginalLocation.APK else amr.apkOnly(slot.logical)
+    }
     Row(
         modifier.clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -351,7 +361,7 @@ internal fun PartRow(slot: PartSlot, modifier: Modifier, title: String, onClick:
         PartLine(
             title,
             current?.let { versionName(it, slot.offers) } ?: stringResource(if (slot.offers.isEmpty()) R.string.parts_none else R.string.parts_original),
-            accent = current != null, modifier = Modifier.weight(1f),
+            accent = current != null, modifier = Modifier.weight(1f), apk = apk,
         ) {
             val status = current?.let { statusOf(it, applied, update) }
             if (status?.needsAttention == true) StatusTag(status)

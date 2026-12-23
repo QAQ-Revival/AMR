@@ -80,7 +80,9 @@ class TextureReview(
 
     /** A bounded preview can invite a decision on a very large compressed
      * page. It must never be used as proof of equality. */
-    private fun sampled(option: Option, peer: Side): Pairing? {
+    fun preview(index: Int): Pairing? = options.getOrNull(index)?.let { sampled(it, right) }
+
+    private fun sampled(option: Option, peer: Side?): Pairing? {
         val preview = previewPage ?: return null
         fun decode(page: Page, side: Side): Surface? {
             val colour = side.pages.read(page.id) ?: return null
@@ -93,7 +95,11 @@ class TextureReview(
             val pma = page.pair.premultiplied && org.qaqrevival.amr.unity.assets.TextureQuality.looksPremultiplied(sample.data)
             return Surface(sample.w, sample.h, sample.data, pma)
         }
-        return Pairing(decode(option.first, left) ?: return null, decode(option.second ?: return null, peer) ?: return null, 0, sampled = true)
+        val a = decode(option.first, left) ?: return null
+        // A single source has no precomputed HD counterpart. Show and identify
+        // the original alone rather than inventing an enhancement of a thumbnail.
+        val b = if (peer == null) a else decode(option.second ?: return null, peer) ?: return null
+        return Pairing(a, b, 0, sampled = true)
     }
 
     fun sourceSizes(index: Int): Pair<Pair<Int,Int>, Pair<Int,Int>> {
@@ -108,9 +114,9 @@ class TextureReview(
         fun cost(s: Side, p: Page) = p.ids.maxOf { id -> s.dimensions(id).let { it.first.toLong() * it.second } }
         val cells = maxOf(cost(left, page), if (right == null) 0L else cost(right, item.second!!))
         val heap = Runtime.getRuntime()
-        if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return right?.let { sampled(item, it) }
+        if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return sampled(item, right)
         check()
-        val a = page.pixels(left.pages::read, codec) ?: return right?.let { sampled(item, it) }
+        val a = page.pixels(left.pages::read, codec) ?: return sampled(item, right)
         check()
         if (right != null) {
             val b = item.second!!.pixels(right.pages::read, codec) ?: return sampled(item, right)
@@ -123,10 +129,10 @@ class TextureReview(
 
 /** Average straight RGBA directly from Unity rows, without a full-size IntArray.
  * This is for bounded comparison previews only, never the patch or its identity. */
-internal fun sampleRgba(texture: TextureData, limit: Int = 1536): Surface? {
+fun sampleRgba(texture: TextureData, limit: Int = 1536): Surface? {
     val w = texture.width
     val h = texture.height
-    if (texture.format != TextureFormat.RGBA32 || w !in 1..8192 || h !in 1..8192 ||
+    if (limit <= 0 || texture.format != TextureFormat.RGBA32 || w !in 1..8192 || h !in 1..8192 ||
         w.toLong()*h*4 > texture.data.size || maxOf(w,h) <= limit) return null
     val step = (maxOf(w,h) + limit-1)/limit
     val width = (w/step).coerceAtLeast(1)

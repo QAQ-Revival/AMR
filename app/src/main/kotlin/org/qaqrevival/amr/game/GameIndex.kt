@@ -183,6 +183,10 @@ class OriginalSource(private val fs: GameFs, private val paths: GamePaths, priva
     /** Whether the game has [info] at all: downloaded, or shipped in the APK. Language packs not downloaded are neither. */
     fun has(info: AbInfo): Boolean = fs.exists(persistentPath(info)) || apkEntries.contains(paths.apkBundlePrefix + info.name)
 
+    /** A download shadows the APK entry. Checking the directory never inflates a bundle. */
+    fun apkOnly(info: AbInfo): Boolean =
+        paths.apkBundlePrefix + info.name in apkEntries && !fs.exists(persistentPath(info))
+
     private val apkEntries: Set<String> by lazy {
         val apk = apkPath ?: return@lazy emptySet()
         runCatching { ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.filter { it.startsWith(paths.apkBundlePrefix) }.toSet() } }.getOrDefault(emptySet())

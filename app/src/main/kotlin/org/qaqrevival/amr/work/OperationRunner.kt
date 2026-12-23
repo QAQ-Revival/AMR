@@ -242,7 +242,10 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 val session = graph.games.session(askPermission = false)
                 if (graph.importer.unsettled(session).isNotEmpty() && !busy) exclusive(t(R.string.op_import)) { settle(session, it) }
                 checkWhenIdle(session)
-            }.onFailure { graph.log.warn("Update check · ${it.message}", "Access") }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                graph.log.warn("Update check · ${it.javaClass.simpleName} · ${it.message}", "Check")
+            }
         }
     }
 

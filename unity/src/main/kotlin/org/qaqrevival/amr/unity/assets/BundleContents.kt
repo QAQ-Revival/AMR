@@ -108,6 +108,10 @@ class BundleContents private constructor(
     val texts: List<TextEntry>,
     val effectOnly: Boolean = false,
 ) {
+    /** Byte payloads kept alive by a viewer. Compressed file length can undercount them by 10x. */
+    val retainedBytes: Long = resources.values.sumOf { it.size.toLong() } +
+        files.sumOf { file -> file.objects.sumOf { it.data.size.toLong() } }
+
     val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
 
     /** Respect the same container spans as the game writer, including shared masks. */
@@ -228,8 +232,12 @@ class BundleContents private constructor(
             return BundleContents(files, bundle.resourceMap(), null, emptyList(), result.values.toList(), emptyList(), emptyList(), emptyList(), effectOnly = true)
         }
 
-        fun read(bundle: BundleFile): BundleContents {
-            val files = bundle.serializedNodes.mapNotNull { runCatching { SerializedFile.read(it.data) }.getOrNull() }
+        fun read(bundle: BundleFile, consume: Boolean = false): BundleContents {
+            val files = bundle.serializedNodes.mapNotNull { node ->
+                val file = try { SerializedFile.read(node.data) } catch (_: Exception) { null }
+                if (consume) node.data = ByteArray(0)
+                file
+            }
             return read(files, bundle.resourceMap())
         }
 
