@@ -210,6 +210,11 @@ internal class TextureTransfer(
             changed += page.ids
             write?.invoke(target, surface)
         }
+        // An update can move an effect texture into a bundle operators share. The pages of a part's
+        // models and its pictures have to be there; of the rest the game's own are used.
+        if (changed.isNotEmpty()) pending.removeAll { id ->
+            src.names[id] !in dst.named && src.entries.values.any { !it.primary && id in it.ids }
+        }
         if (changed.isEmpty() && pending.isEmpty() && parts == null && src.contents.spines.any { spine ->
                 dst.contents.spines.none { other ->
                     spine.name == other.name &&

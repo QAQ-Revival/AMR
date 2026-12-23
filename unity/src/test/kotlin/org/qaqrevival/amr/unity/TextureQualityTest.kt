@@ -6,8 +6,10 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.qaqrevival.amr.unity.assets.*
 import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.io.UnityFormatException
 import org.qaqrevival.amr.unity.merge.*
 import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.unity.serialized.UnityString
 
 class TextureQualityTest {
     @Test
@@ -157,6 +159,44 @@ class TextureQualityTest {
         assertFalse(stock.contains("a.ab", tex(7, 2)))
         assertTrue(stock.covers("a.ab", tex(7, 2)))
         assertFalse(stock.contains("b.ab", tex(7, 1)))
+    }
+
+    /** Optional: `amr.bundles` is the PC's bundle folder. Its own artwork stands in for the phone's. */
+    @Test
+    fun anEffectTheUpdatedGameMovedIsLeftToItAndThePartStaysInUse() {
+        val original = System.getProperty("amr.bundles")?.let { File(it, "arts/dynchars/char_1012_skadi2_boc#4.ab") }
+        assumeTrue(original != null && original.isFile)
+        val codec = TextureCodec(StockTextures(File("../app/src/main/assets/stock_pc.bin").readBytes()))
+        val pc = BundleFile.read(original!!.readBytes())
+        val source = SerializedFile.read(pc.serializedNodes.single().data)
+        val layout = Pages(source, pc.resourceMap())
+        fun own(page: Page) = layout.named.getValue(layout.names.getValue(page.id)).size == 1
+        val model = layout.entries.values.first { it.spine != null && it.primary && own(it) }
+        val effect = layout.entries.values.first { it.spine == null && !it.primary && it.mask == null && own(it) }
+        for (page in listOf(model, effect)) {
+            val obj = ParsedObject(source, source.objectByPathId(page.id)!!)
+            val ref = StreamRefs.find(obj.tree!!.root, obj.value).single { it.size > 0 }
+            val data = pc.resourceMap().getValue(ref.nodeName)
+            for (index in ref.offset.toInt() until (ref.offset + ref.size / 2).toInt() step 16) data[index] = (data[index].toInt() xor 0x33).toByte()
+        }
+        /** The game after an update that keeps the texture of this page elsewhere. */
+        fun without(page: Page?) = BundleFile.read(original.readBytes()).also { game ->
+            val file = SerializedFile.read(game.serializedNodes.single().data)
+            file.targetPlatform = 13
+            if (page != null) for (obj in file.objects.filter { it.classId == ClassId.TEXTURE_2D }) {
+                val parsed = ParsedObject(file, obj)
+                if (parsed.name != layout.names[page.id]) continue
+                parsed.value["m_Name"] = UnityString.of("moved")
+                obj.data = parsed.encode()
+            }
+            game.serializedNodes.single().data = file.write()
+        }
+        val delta = BundleMerger.delta(without(null), pc, codec).delta
+        assertEquals(model.ids + effect.ids, delta)
+        fun merge(page: Page?) = BundleMerger.merge(without(page), listOf(MergeLayer("test", pc, delta)), codec = codec)
+        assertEquals(delta, merge(null).layers.single().delta)
+        assertEquals(model.ids, merge(effect).layers.single().delta)
+        assertThrows(UnityFormatException::class.java) { merge(model) }
     }
 
     /** Optional real-layout test. Only modify a copy in memory, then check IDs and bytes. */
