@@ -144,7 +144,7 @@ fun ModPage(id: String) {
                                 Text(stringResource(if (mod.inUse) R.string.parts_in_use else R.string.parts_not_in_use), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium)
                                 Text(stringResource(status?.detail ?: R.string.mod_status_off), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
-                            if (mod.inUse) InlineAction(stringResource(R.string.parts_restore), { actions.choose(emptyList(), listOf(id)) }, enabled = busy == null)
+                            if (mod.inUse) InlineAction(stringResource(R.string.parts_disable), { actions.choose(emptyList(), listOf(id)) }, enabled = busy == null)
                             else InlineAction(stringResource(R.string.parts_use), { actions.choose(listOf(id)) }, enabled = busy == null && !info.unresolved && !info.awaitingSplit, tone = ActionTone.Primary)
                         }
                     }

@@ -195,9 +195,20 @@ internal fun PreviewChoices(
     tabsBelow: Boolean = false,
     /** The choice shown first, where that is not the first one. */
     initial: Int = 0,
+    changed: Set<Int> = emptySet(),
     content: @Composable (Int) -> Unit,
 ) {
     if (labels.isEmpty()) return
+    if (changed.isNotEmpty() && changed.size < labels.size) {
+        // Reorder indices rather than labels alone. A tap still opens the matching resource.
+        val order = labels.indices.sortedByDescending { it in changed }
+        androidx.compose.runtime.key(order) {
+            PreviewChoices(order.map { if (it in changed) "• ${labels[it]}" else labels[it] }, modifier, tabsBelow) {
+                content(order[it])
+            }
+        }
+        return
+    }
     val owner = LocalSlot.current
     val fromRight = owner?.parent?.let { owner.index < it.current.index } == true
     val pager = rememberPagerState(initialPage = if (fromRight) labels.lastIndex else initial.coerceIn(labels.indices)) { labels.size }

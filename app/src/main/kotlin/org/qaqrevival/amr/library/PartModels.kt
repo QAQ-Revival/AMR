@@ -37,8 +37,9 @@ class PartSlot(val ref: PartRef, val offers: List<LibraryMod>) {
     val logical: String get() = ref.logical
     val key: String get() = ref.key
 
-    /** The version in use; null: the game's own. */
-    val chosen: LibraryMod? = offers.firstOrNull { it.inUse }
+    val active: List<LibraryMod> = offers.filter { it.inUse }
+    /** Representative for a single thumbnail. An empty selection means the original. */
+    val chosen: LibraryMod? get() = active.firstOrNull()
 }
 
 /**
@@ -64,11 +65,23 @@ fun partSlots(mods: List<LibraryMod>, known: Collection<PartRef> = emptyList()):
     return offers.map { (ref, list) -> PartSlot(ref, list) }
 }
 
-/**
- * Which versions are in use once [use] are taken and [drop] are given back to the game. A version
- * takes all its parts, and whatever held any of them is out of use; of two in [use] for one part
- * the later one stays.
- */
+/** Compare the actual edited objects when both layers were measured on the same
+ * game revision. Without that evidence a shared slot is exclusive. */
+internal fun ModInfo.conflictsWith(other: ModInfo): Boolean {
+    if (file.logical == null || !file.logical.equals(other.file.logical, true)) return false
+    val a = file.delta
+    val b = other.file.delta
+    if (file.kind == FileKind.BUNDLE && other.file.kind == FileKind.BUNDLE &&
+        !pending && !other.pending && !a.isNullOrEmpty() && !b.isNullOrEmpty() &&
+        !file.deltaVersion.isNullOrBlank() && file.deltaVersion == other.file.deltaVersion &&
+        file.comparisonVersion >= COMPARISON_VERSION && other.file.comparisonVersion >= COMPARISON_VERSION) {
+        val changed = a.toHashSet()
+        return b.any(changed::contains)
+    }
+    return slots.any { left -> other.slots.any(left::overlaps) }
+}
+
+/** Reuse this plan both for the conflict prompt and for committing the selection. */
 fun choose(mods: List<LibraryMod>, use: Collection<String>, drop: Collection<String> = emptyList()): Set<String> {
     val byId = mods.associateBy { it.id }
     val holders = HashMap<String, LinkedHashMap<String, LibraryMod>>()
@@ -78,7 +91,7 @@ fun choose(mods: List<LibraryMod>, use: Collection<String>, drop: Collection<Str
     for (id in use) {
         val mod = byId[id] ?: continue
         val file = of(mod) ?: continue
-        file.values.removeAll { other -> other.info.slots.any { a -> mod.info.slots.any(a::overlaps) } }
+        file.values.removeAll { other -> mod.info.conflictsWith(other.info) }
         file[id] = mod
     }
     return holders.values.flatMapTo(LinkedHashSet()) { it.keys }

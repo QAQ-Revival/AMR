@@ -237,7 +237,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
             withContext(Dispatchers.IO) {
                 listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
                     val logical = found.logical.lowercase()
-                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size, effects = effectReader(session, logical, false)) {
+                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size, gameEdits(session, found), effects = effectReader(session, logical, false)) {
                         withContext(Dispatchers.IO) { session.originals.read(found) ?: throw IOException(logical) }
                     }
                 })
@@ -304,11 +304,26 @@ class GraphController(private val graph: AppGraph) : AmrController {
         return graph.partThumbnails.get(stamp, key, effects) { pristine(session, info) }
     }
 
+    private suspend fun gameEdits(session: org.qaqrevival.amr.engine.GameSession, info: org.qaqrevival.amr.game.AbInfo): Set<Long> {
+        val record = applied.value.takeIf { it.server == session.server.packageName }?.bundles?.get(info.logical.lowercase())
+            ?: return emptySet()
+        if (record.layers.isEmpty()) return emptySet()
+        return withContext(Dispatchers.IO) {
+            try {
+                graph.engine.visibleEdits(session, info, record)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptySet() // An unresolved mark must not hide the actual preview.
+            }
+        }
+    }
+
     /** The game's bundles of one operator, in the order the viewer lists them. */
     private suspend fun gameFiles(operatorId: String): List<ViewerFile> {
         val session = graph.games.session()
         return gameInfos(session, operatorId).map { (logical, info) ->
-            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size) {
+            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size, gameEdits(session, info)) {
                 withContext(Dispatchers.IO) { session.originals.read(info) ?: throw IOException(logical) }
             }
         }
@@ -423,19 +438,22 @@ class GraphController(private val graph: AppGraph) : AmrController {
         return gamePartLists[partKey(session, target)]
     }
 
-    override suspend fun apkOnly(logical: String): Boolean = withContext(Dispatchers.IO) {
+    // Rows can appear before the first session is ready. Refresh also when a download
+    // replaces a packaged file without changing the game version.
+    override fun apkOnly(logical: String) = graph.games.sessions.map { session ->
         val status = game.value
-        val session = graph.games.sessions.value?.takeIf { it.server == status.server && it.index.versionId == status.versionId }
-            ?: return@withContext false
-        val info = session.index.resolve(logical) ?: return@withContext false
-        try {
-            session.originals.apkOnly(info)
-        } catch (_: IOException) {
-            false
-        } catch (_: SecurityException) {
-            false
+        if (session == null || session.server != status.server || session.index.versionId != status.versionId) return@map false
+        val info = session.index.resolve(logical) ?: return@map false
+        withContext(Dispatchers.IO) {
+            try {
+                session.originals.apkOnly(info)
+            } catch (_: IOException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
         }
-    }
+    }.distinctUntilChanged()
 
     override suspend fun gameParts(target: String): List<PartRef> {
         // Never ask for access when listing the operator cards.

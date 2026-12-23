@@ -194,6 +194,12 @@
     <string name="mod_file_cut">只含這個部位</string>
     <string name="mod_description">說明</string>
     <string name="mod_name">名稱</string>
+    <string name="resource_numbered_pack">遊戲資源 %1$d</string>
+    <string name="parts_conflict">版本衝突</string>
+    <string name="parts_conflict_hint">繼續會停用以下衝突版本，其他已開啟的版本不受影響。</string>
+    <string name="parts_switch">確認切換</string>
+    <string name="parts_disable">停用此版本</string>
+    <string name="parts_active_count">已啟用 %1$d 個版本</string>
     <string name="parts_in_apk">包內</string>
     <string name="compare_original_only">可用記憶體較少，僅顯示原圖縮圖</string>
     <string name="parts_pending">尚未核對原版，暫未拆分。讀取原版後會自動按部位整理。</string>

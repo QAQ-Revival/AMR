@@ -353,7 +353,10 @@ class FakeController(private val scope: CoroutineScope, scenario: Scenario, data
 
     private val partLists = mutableMapOf<String, List<org.qaqrevival.amr.library.PartRef>>()
     override fun cachedGameParts(target: String) = partLists[target]?.takeIf { gameReadable }
-    override suspend fun apkOnly(logical: String) = logical == "chararts/char_002_amiya.ab"
+    override fun apkOnly(logical: String) = kotlinx.coroutines.flow.flowOf(
+        logical == "chararts/char_002_amiya.ab" || logical == "arts/ui/namecardskin/[uc]${resources.cards.keys.firstOrNull()}.ab" ||
+            logical == "audio/sound_beta_2/avg_se_0.ab" || logical == "avg/characters/avg_npc_083.ab"
+    )
     override suspend fun gameParts(target: String) = cachedGameParts(target) ?: loadParts(target).also {
         if (gameReadable) partLists[target] = it
     }

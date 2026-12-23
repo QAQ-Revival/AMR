@@ -268,6 +268,7 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onMain = { amr.answerHeld(false) },
     )
     val offered = rememberLast(usable)?.ids.orEmpty()
+    val actions = org.qaqrevival.amr.ui.LocalStoryActions.current
     val library by amr.mods.collectAsState()
     QuestionDialog(
         show = asking && held == null && usable != null,
@@ -280,7 +281,11 @@ fun GlobalOverlays(bottomBar: Dp?) {
         // Not now is an answer too: each can still be used from its part's page.
         onDismiss = { amr.answerUsable(false) },
         onOther = { amr.answerUsable(false) },
-        onMain = { amr.answerUsable(true) },
+        onMain = {
+            val ids = usable?.ids.orEmpty()
+            amr.answerUsable(false)
+            if (ids.isNotEmpty()) actions.choose(ids)
+        },
     )
     val shownRedundant = rememberLast(redundant.takeIf { it.isNotEmpty() }).orEmpty()
     QuestionDialog(

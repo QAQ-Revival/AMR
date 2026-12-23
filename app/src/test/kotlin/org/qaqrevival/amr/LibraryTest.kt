@@ -125,6 +125,28 @@ class LibraryTest {
         assertTrue(File(dir,"replaced-mods/new/char_123_test.ab").readBytes().contentEquals(byteArrayOf(1)))
     }
 
+    @Test fun disjointVersionsPersistAndOnlyTheOverlappingVersionIsReplaced() = inLibrary { _, library ->
+        val logical = "skinpack/token_10003_cgbird_bird.ab"
+        fun layer(id: String, vararg ids: Long): ModInfo {
+            val mod = version(id, logical)
+            return mod.copy(file = mod.file.copy(delta = ids.toList(), deltaVersion = "same",
+                comparisonVersion = org.qaqrevival.amr.library.COMPARISON_VERSION))
+        }
+        library.add(layer("witch", 1, 2))
+        library.add(layer("sightseer", 3, 4))
+        library.add(layer("alternative", 2, 5))
+        library.add(layer("both", 1, 2, 3, 4))
+        library.choose(listOf("witch", "sightseer"))
+        library.load()
+        assertEquals(setOf("witch", "sightseer"), partSlots(library.mods.value).single().active.map { it.id }.toSet())
+        library.choose(listOf("alternative"))
+        assertEquals(setOf("alternative", "sightseer"), library.chosen().map { it.id }.toSet())
+        library.choose(emptyList(), listOf("alternative"))
+        assertEquals("sightseer", library.chosen().single().id)
+        library.choose(listOf("both"))
+        assertEquals("both", library.chosen().single().id)
+    }
+
     @Test fun partDeleteRefusesAnUnsplitRecordAndAStalePart() = inLibrary { _, library ->
         val logical = "skinpack/char_123_test.ab"
         val together = version("one", logical, "art:x", "base:x").copy(pending = true, cut = false)

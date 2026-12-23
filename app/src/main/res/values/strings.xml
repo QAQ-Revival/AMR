@@ -195,6 +195,12 @@
     <string name="mod_file_cut">This part only</string>
     <string name="mod_description">Notes</string>
     <string name="mod_name">Name</string>
+    <string name="resource_numbered_pack">Game resources %1$d</string>
+    <string name="parts_conflict">Version conflict</string>
+    <string name="parts_conflict_hint">The following conflicting versions will be turned off. Other active versions will stay on.</string>
+    <string name="parts_switch">Switch versions</string>
+    <string name="parts_disable">Disable this version</string>
+    <string name="parts_active_count">Active versions · %1$d</string>
     <string name="parts_in_apk">APK</string>
     <string name="compare_original_only">Only a preview of the original is shown to save memory</string>
     <string name="parts_pending">Waiting for the original game file to separate these parts automatically.</string>

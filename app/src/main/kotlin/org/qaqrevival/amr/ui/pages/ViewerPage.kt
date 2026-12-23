@@ -7,6 +7,7 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.resourceName
+import org.qaqrevival.amr.ui.resourceStem
 import org.qaqrevival.amr.ui.storyBackground
 import org.qaqrevival.amr.ui.storyTitle
 import org.qaqrevival.amr.ui.viewer.LocalViewerCache
@@ -14,6 +15,7 @@ import org.qaqrevival.amr.ui.viewer.PartPreview
 import org.qaqrevival.amr.ui.viewer.PreviewChoices
 import org.qaqrevival.amr.ui.viewer.ViewerCache
 import org.qaqrevival.amr.ui.viewer.numberedLabels
+import org.qaqrevival.amr.ui.viewer.marked
 import org.qaqrevival.amr.unity.merge.BundleParts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -136,8 +138,10 @@ fun ViewerPage(target: String) {
         target.startsWith(ViewerTarget.GAME) -> rememberGamePages(list)
         else -> list.map { file -> PreviewPage(file.key, fileTabLabel(file), setOfNotNull(sources[file.key]), visual = file.hasVisualPreview) { FileContent(file) } }
     }
-    val shown = pages.orEmpty()
-    val modded = rememberModded(if (story != null) shown.flatMap { it.sources } else sources.values.filterNotNull())
+    val modded = rememberModded(if (story != null) pages.orEmpty().flatMap { it.sources } else sources.values.filterNotNull())
+    val shown = pages.orEmpty().sortedByDescending { page ->
+        page.modified ?: page.sources.any { !modded[it.lowercase()].isNullOrEmpty() }
+    }
     var moddedShown by remember(target) { mutableStateOf(false) }
     // A picked file may be taken for the game's own; say so as soon as it opens.
     LaunchedEffect(target, modded.isNotEmpty()) { if (target == ViewerTarget.PICKED && modded.isNotEmpty()) moddedShown = true }
@@ -241,6 +245,7 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
             list.sortedWith(compareBy({ natural.replace(it.key.substringAfter(':')) { n -> n.value.padStart(8, '0') } }, { it.logical }))
         }
     } ?: return null
+    val modded = rememberModded(parts.orEmpty().map { it.logical }.distinct())
     return groups.map { (kind, list) ->
         val title = when (kind) {
             0 -> stringResource(ContentTypes.label(ContentTypes.CG))
@@ -248,9 +253,19 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
             else -> stringResource(ContentTypes.label(ContentTypes.STORY))
         }
         val labels = numberedLabels(list.map { partLabel(it.key, it.logical) })
-        PreviewPage("story:$kind", title, list.mapTo(linkedSetOf()) { it.logical }) {
+        val changed = list.marked { part ->
+            modded[part.logical].orEmpty().any { mod ->
+                if (mod.info.parts.isNotEmpty()) part.key in mod.info.parts
+                else {
+                    val objects = amr.resources.textures[resourceStem(part.logical)]
+                    if (objects == null) part.key.startsWith("story:") || list.count { it.logical == part.logical } == 1
+                    else mod.info.file.delta.orEmpty().any { objects[it] == part.subject }
+                }
+            }
+        }
+        PreviewPage("story:$kind", title, list.mapTo(linkedSetOf()) { it.logical }, modified = changed.isNotEmpty()) {
             Section {
-                PreviewChoices(labels, Modifier.padding(vertical = 8.dp)) { index ->
+                PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = changed) { index ->
                     val part = list[index]
                     val applied by amr.applied.collectAsState()
                     // What the game has of the picture now: read again once a mod over it is switched.

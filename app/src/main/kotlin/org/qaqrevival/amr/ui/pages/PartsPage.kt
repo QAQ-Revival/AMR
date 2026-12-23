@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -298,14 +299,33 @@ internal fun PartThumbnail(modId: String?, logical: String, part: String, modifi
 // ---- the list of parts ---------------------------------------------------------------------------
 
 @Composable
-private fun PartLine(title: String, summary: String, accent: Boolean, modifier: Modifier = Modifier, opens: Boolean = false, apk: Boolean = false, tags: @Composable () -> Unit = {}) {
+internal fun ResourceTitle(title: String, logical: String?, opens: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (logical != null) ApkTag(logical.lowercase())
+        Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (opens) Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 2.dp).size(14.dp))
+    }
+}
+
+/** Only the original game resource has an origin tag, never a MOD version or a whole story. */
+@Composable
+private fun ApkTag(path: String) {
+    val amr = LocalAmr.current
+    val applied by amr.applied.collectAsState()
+    val game by amr.game.collectAsState()
+    val origin = applied.takeIf { it.server == game.server?.packageName }?.bundles?.get(path)?.originalLocation
+    // An applied MOD can be in Bundles even if its original is packaged.
+    val apk = if (origin != null) origin == OriginalLocation.APK else key(amr, path, game.server, game.versionId) {
+        val packaged by remember(amr, path) { amr.apkOnly(path) }.collectAsState(initial = false)
+        packaged
+    }
+    if (apk) Tag(stringResource(R.string.parts_in_apk), Modifier.padding(end = 6.dp), color = AmrColors.rarity(5))
+}
+
+@Composable
+private fun PartLine(title: String, summary: String, accent: Boolean, modifier: Modifier = Modifier, opens: Boolean = false, logical: String? = null, tags: @Composable () -> Unit = {}) {
     Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (apk) Tag(stringResource(R.string.parts_in_apk), Modifier.padding(end = 6.dp), color = AmrColors.rarity(5))
-            Text(title, style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            // A name that leads somewhere carries its arrow, wherever the line ends.
-            if (opens) Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 2.dp).size(14.dp))
-        }
+        ResourceTitle(title, logical, opens)
         Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 summary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -345,13 +365,6 @@ internal fun PartRow(slot: PartSlot, modifier: Modifier, title: String, onClick:
     val applied by amr.applied.collectAsState()
     val update by amr.update.collectAsState()
     val current = slot.chosen
-    val game by amr.game.collectAsState()
-    val origin = applied.bundles[slot.logical]?.originalLocation
-    // The installed MOD itself may be in Bundles even when its original is in the APK.
-    val apk by produceState(false, slot.logical, game, origin) {
-        value = false
-        value = if (origin != null) origin == OriginalLocation.APK else amr.apkOnly(slot.logical)
-    }
     Row(
         modifier.clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -360,8 +373,9 @@ internal fun PartRow(slot: PartSlot, modifier: Modifier, title: String, onClick:
         Spacer(Modifier.width(12.dp))
         PartLine(
             title,
-            current?.let { versionName(it, slot.offers) } ?: stringResource(if (slot.offers.isEmpty()) R.string.parts_none else R.string.parts_original),
-            accent = current != null, modifier = Modifier.weight(1f), apk = apk,
+            if (slot.active.size > 1) stringResource(R.string.parts_active_count, slot.active.size)
+            else current?.let { versionName(it, slot.offers) } ?: stringResource(if (slot.offers.isEmpty()) R.string.parts_none else R.string.parts_original),
+            accent = current != null, modifier = Modifier.weight(1f), logical = slot.logical,
         ) {
             val status = current?.let { statusOf(it, applied, update) }
             if (status?.needsAttention == true) StatusTag(status)
@@ -382,7 +396,7 @@ private fun PartHeader(section: PartSection) {
     val busy by amr.progress.collectAsState()
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
         Text(sectionLabel(section), style = MiuixTheme.textStyles.subtitle, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.weight(1f))
-        val used = section.slots.mapNotNull { it.chosen?.id }.distinct()
+        val used = section.slots.flatMap { it.active }.map { it.id }.distinct()
         if (section.slots.any { it.offers.isNotEmpty() }) PartAction(
             CardIcon.Restore, enabled = used.isNotEmpty() && busy == null,
             onClick = { actions.choose(emptyList(), used) },
@@ -417,7 +431,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
         partSlots(library.filter { it.info.file.logical?.lowercase() == path }, listOf(ref)).firstOrNull { it.ref == ref } ?: PartSlot(ref, emptyList())
     }
     // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
-    val first = remember(ready) { slot.chosen?.id }
+    val first = remember(ready, path, key) { slot.active.mapTo(hashSetOf()) { it.id } }
     val settings by amr.settings.collectAsState()
     val record = applied.bundles[path]
     val cache = remember(settings.quality, record) { ViewerCache() }
@@ -443,7 +457,6 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                     }
                     val chosen = slot.chosen
                     val current = chosen?.let { ViewerTarget.mod(it.id) } ?: ViewerTarget.original(path)
-                    val displayed = if ((record?.enhancedPages ?: 0) > 0) ViewerTarget.bundle(path) else current
                     if (whole) item("game-files") {
                         Section {
                             ArrowPreference(
@@ -456,22 +469,22 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                     val enhanced = settings.quality.active(quality)
                     val comparisons: @Composable (String) -> Unit = { target ->
                         if (ArtworkQuality.supportsMod(path)) {
-                            val active = target == current
+                            val active = if (chosen == null) target == current else slot.active.any { target == ViewerTarget.mod(it.id) }
                             if (!active) CompareAction(hd = false, enabled = busy == null) {
                                 navigator.push(Route.Compare(path, part, current, target))
                             }
                             CompareAction(hd = true, enabled = busy == null, enhanced = enhanced) {
-                                navigator.push(Route.Compare(path, part, target, active = active))
+                                navigator.push(Route.Compare(path, part, target, active = active && !whole && slot.active.size <= 1))
                             }
                         }
                     }
                     val preview: @Composable (String, LibraryMod?) -> Unit = { target, mod ->
-                        val shown = if (target == current) displayed else target
-                        if (whole) FilePreview(shown, path, mod) else PartPreview(shown, setOf(key))
+                        // A card shows its own layer. Only the game viewer opens the merged bundle.
+                        if (whole) FilePreview(target, path, mod) else PartPreview(target, setOf(key))
                     }
                     val version: LazyListScope.(LibraryMod) -> Unit = { mod ->
                         item(mod.id) {
-                            val used = mod.id == chosen?.id
+                            val used = mod.inUse
                             val status = if (used) statusOf(mod, applied, update) else null
                             VersionCard(
                                 title = versionName(mod, slot.offers),
@@ -480,7 +493,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                                 comparisons = { comparisons(ViewerTarget.mod(mod.id)) },
                                 enabled = busy == null && !mod.info.awaitingSplit,
                                 note = linkedNote(mod.info, key),
-                                onUse = { actions.choose(listOf(mod.id)) },
+                                onUse = { if (used) actions.choose(emptyList(), listOf(mod.id)) else actions.choose(listOf(mod.id)) },
                                 onOpen = { navigator.push(Route.Mod(mod.id)) },
                                 onMenu = { showMenu(mod.id) },
                                 tags = { if (status?.needsAttention == true) StatusTag(status) },
@@ -488,7 +501,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                         }
                     }
                     // What is in use leads; the game's own comes before the candidates not in use.
-                    slot.offers.filter { it.id == first }.forEach { version(it) }
+                    slot.offers.filter { it.id in first }.forEach { version(it) }
                     item("original") {
                         VersionCard(
                             title = stringResource(R.string.parts_original),
@@ -498,10 +511,10 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                             enabled = busy == null,
                             // Going back to the game's own takes along what the version in use shares with other parts.
                             note = chosen?.let { linkedNote(it.info, key) },
-                            onUse = { chosen?.let { actions.choose(emptyList(), listOf(it.id)) } },
+                            onUse = { actions.choose(emptyList(), slot.active.map { it.id }) },
                         ) { preview(ViewerTarget.original(path), null) }
                     }
-                    slot.offers.filter { it.id != first }.forEach { version(it) }
+                    slot.offers.filter { it.id !in first }.forEach { version(it) }
                     if (slot.offers.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
                 }
             }
@@ -532,8 +545,9 @@ internal fun CompareAction(hd: Boolean, enabled: Boolean, enhanced: Boolean = fa
     PartAction(if (hd) CardIcon.Hd else CardIcon.Compare, enabled, onClick, enhanced)
 
 @Composable
-private fun PartAction(icon: CardIcon, enabled: Boolean, onClick: () -> Unit, enhanced: Boolean = false) {
+private fun PartAction(icon: CardIcon, enabled: Boolean, onClick: () -> Unit, enhanced: Boolean = false, canDrop: Boolean = false) {
     val description = stringResource(when {
+        canDrop -> R.string.parts_disable
         icon != CardIcon.Hd -> icon.label
         enhanced -> R.string.compare_hd_on
         else -> R.string.compare_hd_off
@@ -549,7 +563,8 @@ private fun PartAction(icon: CardIcon, enabled: Boolean, onClick: () -> Unit, en
     val tint = if (enabled || current) accent else accent.copy(alpha = 0.38f)
     val source = remember { MutableInteractionSource() }
     val path = remember(icon) { icon.path.takeIf { it.isNotEmpty() }?.let { PathParser().parsePathString(it).toPath() } }
-    val target = if (current) Modifier.semantics { selected = true } else Modifier.touchTarget(source, enabled, onClick)
+    val target = Modifier.then(if (current) Modifier.semantics { selected = true } else Modifier)
+        .then(if (!current || canDrop) Modifier.touchTarget(source, enabled, onClick) else Modifier)
     Box(Modifier.size(48.dp).semantics { contentDescription = description }.then(target), contentAlignment = Alignment.Center) {
         val alpha = if (current || enhanced || icon == CardIcon.Use) 0.12f else 0.06f
         Canvas(Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = alpha))
@@ -588,7 +603,7 @@ private fun VersionCard(
             )
             Spacer(Modifier.width(8.dp))
             comparisons()
-            PartAction(if (used) CardIcon.Current else CardIcon.Use, enabled, onUse)
+            PartAction(if (used) CardIcon.Current else CardIcon.Use, enabled, onUse, canDrop = used && onOpen != null)
         }
         preview()
         if (note != null) {

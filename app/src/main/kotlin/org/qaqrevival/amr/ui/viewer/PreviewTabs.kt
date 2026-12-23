@@ -88,7 +88,7 @@ fun PreviewTabs(
     ) {
         pages.forEachIndexed { index, page -> key(page.key) {
             val active = selected == index
-            val marked = page.sources.any { !modded[it.lowercase()].isNullOrEmpty() }
+            val marked = page.modified ?: page.sources.any { !modded[it.lowercase()].isNullOrEmpty() }
             val status = if (marked) stringResource(R.string.modded_title) else null
             // Keep width stable when selection changes the text weight.
             val textWidth = remember(measurer, page.label, normalStyle, selectedStyle) {

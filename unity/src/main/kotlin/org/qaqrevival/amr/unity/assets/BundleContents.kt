@@ -20,6 +20,11 @@ data class ObjectRef(val file: Int, val pathId: Long)
  */
 data class TexturePair(val color: ObjectRef, val alpha: ObjectRef?, val premultiplied: Boolean = false, val fallbackAlpha: Boolean = false)
 
+fun TexturePair.changedBy(ids: Set<Long>) = color.pathId in ids || alpha?.pathId in ids
+fun SpineEntry.changedBy(ids: Set<Long>) = skel.pathId in ids || atlas.pathId in ids ||
+    pages.any { it?.changedBy(ids) == true }
+fun FaceSet.changedBy(ids: Set<Long>) = body.texture.changedBy(ids) || faces.any { it.image.texture.changedBy(ids) }
+
 enum class SpineRole { DYNAMIC, ENTRANCE, PORTRAIT, FRONT, BACK, BATTLE, BASE, OTHER }
 
 class SpineEntry(
@@ -113,6 +118,17 @@ class BundleContents private constructor(
         files.sumOf { file -> file.objects.sumOf { it.data.size.toLong() } }
 
     val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
+
+    /** A version may carry hundreds of untouched objects from its source game.
+     * Keep the files available for references but present only the edited entries. */
+    fun changedEntries(ids: Set<Long>): BundleContents {
+        val edited = BundleContents(files, resources, assetBundleName,
+            spines.filter { it.changedBy(ids) }, images.filter { it.texture.changedBy(ids) },
+            sounds.filter { it.ref.pathId in ids }, faces.filter { it.changedBy(ids) },
+            texts.filter { it.ref.pathId in ids }, effectOnly)
+        // Some edits (e.g. material parameters) have no standalone preview.
+        return if (edited.isEmpty) this else edited
+    }
 
     /** Respect the same container spans as the game writer, including shared masks. */
     fun excludedTextureIds(parts: Set<String>): Set<Long>? {

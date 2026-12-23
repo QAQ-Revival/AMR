@@ -11,6 +11,21 @@ import org.qaqrevival.amr.game.GameIndex
 import java.io.File
 
 class DeviceIndexTest {
+    @Test fun bundleTitleAndMemberNamesAreIndependentOfOrder() {
+        val key = "pkgrps/btl_pfb_tokens_0.ab"
+        val catalog = ResourceCatalog(
+            entities = mapOf("trap_084_aidkit" to "急救包", "token_10001_deepcl_tentac" to "触手",
+                "token_10027_ironmn_pile1" to "平台", "token_10027_ironmn_pile3" to "原型机"),
+            members = mapOf(key to listOf("触手", "急救包")),
+        )
+        assertEquals(1, catalog.packNumber(key))
+        assertEquals(null, catalog.gameName(key))
+        assertEquals("急救包", catalog.memberName("trap_084_aidkit"))
+        assertEquals("触手", catalog.memberName("token_10001_deepcl_tentacle"))
+        assertEquals("原型机", catalog.memberName("token_10027_ironmn_pile3"))
+        assertEquals(null, catalog.memberName("token_10027_unknown"))
+    }
+
     @Test
     fun referencesIgnoreDialogueAndExpressionsButPreservePortraitVariants() {
         val refs = ScriptRefs.parse("a", """

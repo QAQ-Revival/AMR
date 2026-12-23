@@ -24,10 +24,8 @@ import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.library.hasParts
 import org.qaqrevival.amr.ui.Section
-import org.qaqrevival.amr.ui.listSeparator
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.viewer.PartStill
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,8 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.library.ContentTypes
@@ -65,10 +61,8 @@ import org.qaqrevival.amr.ui.subjectsOf
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 /** What a list of the game's things shows: those with versions, or everything the game has. */
@@ -186,6 +180,7 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
     // Names of the files with mods, which are few; the others are named as their rows are drawn.
     val names = HashMap<String, String>(all.size)
     for (subject in all) names[subject.key] = subjectName(subject)
+    val packFormat = stringResource(R.string.resource_numbered_pack)
     val withMods = remember(all) { all.flatMap { it.mods }.distinctBy { it.id }.size }
     PageScaffold(
         title = stringResource(category.label),
@@ -200,7 +195,8 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
             if (q.isEmpty()) return@PageSearch
             val found = everything.filter {
                 names[it.key].orEmpty().lowercase().contains(q) || it.key.contains(q) || amr.resources.members[it.key].orEmpty().any { name -> name.contains(q, true) } || it.mods.any { m -> m.info.name.lowercase().contains(q) } ||
-                    (it.mods.isEmpty() && catalogName(amr.resources, it.key)?.lowercase()?.contains(q) == true)
+                    (it.mods.isEmpty() && (catalogName(amr.resources, it.key)?.contains(q, true) == true ||
+                        amr.resources.packNumber(it.key)?.let { n -> packFormat.format(n).contains(q, true) } == true))
             }
             if (found.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_search_empty), icon = MiuixIcons.Symbol.Backup) }
             items(found, key = { it.key }) { SubjectRow(it, names[it.key], Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(it.key)) } }
@@ -240,7 +236,7 @@ private fun SubjectRow(subject: Subject, name: String?, modifier: Modifier = Mod
             SubjectPicture(subject, lead, Modifier.size(52.dp), corner = 10.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(name ?: subjectName(subject), style = MiuixTheme.textStyles.headline2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ResourceTitle(name ?: subjectName(subject), subject.logical)
                 Spacer(Modifier.height(6.dp))
                 SubjectTags(subject)
             }
@@ -283,10 +279,7 @@ fun SubjectPage(key: String) {
     val title = subjectName(subject)
     val section = stringResource(subjectSection(subject))
     if (logical != null && !hasParts(logical)) {
-        PartPage(logical, WHOLE_FILE, title, section) {
-            // What a file that holds many things has in it, by the game's own names.
-            amr.resources.members[subject.key]?.let { names -> item("members") { Footnote(names.joinToString(listSeparator()), Modifier.padding(bottom = AmrDimens.Gap)) } }
-        }
+        PartPage(logical, WHOLE_FILE, title, section)
         return
     }
     val parts = rememberParts(subject.mods)

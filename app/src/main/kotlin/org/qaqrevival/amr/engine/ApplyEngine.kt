@@ -448,6 +448,31 @@ class ApplyEngine(
         return bytes
     }
 
+    /** The applied layers own the marks, not the bundle or its HD output. Use
+     * stored object deltas for the current revision. Older whole-file imports
+     * must be checked against today's pristine file without enabling new edits. */
+    internal fun visibleEdits(session: GameSession, info: AbInfo, record: AppliedBundle): Set<Long> {
+        if (record.layers.isEmpty() || record.versionId != session.index.versionId) return emptySet()
+        val layers = record.layers.mapNotNull { key ->
+            library.get(key.substringBefore(':'))?.takeIf { it.inUse && it.layerKey == key }
+        }
+        if (layers.isEmpty() || !isIntact(session.fs, session.paths.bundle(info.stored), info, record)) return emptySet()
+        val base by lazy { BundleFile.read(pristine(session, info, record).bytes) }
+        return buildSet {
+            for (layer in layers) {
+                val file = layer.file
+                val saved = file.delta
+                if (saved != null && file.deltaVersion == session.index.versionId && !needsComparison(file, session.index.versionId)) {
+                    addAll(saved)
+                } else if (file.kind == FileKind.BUNDLE) {
+                    val mod = BundleFile.read(library.fileOf(layer.info).readBytes())
+                    val diff = BundleMerger.delta(base, mod, codec)
+                    if (diff.matchedFile) addAll(if (saved == null) diff.delta else diff.delta.intersect(saved.toSet()))
+                }
+            }
+        }
+    }
+
     /** Read-only A/B preview. Reuse the real merge order, never substitute a stale
      * backup or omit a version in use when comparing with the installed output. */
     internal fun beforeEnhancement(session: GameSession, info: AbInfo): ByteArray? {

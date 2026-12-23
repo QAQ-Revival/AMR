@@ -596,8 +596,8 @@ fun ModThumbnail(mod: LibraryMod, modifier: Modifier = Modifier, corner: Dp = 12
     val logical = info.file.logical
     val part = info.parts.firstOrNull()
     val supplied = info.previews.firstOrNull { !it.startsWith("render") }
-    if (supplied == null && part != null && logical != null) {
-        PartThumbnail(mod.id, logical.lowercase(), part, modifier, corner)
+    if (supplied == null && logical != null && (part != null || logical.startsWith("skinpack/token_"))) {
+        PartThumbnail(mod.id, logical.lowercase(), part ?: org.qaqrevival.amr.viewer.PartStill.FILE, modifier, corner)
         return
     }
     val preview = supplied ?: info.previews.firstOrNull()

@@ -153,7 +153,7 @@ class ModLibrary(val root: File, private val choicesFile: File) {
                 info.fingerprint.isNotBlank() && info.fingerprint == other.fingerprint)
     }
 
-    /** The versions the game is to have, always in the same order: no two share a part, so the order decides nothing. */
+    /** The versions the game is to have, always in the same order: only compatible edits may share a part. */
     fun chosen(): List<LibraryMod> = _mods.value.filter { it.inUse }.sortedWith(ORDER)
 
     private fun write(dir: File, info: ModInfo) =
@@ -318,7 +318,11 @@ class ModLibrary(val root: File, private val choicesFile: File) {
 
     private fun writeChoices(mods: List<LibraryMod> = _mods.value, marked: Set<String> = kept) {
         val chosen = sortedMapOf<String, String>()
-        for (mod in mods) if (mod.inUse) for (slot in mod.info.slots) chosen["${slot.logical}|${slot.key}"] = mod.id
+        for (mod in mods) if (mod.inUse) for (slot in mod.info.slots) {
+            val key = "${slot.logical}|${slot.key}"
+            // Older saves use a single key per slot. Readers restore the distinct values.
+            chosen[if (key in chosen) "$key|${mod.id}" else key] = mod.id
+        }
         choicesFile.writeTextAtomically(AppJson.encodeToString(Choices.serializer(), Choices(chosen, marked)))
     }
 

@@ -100,6 +100,7 @@ fun resourceName(logical: String, delta: List<Long>? = null): String {
     catalog.gameName(path)?.let { title ->
         return if (path.endsWith("/lightingdata.ab")) title + " · " + stringResource(R.string.resource_kind_lighting) else title
     }
+    catalog.packNumber(path)?.let { return stringResource(R.string.resource_numbered_pack, it) }
     if (type == ContentTypes.STORY) {
         val op = catalog.portraitOwner(stem)?.let { amr.operator(it) }
         val name = op?.let { operatorName(it) } ?: StoryPortraits.npcNames[StoryPortraits.identity(stem)] ?: return original

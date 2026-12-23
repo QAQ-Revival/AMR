@@ -57,7 +57,29 @@ class ResourceCatalog(
         }
         val direct = entities[stem] ?: entities[id] ?: stages[stem] ?: events[stem] ?: titles[stem]
         if (!direct.isNullOrBlank()) return direct
-        return members[key]?.joinToString("、", limit = 2, truncated = "…")
+        return members[key]?.singleOrNull()
+    }
+
+    // Bundle numbers come from the game, never the filtered or recently viewed order.
+    fun packNumber(logical: String): Int? {
+        val key = logical.lowercase()
+        if ((members[key]?.size ?: 0) < 2) return null
+        return key.substringAfterLast('_').removeSuffix(".ab").toIntOrNull()?.plus(1)
+    }
+
+    private fun String.entityNumber() = substringBefore('_') + "_" + substringAfter('_').substringBefore('_')
+
+    private val entityIds by lazy {
+        entities.entries.filter { it.key.startsWith("token_") || it.key.startsWith("trap_") }
+            .groupBy({ it.key.entityNumber() }, { it.value }).mapValues { it.value.distinct().singleOrNull() }
+    }
+
+    /** Old Spine names sometimes spell the last word differently, e.g. tentacle vs tentac.
+     * A numeric ID alone is usable only when all of its entries have the same name. */
+    fun memberName(name: String): String? {
+        val id = name.substringAfterLast('/').lowercase().removePrefix("front_").removePrefix("back_")
+            .removePrefix("build_").removeSuffix(".skel").removeSuffix(".prefab")
+        return entities[id] ?: enemyName(id) ?: entityIds[id.entityNumber()]
     }
 
     fun portraitOwner(path: String): String? =

@@ -118,7 +118,11 @@ class BundleViewer private constructor(
                 if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle, consume = true)
             }
             val linked = if (file.effects != null && content.isEmpty) file.effects.invoke(content.effectTargets()) else null
-            val contents = linked ?: content
+            val contents = when {
+                linked != null -> linked
+                file.original != null && file.changed.isNotEmpty() && !file.textureOnly -> content.changedEntries(file.changed)
+                else -> content
+            }
             BundleViewer(file, contents, media, exclusions?.let { contents.excludedTextureIds(it) })
         }
     }

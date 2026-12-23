@@ -73,6 +73,7 @@ import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.assets.FaceSet
 import org.qaqrevival.amr.unity.assets.ImageEntry
 import org.qaqrevival.amr.unity.assets.SpineEntry
+import org.qaqrevival.amr.unity.assets.changedBy
 import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.spine.SkeletonBinary
 import org.qaqrevival.amr.viewer.BundleViewer
@@ -105,6 +106,7 @@ fun tabsOf(viewer: BundleViewer): List<PreviewTab> {
     val c = viewer.contents
     // Outfits lead with their artwork, the models after it.
     val artworkFirst = viewer.file.type == ContentTypes.ORIGINAL || viewer.file.type == ContentTypes.SKIN
+    val edits = viewer.file.changed
     return buildList {
         if (artworkFirst && c.images.any { it.primary }) add(PreviewTab.ARTWORK)
         if (c.spines.any { it.role in ANIMATED }) add(PreviewTab.DYNAMIC)
@@ -114,6 +116,17 @@ fun tabsOf(viewer: BundleViewer): List<PreviewTab> {
         if (viewer.sounds.isNotEmpty()) add(PreviewTab.SOUNDS)
         if (c.images.any { !it.primary }) add(PreviewTab.TEXTURES)
         if (c.texts.isNotEmpty()) add(PreviewTab.TEXTS)
+    }.sortedByDescending { tab ->
+        when (tab) {
+            PreviewTab.ARTWORK -> c.images.any { it.primary && it.texture.changedBy(edits) }
+            PreviewTab.TEXTURES -> c.images.any { !it.primary && it.texture.changedBy(edits) }
+            PreviewTab.STORY -> c.faces.any { it.changedBy(edits) }
+            PreviewTab.DYNAMIC -> c.spines.any { it.role in ANIMATED && it.changedBy(edits) }
+            PreviewTab.MODELS -> c.spines.any { it.role !in ANIMATED && it.changedBy(edits) }
+            PreviewTab.SOUNDS -> c.sounds.any { it.ref.pathId in edits }
+            PreviewTab.TEXTS -> c.texts.any { it.ref.pathId in edits }
+            PreviewTab.PICTURES -> false
+        }
     }
 }
 
@@ -138,7 +151,7 @@ fun TabContent(viewer: BundleViewer, tab: PreviewTab) {
         PreviewTab.MODELS -> SpinePanel(viewer, c.spines.filter { it.role !in ANIMATED })
         PreviewTab.ARTWORK -> ArtworkPanel(viewer, c.images.filter { it.primary })
         PreviewTab.STORY -> StoryPanel(viewer, c.faces)
-        PreviewTab.SOUNDS -> Column(Modifier.padding(vertical = 4.dp)) { viewer.sounds.forEach { SoundRow(viewer, it) } }
+        PreviewTab.SOUNDS -> Column(Modifier.padding(vertical = 4.dp)) { viewer.sounds.sortedByDescending { sound -> sound.parts.any { it.ref.pathId in viewer.file.changed } }.forEach { SoundRow(viewer, it) } }
         PreviewTab.TEXTURES -> TextureGrid(viewer, c.images.filter { !it.primary })
         PreviewTab.TEXTS -> Column(Modifier.padding(vertical = 6.dp)) {
             c.texts.forEach {
@@ -332,6 +345,15 @@ private fun OwnPicture(mod: LibraryMod, name: String) {
 fun outfitLabel(name: String): String {
     val amr = LocalAmr.current
     val lower = name.lowercase()
+    if (lower.startsWith("token_") && '#' in lower) {
+        val owner = lower.split('_').getOrNull(2)
+        val suffix = lower.substringAfterLast('_')
+        val operators by amr.operators.collectAsState()
+        val outfit = operators.firstOrNull { it.id.substringAfterLast('_') == owner }
+            ?.skins?.firstOrNull { skin -> skin.aliases.any { it.endsWith("_$suffix") } }
+        outfit?.name?.takeIf { it.isNotBlank() }?.let { return it }
+    }
+    amr.resources.memberName(lower)?.let { return it }
     val operatorId = Regex("char_\\d+_[a-z0-9]+").find(lower)?.value
     val skin = amr.skin(lower) ?: operatorId?.let { amr.operator(it) }?.skins?.firstOrNull { lower in it.aliases }
     return when {
@@ -386,6 +408,9 @@ private fun roleLabel(role: SpineRole): String = stringResource(
 
 // ---- Spine ---------------------------------------------------------------------------------------
 
+internal inline fun <T> List<T>.marked(test: (T) -> Boolean): Set<Int> =
+    indices.filterTo(linkedSetOf()) { test(this[it]) }
+
 /** Keep variants of the same outfit distinguishable without exposing their asset suffixes. */
 internal fun numberedLabels(labels: List<String>): List<String> = labels.mapIndexed { i, label ->
     if (labels.count { it == label } > 1) "$label ${labels.take(i + 1).count { it == label }}" else label
@@ -395,9 +420,13 @@ internal fun numberedLabels(labels: List<String>): List<String> = labels.mapInde
 private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
     val subjects = remember(entries) { entries.map { it.subject }.distinct().sortedBy { it.endsWith("_sp", true) } }
     val labels = numberedLabels(subjects.map { outfitLabel(it) })
-    PreviewChoices(labels, Modifier.padding(vertical = 8.dp)) { subject ->
+    val edits = viewer.file.changed
+    val changed = entries.filter { it.changedBy(edits) }.mapTo(hashSetOf()) { it.subject }
+    PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = subjects.marked { it in changed }) { subject ->
         val roles = remember(entries, subject) { entries.filter { it.subject == subjects[subject] }.sortedBy { it.role.ordinal } }
-        PreviewChoices(roles.map { roleLabel(it.role) }) { role -> SpineView(viewer, roles[role]) }
+        PreviewChoices(roles.map { roleLabel(it.role) }, changed = roles.marked { it.changedBy(edits) }) { role ->
+            SpineView(viewer, roles[role])
+        }
     }
 }
 
@@ -590,13 +619,15 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
                 else -> stringResource(R.string.viewer_image_label, 0).substringBefore('0').trim()
             }
         }
-        PreviewChoices(titles, Modifier.padding(vertical = 8.dp)) { kind ->
+        fun edited(entry: ImageEntry) = entry.texture.changedBy(viewer.file.changed)
+        PreviewChoices(titles, Modifier.padding(vertical = 8.dp), changed = groups.marked { it.any(::edited) }) { kind ->
             val group = groups[kind]
-            PreviewChoices(group.indices.map { "${titles[kind]} ${it + 1}" }, tabsBelow = true) { ImageRow(viewer, group[it]) }
+            PreviewChoices(group.indices.map { "${titles[kind]} ${it + 1}" }, tabsBelow = true, changed = group.marked(::edited)) { ImageRow(viewer, group[it]) }
         }
         return
     }
     // 默认 / 精一 / 精二 only mean something in a default-look pack; story bundles use the same names.
+    val catalog = LocalAmr.current.resources
     val stages = viewer.file.type == ContentTypes.ORIGINAL
     val ordered = remember(images) { images.sortedWith(compareBy({ (if (stages) stageOf(it.name) else null) ?: 3 }, { it.name.lowercase() })) }
     val labels = ordered.mapIndexed { i, image ->
@@ -604,18 +635,14 @@ private fun ArtworkPanel(viewer: BundleViewer, images: List<ImageEntry>) {
             stages -> artworkLabel(image.name)
             viewer.file.type == ContentTypes.SKIN -> outfitLabel(image.name)
             viewer.file.type == ContentTypes.CG -> stringResource(R.string.viewer_scene_label, i + 1)
-            else -> stringResource(R.string.viewer_image_label, i + 1)
+            else -> catalog.memberName(image.name) ?: stringResource(R.string.viewer_image_label, i + 1)
         }
     }
     // Two pictures of one outfit get numbered rather than sharing a name.
     val shown = numberedLabels(labels)
-    // An album a mod changes in part opens on a picture it changes, the one its cover shows, and
-    // marks those: the first picture is often one the mod leaves as the game has it.
-    val changed = viewer.file.changed
-    fun touched(image: ImageEntry) = image.texture.color.pathId in changed || image.texture.alpha?.pathId?.let { it in changed } == true
-    val marked = if (changed.isEmpty() || ordered.all(::touched) || ordered.none(::touched)) shown
-        else shown.mapIndexed { i, label -> if (touched(ordered[i])) "• $label" else label }
-    PreviewChoices(marked, Modifier.padding(vertical = 8.dp), initial = ordered.indexOfFirst(::touched).coerceAtLeast(0)) { ImageRow(viewer, ordered[it]) }
+    PreviewChoices(shown, Modifier.padding(vertical = 8.dp), changed = ordered.marked { it.texture.changedBy(viewer.file.changed) }) {
+        ImageRow(viewer, ordered[it])
+    }
 }
 
 @Composable
@@ -666,13 +693,13 @@ private fun Portrait(set: FaceSet, body: ImageBitmap?, face: ImageBitmap?, whole
 @Composable
 private fun StoryPanel(viewer: BundleViewer, sets: List<FaceSet>) {
     val labels = sets.indices.map { stringResource(R.string.viewer_portrait_label, it + 1) }
-    PreviewChoices(labels, Modifier.padding(vertical = 8.dp)) { index ->
+    PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = sets.marked { it.changedBy(viewer.file.changed) }) { index ->
         val set = sets[index]
         val body = rememberImage(viewer, set.body)
         val faces = set.faces.map {
             if (it.label.toIntOrNull() != null) stringResource(R.string.viewer_expression_label, it.label) else it.label
         }
-        PreviewChoices(faces.ifEmpty { listOf("") }, tabsBelow = true) { faceIndex ->
+        PreviewChoices(faces.ifEmpty { listOf("") }, tabsBelow = true, changed = set.faces.marked { it.image.texture.changedBy(viewer.file.changed) }) { faceIndex ->
             val selected = set.faces.getOrNull(faceIndex)
             val face = selected?.let { rememberImage(viewer, it.image, if (it.wholeBody) 2048 else 1024) }
             val wholeBody = selected?.wholeBody == true
@@ -793,7 +820,7 @@ private fun clock(seconds: Float): String {
 /** One tab of a preview: what it is called and what it shows. */
 class PreviewPage(
     val key: String, val label: String, val sources: Set<String> = emptySet(),
-    val visual: Boolean = true, val content: @Composable () -> Unit,
+    val visual: Boolean = true, val modified: Boolean? = null, val content: @Composable () -> Unit,
 )
 
 val ViewerFile.hasVisualPreview: Boolean
@@ -836,13 +863,13 @@ internal fun outfitOrder(amr: AmrController, keys: Collection<String>): List<Str
     return keys.sortedWith(compareBy({ rank(it) }, { it }))
 }
 
-private class Choice(val label: String, val content: @Composable () -> Unit)
+private class Choice(val label: String, val modified: Boolean, val content: @Composable () -> Unit)
 
 /** One outfit: its artwork and each of its models (and animated artwork), one at a time. */
 @Composable
 private fun OutfitPanel(key: String, choices: List<Choice>) {
     key(key) {
-        PreviewChoices(choices.map { it.label }, Modifier.padding(vertical = 8.dp)) { choices[it].content() }
+        PreviewChoices(choices.map { it.label }, Modifier.padding(vertical = 8.dp), changed = choices.marked { it.modified }) { choices[it].content() }
     }
 }
 
@@ -850,13 +877,13 @@ private fun OutfitPanel(key: String, choices: List<Choice>) {
 @Composable
 private fun outfitChoices(art: BundleViewer?, images: List<ImageEntry>, models: BundleViewer?, spines: List<SpineEntry>, dynamic: List<ViewerFile>): List<Choice> {
     val list = ArrayList<Choice>()
-    if (art != null && images.isNotEmpty()) list += Choice(stringResource(R.string.viewer_illustrations)) { ArtworkPanel(art, images) }
+    if (art != null && images.isNotEmpty()) list += Choice(stringResource(R.string.viewer_illustrations), images.any { it.texture.changedBy(art.file.changed) }) { ArtworkPanel(art, images) }
     if (models != null) {
-        for (entry in spines.sortedBy { it.role.ordinal }) list += Choice(roleLabel(entry.role)) { SpineView(models, entry) }
+        for (entry in spines.sortedBy { it.role.ordinal }) list += Choice(roleLabel(entry.role), entry.changedBy(models.file.changed)) { SpineView(models, entry) }
     }
     dynamic.forEachIndexed { i, file ->
         val label = stringResource(R.string.content_dynamic) + if (dynamic.size > 1) " ${i + 1}" else ""
-        list += Choice(label) { DynamicFile(file) }
+        list += Choice(label, file.changed.isNotEmpty()) { DynamicFile(file) }
     }
     return list
 }
@@ -962,7 +989,7 @@ fun rememberPages(viewer: BundleViewer): List<PreviewPage> {
         }
         animated.isNotEmpty() && artwork.isEmpty() && models.isEmpty() -> {
             // Animated artwork is one outfit: its tabs are the artwork, its entrance and its portrait.
-            for (role in animated.map { it.role }.distinct().sortedBy { it.ordinal }) {
+            for (role in animated.map { it.role }.distinct().sortedBy { it.ordinal }.sortedByDescending { role -> animated.any { it.role == role && it.changedBy(viewer.file.changed) } }) {
                 val entries = animated.filter { it.role == role }
                 pages += PreviewPage("role:$role", roleLabel(role)) {
                     Column(Modifier.padding(vertical = 8.dp)) {
@@ -1022,14 +1049,14 @@ fun rememberGamePages(files: List<ViewerFile>): List<PreviewPage>? {
         if (choices.isEmpty()) continue
         val label = outfitName(key)
         val sources = (outfit.art.keys.map { it.file.title } + outfit.models.keys.map { it.file.title } + outfit.dynamic.map { it.title }).toSet()
-        pages += PreviewPage("outfit:$key", label, sources) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
+        pages += PreviewPage("outfit:$key", label, sources, modified = choices.any { it.modified }) { org.qaqrevival.amr.ui.Section { OutfitPanel("game:$key", choices) } }
     }
     for ((file, result) in results) {
         val error = result?.exceptionOrNull() ?: continue
         pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title), visual = false) { PreviewReadError(error) }
     }
     for (file in files.filter { it.type != ContentTypes.ORIGINAL && it.type != ContentTypes.SKIN && it.type != ContentTypes.DYNAMIC }) {
-        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title), visual = file.hasVisualPreview) { FileContent(file) }
+        pages += PreviewPage(file.key, fileTabLabel(file), setOf(file.title), visual = file.hasVisualPreview, modified = file.changed.isNotEmpty()) { FileContent(file) }
     }
     return pages
 }
@@ -1072,7 +1099,9 @@ fun rememberModded(logicals: List<String>): Map<String, List<LibraryMod>> {
         val byId = mods.associateBy { it.id }
         logicals.mapNotNull { logical ->
             val record = applied.bundles[logical.lowercase()] ?: return@mapNotNull null
-            val list = record.layers.mapNotNull { byId[it.substringBefore(':')] }.filter { it.inUse }.distinctBy { it.id }
+            val list = record.layers.mapNotNull { key -> byId[key.substringBefore(':')]?.takeIf {
+                    it.inUse && it.layerKey == key && !it.info.changesNothing
+                } }.distinctBy { it.id }
             if (list.isEmpty()) null else logical to list
         }.toMap()
     }
