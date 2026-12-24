@@ -24,6 +24,9 @@ import kotlinx.coroutines.delay
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.*
 import org.qaqrevival.amr.ui.*
+import org.qaqrevival.amr.ui.Wide
+import org.qaqrevival.amr.ui.hasRail
+import org.qaqrevival.amr.ui.pageMargin
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
@@ -31,6 +34,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.*
+import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -80,6 +84,7 @@ fun LogsPage() {
         subtitle = level?.let { levelName(it) }.orEmpty(),
         onBack = { navigator.pop() },
         extraBottom = 70.dp,
+        maxWidth = Wide.Column,
         menu = menu,
         actions = {
             if (shown.isNotEmpty()) TopBarButton(MiuixIcons.Symbol.Share, stringResource(R.string.logs_export)) {
@@ -91,7 +96,7 @@ fun LogsPage() {
                 state = search,
                 label = stringResource(R.string.logs_search),
                 lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surface).navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surface).navigationBarsPadding().imePadding().padding(horizontal = pageMargin(Wide.Column) + 16.dp, vertical = 8.dp),
                 leadingIcon = { Icon(symbol(MiuixIcons.Symbol.Search), contentDescription = null, modifier = Modifier.padding(start = 14.dp, end = 8.dp).size(20.dp)) },
                 trailingIcon = if (search.text.isNotEmpty()) {{
                     TopBarButton(MiuixIcons.Symbol.Close1, stringResource(R.string.action_clear)) { search.edit { replace(0, length, "") } }
@@ -142,6 +147,7 @@ fun LogsPage() {
         dismiss = stringResource(R.string.action_ok),
         confirm = stringResource(R.string.logs_copy),
         onConfirm = { detail?.let { amr.copyText(it.detail()) } },
+        maxWidth = if (hasRail()) 640.dp else DialogDefaults.MaxWidth,
     ) {
         Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             SelectionContainer { Text(detail?.detail().orEmpty(), fontFamily = FontFamily.Monospace, fontSize = 14.sp) }

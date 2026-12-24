@@ -1,6 +1,7 @@
 package org.qaqrevival.amr.ui.pages
 
 import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.SectionTitle
 import org.qaqrevival.amr.ui.UNASSIGNED
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.ui.keyStories
 import org.qaqrevival.amr.ui.allStories
+import org.qaqrevival.amr.ui.cardColumns
+import org.qaqrevival.amr.ui.cards
 import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.ui.storyBackground
 import androidx.compose.runtime.remember
@@ -60,7 +63,6 @@ import org.qaqrevival.amr.ui.storyTitle
 import org.qaqrevival.amr.ui.subjectsOf
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
@@ -145,11 +147,12 @@ fun StoriesPage(switch: PageSwitch?) {
             )
         },
     ) { padding, modifier ->
+        val columns = cardColumns()
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (visible.isEmpty()) item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
             for ((section, groups) in visible.groupBy { it.kind }) {
-                if (current == null) item("section:$section") { SmallTitle(stringResource(section.label)) }
-                items(groups, key = { it.id }) { StoryRow(it) }
+                if (current == null) item("section:$section") { SectionTitle(stringResource(section.label)) }
+                cards(groups, columns, key = { it.id }) { StoryRow(it) }
             }
         }
     }
@@ -235,13 +238,14 @@ fun StoryPage(id: String) {
     val mods = group?.mods.orEmpty()
     val parts = rememberParts(mods, storyId = id, game = ViewerTarget.story(id).takeIf { known })
     val current = filter?.takeIf { it in parts.types }
-    PageScaffold(
+    PartsPanes(Route.Story(id), parts, current) { PageScaffold(
         title = storyTitle(id),
         subtitle = pluralStringResource(R.plurals.operator_mods, count, count),
         onBack = { navigator.pop() },
         pinned = { TypeTabs(parts.types, current) { filter = it } },
         scrollKey = current,
     ) { padding, modifier ->
+        val columns = cardColumns(max = 2)
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (group == null && !known) {
                 item { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
@@ -258,7 +262,7 @@ fun StoryPage(id: String) {
                 }
             }
             if (parts.sections.isEmpty()) item("parts-none") { EmptyState(stringResource(R.string.parts_none), icon = MiuixIcons.Symbol.Backup) }
-            partSections(parts, current)
+            partSections(parts, current, columns)
         }
-    }
+    } }
 }

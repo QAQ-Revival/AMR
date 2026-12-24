@@ -42,13 +42,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.qaqrevival.amr.R
+import org.qaqrevival.amr.core.AppRelease
 import org.qaqrevival.amr.core.isNewerVersion
+import org.qaqrevival.amr.engine.UpdateReport
 import org.qaqrevival.amr.game.GameStatus
 import org.qaqrevival.amr.privileged.AccessState
 import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
+import org.qaqrevival.amr.ui.CardLine
 import org.qaqrevival.amr.ui.ImportBatch
 import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.LocalAmr
@@ -58,17 +61,20 @@ import org.qaqrevival.amr.ui.MainTab
 import org.qaqrevival.amr.ui.ModThumbnail
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Route
+import org.qaqrevival.amr.ui.SectionTitle
 import org.qaqrevival.amr.ui.StatusDot
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
 import org.qaqrevival.amr.ui.batchTitle
+import org.qaqrevival.amr.ui.cardColumns
+import org.qaqrevival.amr.ui.cards
 import org.qaqrevival.amr.ui.dateTime
 import org.qaqrevival.amr.ui.importBatches
+import org.qaqrevival.amr.ui.pageWidth
 import org.qaqrevival.amr.ui.symbol
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -108,7 +114,9 @@ fun HomePage() {
     val stopped by amr.upgradeStopped.collectAsState()
     val busy = progress != null
     val used = remember(mods) { mods.count { it.inUse } }
-    val recent = remember(mods) { importBatches(mods).take(8) }
+    // As many tiles to a line as fit, in full lines, where they are not one row to swipe through.
+    val tiles = cardColumns(card = 176.dp, max = 6)
+    val recent = remember(mods) { importBatches(mods).take(12) }
 
     PageScaffold(
         title = stringResource(R.string.app_name),
@@ -133,115 +141,65 @@ fun HomePage() {
             }
         },
     ) { padding, modifier ->
+        val gameCard: @Composable (Modifier) -> Unit = { size ->
+            GameCard(
+                game = game,
+                access = access,
+                used = used,
+                replaced = applied.bundles.size,
+                total = mods.size,
+                busy = busy,
+                onLaunch = { amr.launchGame() },
+                onRepair = { amr.repair() },
+                onEnabled = { chrome.select(MainTab.MODS) },
+                onReplaced = { navigator.push(Route.Applied) },
+                onAccess = { navigator.push(Route.Access) },
+                modifier = size,
+            )
+        }
+        val shortcuts: List<@Composable RowScope.() -> Unit> = listOf(
+            { Shortcut(MiuixIcons.Symbol.Import, stringResource(R.string.action_import)) { chrome.importChooser = true } },
+            { Shortcut(MiuixIcons.Symbol.Search, stringResource(R.string.home_scan), enabled = !busy) { amr.scanDownloads() } },
+            { Shortcut(MiuixIcons.Symbol.Waiting, stringResource(R.string.imports_title)) { navigator.push(Route.Imports) } },
+            { Shortcut(MiuixIcons.Symbol.Notes, stringResource(R.string.logs_title)) { navigator.push(Route.Logs) } },
+        )
+        val notices = homeNotices(stopped, access, update.takeIf { !busy }, release, notifications, busy)
+        // What a phone has one under another stands side by side where there is the width for it.
+        val wide = pageWidth() >= TWO_COLUMNS
         LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
-            item("game") {
-                GameCard(
-                    game = game,
-                    access = access,
-                    used = used,
-                    replaced = applied.bundles.size,
-                    total = mods.size,
-                    busy = busy,
-                    onLaunch = { amr.launchGame() },
-                    onRepair = { amr.repair() },
-                    onEnabled = { chrome.select(MainTab.MODS) },
-                    onReplaced = { navigator.push(Route.Applied) },
-                    onAccess = { navigator.push(Route.Access) },
-                )
-            }
-
-            stopped?.let { reason ->
-                item("upgrade") {
-                    Notice(
-                        icon = MiuixIcons.Symbol.Backup,
-                        tint = AmrColors.Warning,
-                        title = stringResource(R.string.upgrade_unfinished),
-                        text = reason,
-                        action = stringResource(R.string.action_retry),
-                        actionEnabled = !busy,
-                        primary = true,
-                        onAction = { amr.upgradeLibrary() },
-                    )
-                }
-            }
-
-            if (access !is AccessState.Ready && access !is AccessState.Connecting) {
-                item("access") {
-                    Notice(
-                        icon = MiuixIcons.Symbol.Lock,
-                        tint = AmrColors.Warning,
-                        title = stringResource(R.string.home_access_needed),
-                        text = (access as? AccessState.Unavailable)?.reason ?: stringResource(R.string.setup_needed),
-                        action = stringResource(R.string.home_access_action),
-                        primary = true,
-                        onAction = { navigator.push(Route.Access) },
-                    )
-                }
-            }
-
-            update?.takeIf { it.needsRepair && !busy }?.let { report ->
-                item("repair") {
-                    val lines = buildList {
-                        if (report.versionChanged) add(stringResource(R.string.home_version_change, report.oldVersion, report.newVersion))
-                        if (report.overwritten.isNotEmpty()) add(pluralStringResource(R.plurals.home_overwritten, report.overwritten.size, report.overwritten.size))
-                        if (report.selectionChanges.isNotEmpty()) add(stringResource(R.string.home_selection_changes, report.selectionChanges.size))
-                        if (report.affectedMods.isNotEmpty()) add(pluralStringResource(R.plurals.home_affected, report.affectedMods.size, report.affectedMods.size))
+            if (wide) {
+                item("game") {
+                    CardLine(even = true) {
+                        gameCard(Modifier.weight(1.6f).fillMaxHeight())
+                        Card(Modifier.weight(1f).padding(horizontal = AmrDimens.Page).fillMaxHeight()) {
+                            Column(Modifier.fillMaxHeight().padding(4.dp)) {
+                                for (line in shortcuts.chunked(2)) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) { line.forEach { it() } }
+                            }
+                        }
                     }
-                    Notice(
-                        icon = MiuixIcons.Symbol.Repair2,
-                        tint = AmrColors.Warning,
-                        title = stringResource(if (report.versionChanged) R.string.home_game_updated else R.string.home_mods_pending),
-                        text = lines.joinToString("\n"),
-                        action = stringResource(R.string.home_repair_button),
-                        actionEnabled = !busy,
-                        primary = true,
-                        onAction = { amr.repair() },
-                    )
                 }
+            } else {
+                item("game") { gameCard(Modifier) }
             }
 
-            release?.takeIf { isNewerVersion(it.version, amr.info.versionName) }?.let { r ->
-                item("app-update") {
-                    Notice(
-                        icon = MiuixIcons.Symbol.Update,
-                        tint = MiuixTheme.colorScheme.primary,
-                        title = stringResource(R.string.home_app_update, r.version),
-                        text = r.notes.lines().firstOrNull { it.isNotBlank() }?.trim() ?: stringResource(R.string.home_app_update_hint),
-                        action = stringResource(R.string.action_download),
-                        onAction = { amr.openUrl(r.apkUrl ?: r.pageUrl) },
-                    )
-                }
-            }
+            cards(notices, if (wide) notices.size.coerceIn(1, 2) else 1, key = { it.key }) { it.content() }
 
-            if (!notifications) {
-                item("notify") {
-                    Notice(
-                        icon = MiuixIcons.Symbol.Notifications,
-                        tint = MiuixTheme.colorScheme.primary,
-                        title = stringResource(R.string.home_enable_notifications),
-                        text = stringResource(R.string.home_enable_notifications_summary),
-                        action = stringResource(R.string.action_allow),
-                        onAction = { amr.requestNotifications() },
-                    )
-                }
-            }
-
-            item("shortcuts") {
+            if (!wide) item("shortcuts") {
                 Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
-                    Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
-                        Shortcut(MiuixIcons.Symbol.Import, stringResource(R.string.action_import)) { chrome.importChooser = true }
-                        Shortcut(MiuixIcons.Symbol.Search, stringResource(R.string.home_scan), enabled = !busy) { amr.scanDownloads() }
-                        Shortcut(MiuixIcons.Symbol.Waiting, stringResource(R.string.imports_title)) { navigator.push(Route.Imports) }
-                        Shortcut(MiuixIcons.Symbol.Notes, stringResource(R.string.logs_title)) { navigator.push(Route.Logs) }
-                    }
+                    Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) { shortcuts.forEach { it() } }
                 }
             }
 
             if (recent.isNotEmpty()) {
+                val open = { batch: ImportBatch ->
+                    // One version opens; several are found under their header in the list.
+                    val only = batch.mods.singleOrNull()
+                    if (only != null) navigator.push(Route.Mod(only.id)) else chrome.select(MainTab.MODS)
+                }
                 item("recent") {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            SmallTitle(stringResource(R.string.home_recent), modifier = Modifier.weight(1f))
+                            SectionTitle(stringResource(R.string.home_recent), modifier = Modifier.weight(1f))
                             Row(
                                 Modifier.padding(end = 20.dp).clip(CircleShape).clickable { chrome.select(MainTab.MODS) }.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -250,18 +208,111 @@ fun HomePage() {
                                 Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, modifier = Modifier.size(14.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantActions)
                             }
                         }
-                        LazyRow(contentPadding = PaddingValues(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(recent, key = { it.id }) { batch ->
-                                RecentImport(batch) {
-                                    // One version opens; several are found under their header in the list.
-                                    val only = batch.mods.singleOrNull()
-                                    if (only != null) navigator.push(Route.Mod(only.id)) else chrome.select(MainTab.MODS)
+                        if (wide) {
+                            Column(verticalArrangement = Arrangement.spacedBy(AmrDimens.Gap)) {
+                                for (line in recent.take(recent.size.coerceAtLeast(tiles) / tiles * tiles).chunked(tiles)) CardLine(line, tiles, key = { it.id }) { batch ->
+                                    RecentImport(batch, Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) { open(batch) }
                                 }
+                            }
+                        } else {
+                            LazyRow(contentPadding = PaddingValues(horizontal = AmrDimens.Page), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(recent.take(8), key = { it.id }) { batch -> RecentImport(batch, Modifier.width(188.dp)) { open(batch) } }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Page width from which the game and the shortcuts stand beside each other. */
+private val TWO_COLUMNS = 680.dp
+
+private class HomeNotice(val key: String, val content: @Composable () -> Unit)
+
+/** What wants the user's attention now, the most pressing first. */
+@Composable
+private fun homeNotices(
+    stopped: String?, access: AccessState, update: UpdateReport?, release: AppRelease?, notifications: Boolean, busy: Boolean,
+): List<HomeNotice> {
+    val amr = LocalAmr.current
+    val navigator = LocalNavigator.current
+    return buildList {
+        stopped?.let { reason ->
+            add(HomeNotice("upgrade") {
+                Notice(
+                    icon = MiuixIcons.Symbol.Backup,
+                    tint = AmrColors.Warning,
+                    title = stringResource(R.string.upgrade_unfinished),
+                    text = reason,
+                    action = stringResource(R.string.action_retry),
+                    actionEnabled = !busy,
+                    primary = true,
+                    onAction = { amr.upgradeLibrary() },
+                )
+            })
+        }
+
+        if (access !is AccessState.Ready && access !is AccessState.Connecting) {
+            add(HomeNotice("access") {
+                Notice(
+                    icon = MiuixIcons.Symbol.Lock,
+                    tint = AmrColors.Warning,
+                    title = stringResource(R.string.home_access_needed),
+                    text = (access as? AccessState.Unavailable)?.reason ?: stringResource(R.string.setup_needed),
+                    action = stringResource(R.string.home_access_action),
+                    primary = true,
+                    onAction = { navigator.push(Route.Access) },
+                )
+            })
+        }
+
+        update?.takeIf { it.needsRepair }?.let { report ->
+            add(HomeNotice("repair") {
+                val lines = buildList {
+                    if (report.versionChanged) add(stringResource(R.string.home_version_change, report.oldVersion, report.newVersion))
+                    if (report.overwritten.isNotEmpty()) add(pluralStringResource(R.plurals.home_overwritten, report.overwritten.size, report.overwritten.size))
+                    if (report.selectionChanges.isNotEmpty()) add(stringResource(R.string.home_selection_changes, report.selectionChanges.size))
+                    if (report.affectedMods.isNotEmpty()) add(pluralStringResource(R.plurals.home_affected, report.affectedMods.size, report.affectedMods.size))
+                }
+                Notice(
+                    icon = MiuixIcons.Symbol.Repair2,
+                    tint = AmrColors.Warning,
+                    title = stringResource(if (report.versionChanged) R.string.home_game_updated else R.string.home_mods_pending),
+                    text = lines.joinToString("\n"),
+                    action = stringResource(R.string.home_repair_button),
+                    actionEnabled = !busy,
+                    primary = true,
+                    onAction = { amr.repair() },
+                )
+            })
+        }
+
+        release?.takeIf { isNewerVersion(it.version, amr.info.versionName) }?.let { r ->
+            add(HomeNotice("app-update") {
+                Notice(
+                    icon = MiuixIcons.Symbol.Update,
+                    tint = MiuixTheme.colorScheme.primary,
+                    title = stringResource(R.string.home_app_update, r.version),
+                    text = r.notes.lines().firstOrNull { it.isNotBlank() }?.trim() ?: stringResource(R.string.home_app_update_hint),
+                    action = stringResource(R.string.action_download),
+                    onAction = { amr.openUrl(r.apkUrl ?: r.pageUrl) },
+                )
+            })
+        }
+
+        if (!notifications) {
+            add(HomeNotice("notify") {
+                Notice(
+                    icon = MiuixIcons.Symbol.Notifications,
+                    tint = MiuixTheme.colorScheme.primary,
+                    title = stringResource(R.string.home_enable_notifications),
+                    text = stringResource(R.string.home_enable_notifications_summary),
+                    action = stringResource(R.string.action_allow),
+                    onAction = { amr.requestNotifications() },
+                )
+            })
         }
     }
 }
@@ -280,10 +331,11 @@ private fun GameCard(
     onEnabled: () -> Unit,
     onReplaced: () -> Unit,
     onAccess: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MiuixTheme.colorScheme
     val installed = game.game
-    Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+    Card(modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
         Column(Modifier.padding(AmrDimens.Card)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -433,9 +485,9 @@ private fun RowScope.Shortcut(icon: VariableSymbol, label: String, enabled: Bool
 
 /** An import as a tile: a few of its pictures, what it was called, how many versions it brought and when. */
 @Composable
-private fun RecentImport(batch: ImportBatch, onClick: () -> Unit) {
+private fun RecentImport(batch: ImportBatch, modifier: Modifier, onClick: () -> Unit) {
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    Card(modifier = Modifier.width(188.dp), pressFeedbackType = PressFeedbackType.Sink, onClick = onClick, insideMargin = PaddingValues(0.dp)) {
+    Card(modifier = modifier, pressFeedbackType = PressFeedbackType.Sink, onClick = onClick, insideMargin = PaddingValues(0.dp)) {
         Column {
             // The same strip whatever the import holds, so the tiles line up.
             Row(Modifier.padding(6.dp).height(84.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

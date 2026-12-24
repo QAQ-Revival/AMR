@@ -44,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.qaqrevival.amr.R
@@ -64,6 +65,7 @@ import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.modsByOperator
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.operatorSecondaryName
+import org.qaqrevival.amr.ui.pageWidth
 import org.qaqrevival.amr.ui.professionLabel
 import org.qaqrevival.amr.ui.symbol
 import top.yukonga.miuix.kmp.basic.Card
@@ -163,8 +165,10 @@ fun OperatorsPage(switch: PageSwitch? = null) {
         },
     ) { padding, modifier ->
         val direction = LocalLayoutDirection.current
+        // At arm's length on a tablet a phone's portraits are small, and there is room for larger ones.
+        val portrait = if (pageWidth() >= 500.dp) 88.dp else 72.dp
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(80.dp),
+            columns = GridCells.Adaptive(portrait + if (portrait > 72.dp) 20.dp else 8.dp),
             modifier = modifier,
             contentPadding = PaddingValues(
                 start = padding.calculateStartPadding(direction) + AmrDimens.Page,
@@ -193,7 +197,7 @@ fun OperatorsPage(switch: PageSwitch? = null) {
             items(visible, key = { it.id }) { op ->
                 val list = byOperator[op.id].orEmpty()
                 val (used,total) = operatorCounts(op, list)
-                OperatorTile(op, total, used, op.id in settings.favoriteCharacters, settings.onlineImages) {
+                OperatorTile(op, portrait, total, used, op.id in settings.favoriteCharacters, settings.onlineImages) {
                     navigator.push(Route.Operator(op.id))
                 }
             }
@@ -228,9 +232,8 @@ private fun OperatorRow(op: Operator, used: Int, total: Int?, online: Boolean, o
 }
 
 @Composable
-private fun OperatorTile(op: Operator, total: Int?, used: Int, favorite: Boolean, online: Boolean, onClick: () -> Unit) {
+private fun OperatorTile(op: Operator, size: Dp, total: Int?, used: Int, favorite: Boolean, online: Boolean, onClick: () -> Unit) {
     val scheme = MiuixTheme.colorScheme
-    val size = 72.dp
     Box(contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),

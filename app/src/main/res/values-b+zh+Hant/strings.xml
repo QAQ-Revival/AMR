@@ -779,6 +779,7 @@
     <string name="compare_opacity">疊圖透明度</string>
     <string name="compare_wipe">滑動對比</string>
     <string name="compare_stack">上下並列</string>
+    <string name="compare_side">左右並列</string>
     <string name="compare_overlay">疊圖</string>
     <string name="compare_sensitivity">差異強度</string>
     <string name="compare_highlight">差異高亮</string>

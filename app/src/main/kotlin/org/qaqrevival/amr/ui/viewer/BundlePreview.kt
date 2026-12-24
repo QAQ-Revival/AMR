@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,19 +43,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.takeOrElse
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
@@ -68,7 +68,10 @@ import org.qaqrevival.amr.ui.AmrController
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.symbol
 import org.qaqrevival.amr.ui.voiceLabel
+import org.qaqrevival.amr.ui.windowSize
 import org.qaqrevival.amr.ui.amiyaFormLabel
+import org.qaqrevival.amr.ui.previewFrame
+import org.qaqrevival.amr.ui.previewLimit
 import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.assets.FaceSet
 import org.qaqrevival.amr.unity.assets.ImageEntry
@@ -332,12 +335,16 @@ private fun OwnPicture(mod: LibraryMod, name: String) {
     val zoom = remember(name) { ZoomState() }
     val model = remember(mod.id, name) { amr.preview(mod.id, name) }
     val open = rememberOpenPreview { m -> AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit, modifier = m) }
+    val limit = previewLimit()
     Box(
         Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer)
             .zoomable(zoom, open),
     ) {
-        AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().zoomed(zoom))
+        AsyncImage(
+            model = model, contentDescription = null, contentScale = if (limit.isSpecified) ContentScale.Fit else ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth().heightIn(max = limit.takeOrElse { Dp.Infinity }).zoomed(zoom),
+        )
     }
 }
 
@@ -446,10 +453,9 @@ fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
     val playback = loaded?.getOrNull()?.let { rememberSpinePlayback(it) }
     val zoom = remember(entry) { ZoomState() }
     Column {
-        val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.5f
         val ratio = entry.view?.let { v -> ((v[2] - v[0]) / (v[3] - v[1])).coerceIn(0.6f, 1.8f) } ?: if (entry.role == SpineRole.DYNAMIC) 0.85f else 1.1f
         Box(
-            Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().heightIn(max = height).aspectRatio(ratio)
+            Modifier.padding(horizontal = 12.dp, vertical = 4.dp).previewFrame(ratio, windowSize().height * 0.5f)
                 .clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -544,7 +550,7 @@ private fun ImageRow(viewer: BundleViewer, entry: ImageEntry) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         val ratio = if (entry.height > 0) (entry.width.toFloat() / entry.height).coerceIn(0.5f, 2.5f) else 1f
         Box(
-            Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+            Modifier.previewFrame(ratio, previewLimit()).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
                 .zoomable(zoom, open),
             contentAlignment = Alignment.Center,
         ) {
@@ -711,9 +717,9 @@ private fun StoryPanel(viewer: BundleViewer, sets: List<FaceSet>) {
             val wholeBody = selected?.wholeBody == true
             val open = rememberOpenPreview { m -> Portrait(set, body, face, wholeBody, m) }
             val zoom = remember(set, selected) { ZoomState() }
-            val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.55f
             Box(
-                Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp))
+                // Room for the whole figure, which in a narrow column takes less than half the window.
+                Modifier.padding(horizontal = 12.dp).previewFrame(0.7f, windowSize().height * 0.55f).clip(RoundedCornerShape(12.dp))
                     .background(MiuixTheme.colorScheme.surfaceContainer).zoomable(zoom, open),
             ) {
                 Portrait(set, body, face, wholeBody, Modifier.fillMaxSize().zoomed(zoom))
@@ -1077,12 +1083,12 @@ fun FileContent(file: ViewerFile) {
     }
     val viewer = result?.getOrNull()
     if (viewer == null) {
-        Text(stringResource(R.string.viewer_loading), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
+        Text(stringResource(R.string.viewer_loading), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = AmrDimens.Page + 16.dp, vertical = 12.dp))
         return
     }
     val pages = rememberPages(viewer)
     if (pages.isEmpty()) {
-        Text(stringResource(R.string.viewer_nothing), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
+        Text(stringResource(R.string.viewer_nothing), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = AmrDimens.Page + 16.dp, vertical = 12.dp))
         return
     }
     val level = rememberPreviewLevel(pages.size, visual = pages.map { it.visual })

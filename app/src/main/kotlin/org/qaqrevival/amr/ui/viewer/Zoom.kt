@@ -150,7 +150,7 @@ fun Modifier.zoomed(state: ZoomState): Modifier = graphicsLayer {
 
 /** Which preview is shown over the whole screen; a page without a host shows none. */
 @Stable
-internal class Fullscreen(private val enabled: Boolean) {
+internal class Fullscreen(val enabled: Boolean) {
     var shown by mutableStateOf<PreviewSlot?>(null)
         private set
 
@@ -168,8 +168,10 @@ internal val LocalFullscreen = staticCompositionLocalOf { Fullscreen(enabled = f
 
 private val PageGap = 24.dp
 
+/** Lets the previews in [content] open over all of it; inside another host they open over all of that one. */
 @Composable
 fun FullscreenHost(content: @Composable () -> Unit) {
+    if (LocalFullscreen.current.enabled) return content()
     val fullscreen = remember { Fullscreen(enabled = true) }
     CompositionLocalProvider(LocalFullscreen provides fullscreen) {
         Box(Modifier.fillMaxSize()) {

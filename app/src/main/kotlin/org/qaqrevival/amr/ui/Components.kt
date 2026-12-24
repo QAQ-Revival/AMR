@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import org.qaqrevival.amr.R
@@ -134,6 +135,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.LocalContentColor
@@ -180,6 +182,7 @@ class PageSwitch(val label: String, val items: List<DropdownItem>)
  * @param menu adds a "more" button after [actions] that opens these entries as a glass menu.
  * @param pinned content kept below the title while the page scrolls.
  * @param floating a bar floating above the bottom of the page; it gets the page backdrop to sample.
+ * @param maxWidth how wide the page's content grows on a wide window, where it stands in the middle.
  */
 @Composable
 fun PageScaffold(
@@ -191,6 +194,7 @@ fun PageScaffold(
     startAlignedTitle: Boolean = false,
     scrollKey: Any? = null,
     extraBottom: Dp = 0.dp,
+    maxWidth: Dp = Wide.Grid,
     switch: PageSwitch? = null,
     search: PageSearch? = null,
     menu: List<DropdownItem> = emptyList(),
@@ -207,6 +211,8 @@ fun PageScaffold(
     val menuAnchor = rememberGlassPopupAnchor()
     val moreIcon = symbol(MiuixIcons.Symbol.More)
     val moreLabel = stringResource(R.string.action_more)
+    val margin = pageMargin(maxWidth)
+    val bar = main && !hasRail()
     if (main) {
         // The search covers the whole page, the tabs included.
         val chrome = LocalMainChrome.current
@@ -229,6 +235,8 @@ fun PageScaffold(
                     // the actual action widths when measuring its available title space.
                     centerObstructionStart = if (startAlignedTitle) with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } else Dp.Unspecified,
                     modifier = Modifier.glassSearchBarTransition(searching, blurEnabled = backdrop != null) { barAlpha.value },
+                    // The title, the buttons and the filters keep to the width of what is below them.
+                    contentModifier = Modifier.padding(horizontal = margin),
                     navigationIcon = {
                         if (onBack != null) TopBarButton(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.action_back), onClick = onBack)
                     },
@@ -255,10 +263,10 @@ fun PageScaffold(
         ) { padding ->
             val direction = LocalLayoutDirection.current
             val content = PaddingValues(
-                start = padding.calculateStartPadding(direction),
+                start = padding.calculateStartPadding(direction) + margin,
                 top = padding.calculateTopPadding(),
-                end = padding.calculateEndPadding(direction),
-                bottom = padding.calculateBottomPadding() + (if (main) AmrDimens.NavBar else 0.dp) + extraBottom + 16.dp,
+                end = padding.calculateEndPadding(direction) + margin,
+                bottom = padding.calculateBottomPadding() + (if (bar) AmrDimens.NavBar else 0.dp) + extraBottom + 16.dp,
             )
             val scrolling = Modifier
                 .fillMaxSize()
@@ -271,7 +279,7 @@ fun PageScaffold(
         if (switch != null) {
             TitleSwitch(
                 title, switch, scrollBehavior, startAlignedTitle, subtitle.isNotEmpty(),
-                Modifier.glassSearchBarTransition(searching, blurEnabled = backdrop != null) { barAlpha.value },
+                Modifier.padding(horizontal = margin).glassSearchBarTransition(searching, blurEnabled = backdrop != null) { barAlpha.value },
             )
         }
         if (menu.isNotEmpty()) {
@@ -287,20 +295,24 @@ fun PageScaffold(
         }
         if (search != null) {
             val results = rememberLazyListState()
+            // One column of results under a field of the same width.
+            val sides = pageMargin(Wide.Column)
             GlassSearchOverlay(
                 expanded = searching,
                 onDismissRequest = { searching = false },
                 label = search.hint,
+                horizontalInsetsModifier = Modifier.padding(horizontal = sides),
                 scrollOffset = { if (results.firstVisibleItemIndex > 0) Float.MAX_VALUE else results.firstVisibleItemScrollOffset.toFloat() },
                 blurEnabled = backdrop != null,
             ) { query ->
                 // The overlay lays its input over the top of this column.
-                val bar = GlassSearchOverlayDefaults.BarHeight + GlassSearchOverlayDefaults.VerticalPadding * 2
+                val field = GlassSearchOverlayDefaults.BarHeight + GlassSearchOverlayDefaults.VerticalPadding * 2
                 LazyColumn(
                     state = results,
                     modifier = Modifier.fillMaxSize().overScrollVertical(),
                     contentPadding = PaddingValues(
-                        top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + bar + 8.dp,
+                        start = sides, end = sides,
+                        top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + field + 8.dp,
                         bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -499,12 +511,18 @@ fun PageTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
 @Composable
 fun Section(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier) {
-        if (title != null) SmallTitle(text = title)
+        if (title != null) SectionTitle(title)
         Card(
             modifier = Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth(),
             content = content,
         )
     }
+}
+
+/** The small title over a card or a list, in line with the text inside it. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    SmallTitle(text = text, modifier = modifier, insideMargin = PaddingValues(horizontal = AmrDimens.Page + 16.dp, vertical = 8.dp))
 }
 
 /** A line of small print below a card. */
@@ -514,7 +532,7 @@ fun Footnote(text: String, modifier: Modifier = Modifier) {
         text,
         style = MiuixTheme.textStyles.footnote1,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = modifier.padding(horizontal = 28.dp).padding(bottom = AmrDimens.Gap),
+        modifier = modifier.padding(horizontal = AmrDimens.Page + 16.dp).padding(bottom = AmrDimens.Gap),
     )
 }
 
@@ -738,6 +756,9 @@ fun InlineAction(
  *
  * @param dismiss the label of the quiet button; null for none.
  * @param confirm the label of the button that stands out; null for none.
+ * @param maxWidth for a dialog that shows something wider than text, where the window has the room.
+ * @param height one it takes up whatever is in it. Left out, it is as high as its content, and in
+ *   a large window at most two thirds of that, which is little for a picture.
  */
 @Composable
 fun AmrDialog(
@@ -754,9 +775,12 @@ fun AmrDialog(
     alternate: String? = null,
     alternateEnabled: Boolean = true,
     onAlternate: () -> Unit = {},
+    maxWidth: Dp = DialogDefaults.MaxWidth,
+    height: Dp = Dp.Unspecified,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    GlassDialog(onDismissRequest = onDismissRequest, show = show, backdrop = LocalRootBackdrop.current, title = title, summary = summary) {
+    GlassDialog(onDismissRequest = onDismissRequest, show = show, backdrop = LocalRootBackdrop.current, title = title, summary = summary, maxWidth = maxWidth,
+        modifier = if (height.isSpecified) Modifier.height(height) else Modifier) {
         Column(Modifier.fillMaxWidth()) {
             content()
             if (alternate != null && dismiss != null && confirm != null) {

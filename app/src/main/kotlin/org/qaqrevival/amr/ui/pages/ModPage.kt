@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,11 +36,10 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
 import coil3.compose.AsyncImage
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.LocalStoryActions
@@ -58,22 +58,26 @@ import org.qaqrevival.amr.library.partSlots
 import org.qaqrevival.amr.ui.ActionTone
 import org.qaqrevival.amr.ui.InlineAction
 import org.qaqrevival.amr.ui.partLabel
+import org.qaqrevival.amr.ui.previewLimit
 import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.InfoRow
 import org.qaqrevival.amr.ui.copyOnHold
+import org.qaqrevival.amr.ui.hasPanes
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.ModStatus
 import org.qaqrevival.amr.ui.OperatorAvatar
+import org.qaqrevival.amr.ui.PageColumns
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.StatusTag
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.Wide
 import org.qaqrevival.amr.ui.listSeparator
 import org.qaqrevival.amr.ui.modKind
 import org.qaqrevival.amr.ui.modSubject
@@ -82,6 +86,7 @@ import org.qaqrevival.amr.ui.statusOf
 import org.qaqrevival.amr.ui.storyIds
 import org.qaqrevival.amr.ui.storyTitle
 import org.qaqrevival.amr.ui.warningText
+import org.qaqrevival.amr.ui.windowSize
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -125,18 +130,21 @@ fun ModPage(id: String) {
             // Versions of one import share the name; this says which of them this is.
             subtitle = listOf(modSubject(info), modKind(info)).filter { it.isNotEmpty() && it != info.name }.joinToString(" · "),
             onBack = { navigator.pop() },
+            maxWidth = if (hasPanes()) Wide.Grid else Wide.Column,
             actions = {
                 TopBarButton(MiuixIcons.Symbol.Edit, stringResource(R.string.action_edit)) { editing = true }
                 TopBarButton(MiuixIcons.Symbol.Delete, stringResource(R.string.action_delete), tint = AmrColors.Danger) { delete = true }
             },
         ) { padding, modifier ->
-            LazyColumn(modifier = modifier, contentPadding = padding) {
+            val preview: LazyListScope.() -> Unit = {
                 if (info.file.kind == FileKind.BUNDLE) {
                     // The bundle itself, played and shown; the saved pictures stand in while it is read.
                     item("preview") { ModPreview(mod) { if (info.previews.isNotEmpty()) Previews(mod) } }
                 } else if (info.previews.isNotEmpty()) {
                     item("previews") { Previews(mod) }
                 }
+            }
+            val about: LazyListScope.() -> Unit = {
                 item("use") {
                     Section {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -234,6 +242,13 @@ fun ModPage(id: String) {
                     }
                 }
             }
+            val pictured = info.file.kind == FileKind.BUNDLE || info.previews.isNotEmpty()
+            // Its preview stays in view beside what there is to read about it and to do with it.
+            if (hasPanes() && pictured) PageColumns(padding, modifier, preview, about)
+            else LazyColumn(modifier = modifier, contentPadding = padding) {
+                preview()
+                about()
+            }
         }
     }
     EditSheet(editing, info) { editing = false }
@@ -287,7 +302,7 @@ private fun Previews(mod: LibraryMod) {
     val ratios = remember(mod.id, previews) { mutableStateMapOf<String, Float>() }
     BoxWithConstraints(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap)) {
         // Tall artwork may not push the switch off the first screen.
-        val limit = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.5f
+        val limit = previewLimit().takeOrElse { windowSize().height * 0.5f }
         val width = maxWidth
         ContentPager(state = pager, pageSpacing = 10.dp, modifier = Modifier.fillMaxWidth().clip(shape), key = { previews[it] }) { page ->
             val name = previews[page]

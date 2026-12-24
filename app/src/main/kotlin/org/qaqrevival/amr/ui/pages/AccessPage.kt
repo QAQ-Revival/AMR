@@ -38,6 +38,9 @@ import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.StatusDot
 import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.ui.Wide
+import org.qaqrevival.amr.ui.cardColumns
+import org.qaqrevival.amr.ui.cards
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -61,7 +64,8 @@ fun AccessPage() {
     }
     val connecting = access is AccessState.Connecting
 
-    PageScaffold(title = stringResource(R.string.access_page_title), onBack = { navigator.pop() }) { padding, modifier ->
+    PageScaffold(title = stringResource(R.string.access_page_title), maxWidth = Wide.Column, onBack = { navigator.pop() }) { padding, modifier ->
+        val columns = cardColumns(max = 2)
         LazyColumn(modifier = modifier, contentPadding = padding) {
             item("state") {
                 Card(Modifier.padding(horizontal = AmrDimens.Page).padding(bottom = AmrDimens.Gap).fillMaxWidth()) {
@@ -92,8 +96,8 @@ fun AccessPage() {
                     }
                 }
             }
-            item("root") {
-                MethodCard(
+            cards(listOf(AccessMode.ROOT, AccessMode.SHIZUKU), columns, key = { it }) { mode ->
+                if (mode == AccessMode.ROOT) MethodCard(
                     name = "Root",
                     hint = stringResource(if (rootLikely) R.string.access_root_found else R.string.access_root_not_found),
                     chosen = settings.accessMode == AccessMode.ROOT,
@@ -102,9 +106,7 @@ fun AccessPage() {
                     enabled = !connecting,
                     onUse = { amr.connect(AccessMode.ROOT) },
                 )
-            }
-            item("shizuku") {
-                MethodCard(
+                else MethodCard(
                     name = "Shizuku",
                     hint = when {
                         !shizuku.installed -> stringResource(R.string.access_shizuku_missing_hint)

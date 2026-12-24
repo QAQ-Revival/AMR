@@ -31,6 +31,7 @@ import org.qaqrevival.amr.catalog.Operator
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.ui.ModStatus
 import org.qaqrevival.amr.ui.VersionRow
+import org.qaqrevival.amr.ui.cardColumns
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.EmptyState
@@ -40,6 +41,7 @@ import org.qaqrevival.amr.ui.OperatorAvatar
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.SectionTitle
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import org.qaqrevival.amr.core.QualityScope
@@ -49,7 +51,6 @@ import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.operatorSecondaryName
 import org.qaqrevival.amr.ui.professionLabel
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
@@ -78,7 +79,7 @@ fun OperatorPage(id: String) {
     val favorite = operatorId in settings.favoriteCharacters
     val hidden = operatorId in settings.hiddenCharacters
 
-    PageScaffold(
+    PartsPanes(Route.Operator(id), parts, currentType) { PageScaffold(
         title = operator?.let { operatorName(it) } ?: id,
         scrollKey = currentType,
         onBack = { navigator.pop() },
@@ -96,6 +97,7 @@ fun OperatorPage(id: String) {
         },
         pinned = { TypeTabs(parts.types, currentType) { type = it } },
     ) { padding, modifier ->
+        val columns = cardColumns(max = 2)
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (operator != null) {
                 item("header") {
@@ -112,7 +114,7 @@ fun OperatorPage(id: String) {
                     )
                 }
             }
-            partSections(parts, currentType)
+            partSections(parts, currentType, columns)
             if (parts.loading) {
                 item("loading") { org.qaqrevival.amr.ui.Footnote(stringResource(R.string.viewer_loading)) }
             } else if (parts.sections.isEmpty() && unmatched.isEmpty()) {
@@ -126,13 +128,13 @@ fun OperatorPage(id: String) {
             }
             if (currentType == null) unmatchedVersions(unmatched)
         }
-    }
+    } }
 }
 
 /** Versions whose game file is not known: nothing to compare them with, so each opens its own page. */
 internal fun LazyListScope.unmatchedVersions(mods: List<LibraryMod>) {
     if (mods.isEmpty()) return
-    item("unmatched") { SmallTitle(stringResource(R.string.status_unresolved)) }
+    item("unmatched") { SectionTitle(stringResource(R.string.status_unresolved)) }
     items(mods, key = { it.id }) { mod ->
         val navigator = LocalNavigator.current
         VersionRow(mod, ModStatus.UNRESOLVED, onClick = { navigator.push(Route.Mod(mod.id)) }, modifier = Modifier.padding(bottom = 8.dp))

@@ -48,6 +48,7 @@ import org.qaqrevival.amr.ui.AmrButton
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.BackHandler
+import org.qaqrevival.amr.ui.CardLine
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.EmptyState
 import org.qaqrevival.amr.ui.ImportBatch
@@ -62,7 +63,10 @@ import org.qaqrevival.amr.ui.PageTabs
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.viewer.ViewerTarget
 import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.VersionCell
+import org.qaqrevival.amr.ui.VersionLine
 import org.qaqrevival.amr.ui.batchTitle
+import org.qaqrevival.amr.ui.cardColumns
 import org.qaqrevival.amr.ui.dateTime
 import org.qaqrevival.amr.ui.importBatches
 import org.qaqrevival.amr.ui.statusOf
@@ -90,10 +94,11 @@ private enum class ModFilter(@StringRes val label: Int) {
     ISSUES(R.string.filter_issues),
 }
 
-/** A line of the list: the header of an import with several versions, or a version. */
+/** A line of the list: the header of an import with several versions, some of those versions, or imports of a single one. */
 private sealed interface ModRow {
     class Header(val batch: ImportBatch, val collapsed: Boolean) : ModRow
-    class Item(val mod: LibraryMod, val named: Boolean, val position: Int = 0, val count: Int = 1) : ModRow
+    class Versions(val mods: List<LibraryMod>, val named: Boolean, val position: Int, val count: Int) : ModRow
+    class Singles(val mods: List<LibraryMod>) : ModRow
 }
 
 /** Everything the library has, by the import that brought it: to find a version again, and to use or delete many at once. */
@@ -134,18 +139,21 @@ fun ModsPage() {
         }.filter { currentType == null || currentType in it.info.tags }
     }
     // Versions of one import share a name, so the list is laid out by import: a header, then what each is for.
-    val rows = remember(visible, collapsed.toList()) {
+    val columns = cardColumns()
+    val rows = remember(visible, collapsed.toList(), columns) {
         buildList {
             for (batch in importBatches(visible)) {
                 if (batch.mods.size == 1) {
-                    add(ModRow.Item(batch.mods.single(), named = true))
+                    // Next to the single version imported before it, while that line has room.
+                    val line = (lastOrNull() as? ModRow.Singles)?.mods?.takeIf { it.size < columns }
+                    if (line != null) removeAt(lastIndex)
+                    add(ModRow.Singles(line.orEmpty() + batch.mods))
                     continue
                 }
                 val folded = batch.id in collapsed
                 add(ModRow.Header(batch, folded))
-                if (!folded) batch.mods.forEachIndexed { i, mod ->
-                    add(ModRow.Item(mod, batch.names.size > 1, i + 1, batch.mods.size + 1))
-                }
+                val lines = batch.mods.chunked(columns)
+                if (!folded) lines.forEachIndexed { i, mods -> add(ModRow.Versions(mods, batch.names.size > 1, i + 1, lines.size + 1)) }
             }
         }
     }
@@ -164,32 +172,23 @@ fun ModsPage() {
     }
     BackHandler(enabled = selecting) { stopSelecting() }
 
+    /** @param cell where the version is in a line of its import's card; null for one with a card of its own. */
     @Composable
-    fun Entry(mod: LibraryMod, named: Boolean, position: Int = 0, count: Int = 1) {
+    fun Entry(mod: LibraryMod, named: Boolean, cell: Modifier? = null) {
         val ticked = mod.id in selected
-        VersionRow(
-            mod = mod,
-            status = statuses[mod.id],
-            named = named,
-            groupIndex = position,
-            groupCount = count,
-            onClick = {
-                if (!selecting) {
-                    navigator.push(Route.Mod(mod.id))
-                } else if (ticked) {
-                    selected.remove(mod.id)
-                } else {
-                    selected.add(mod.id)
-                }
-            },
-            selected = if (selecting) ticked else null,
-            onLongPress = {
-                if (!selecting) {
-                    selecting = true
-                    selected.add(mod.id)
-                }
-            },
-        )
+        val click = {
+            if (!selecting) navigator.push(Route.Mod(mod.id)) else if (ticked) selected.remove(mod.id) else selected.add(mod.id)
+            Unit
+        }
+        val hold = {
+            if (!selecting) {
+                selecting = true
+                selected.add(mod.id)
+            }
+        }
+        val tick = if (selecting) ticked else null
+        if (cell != null) VersionCell(mod, statuses[mod.id], click, cell, named, tick, hold)
+        else VersionRow(mod, statuses[mod.id], click, named = named, selected = tick, onLongPress = hold)
     }
 
     val search = PageSearch(stringResource(R.string.mods_search_hint)) { query ->
@@ -285,7 +284,13 @@ fun ModsPage() {
             }
             items(
                 rows,
-                key = { row -> if (row is ModRow.Item) row.mod.id else "import:" + (row as ModRow.Header).batch.id },
+                key = { row ->
+                    when (row) {
+                        is ModRow.Header -> "import:" + row.batch.id
+                        is ModRow.Versions -> row.mods.first().id
+                        is ModRow.Singles -> row.mods.first().id
+                    }
+                },
                 contentType = { it::class },
             ) { row ->
                 when (row) {
@@ -295,9 +300,14 @@ fun ModsPage() {
                         }
                         if (row.collapsed) Spacer(Modifier.height(12.dp))
                     }
-                    is ModRow.Item -> {
-                        Entry(row.mod, row.named, row.position, row.count)
+                    is ModRow.Versions -> {
+                        VersionLine(row.position, row.count, columns, row.mods) { mod, cell -> Entry(mod, row.named, cell) }
                         if (row.position + 1 == row.count) Spacer(Modifier.height(12.dp))
+                    }
+                    is ModRow.Singles -> {
+                        if (columns == 1) Entry(row.mods.single(), named = true)
+                        else CardLine(row.mods, columns, key = { it.id }) { Entry(it, named = true) }
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }

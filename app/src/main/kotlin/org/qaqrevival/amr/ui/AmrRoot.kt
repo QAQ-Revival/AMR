@@ -6,12 +6,22 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,15 +35,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.ui.pages.AboutPage
-import org.qaqrevival.amr.ui.pages.ViewerPage
 import org.qaqrevival.amr.ui.pages.AccessPage
 import org.qaqrevival.amr.ui.pages.AppliedPage
+import org.qaqrevival.amr.ui.pages.CategoriesPage
 import org.qaqrevival.amr.ui.pages.GlobalOverlays
 import org.qaqrevival.amr.ui.pages.HomePage
 import org.qaqrevival.amr.ui.pages.ImportsPage
@@ -42,19 +52,23 @@ import org.qaqrevival.amr.ui.pages.ModPage
 import org.qaqrevival.amr.ui.pages.ModsPage
 import org.qaqrevival.amr.ui.pages.OperatorPage
 import org.qaqrevival.amr.ui.pages.PartPage
-import org.qaqrevival.amr.ui.pages.CategoriesPage
-import org.qaqrevival.amr.ui.pages.SubjectPage
-import org.qaqrevival.amr.ui.pages.StoryPage
 import org.qaqrevival.amr.ui.pages.ScanFoldersPage
 import org.qaqrevival.amr.ui.pages.SettingsPage
+import org.qaqrevival.amr.ui.pages.StoryPage
+import org.qaqrevival.amr.ui.pages.SubjectPage
+import org.qaqrevival.amr.ui.pages.ViewerPage
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.NavigationRail
+import top.yukonga.miuix.kmp.basic.NavigationRailDefaults
+import top.yukonga.miuix.kmp.basic.NavigationRailItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
-import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -117,7 +131,9 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
     val settings by controller.settings.collectAsState()
     AmrTheme(settings.themeMode, settings.glassEffects) {
         val backStack = rememberNavBackStack<Route>(Route.Main, *startRoutes.toTypedArray())
-        val navigator = remember(backStack) { Navigator(backStack) }
+        val panes = hasPanes()
+        val navigator = remember(backStack) { Navigator(backStack, panes) }
+        SideEffect { navigator.arrange(panes) }
         val stories = remember(controller) { StoryActions(controller) }
         val backdrop = rememberPageBackdrop()
         val chrome = rememberSaveable(saver = MainChrome.Saver) { MainChrome(startTab) }
@@ -137,7 +153,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
             Scaffold(containerColor = surface, contentWindowInsets = WindowInsets(0)) {
                 Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
                     NavDisplay(
-                        backStack = backStack,
+                        backStack = navigator.shown,
                         modifier = Modifier.fillMaxSize(),
                         onBack = { navigator.pop() },
                         transition = NavTransitions.MiuixDefault,
@@ -162,7 +178,7 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
                 }
                 stories.Dialog()
                 // Floating notices sit above whatever bar the page in front has at the bottom.
-                val onTabs = backStack.lastOrNull() == Route.Main
+                val onTabs = backStack.lastOrNull() == Route.Main && !hasRail()
                 GlobalOverlays(bottomBar = if (onTabs) maxOf(chrome.barHeight, AmrDimens.NavBar) else null)
             }
         }
@@ -173,7 +189,6 @@ fun AmrRoot(controller: AmrController, startTab: Int = MainTab.HOME, startRoutes
 private fun MainPage(chrome: MainChrome) {
     val backdrop = rememberPageBackdrop()
     val density = LocalDensity.current
-    val holder = rememberSaveableStateHolder()
     val items = listOf(
         GlassNavigationItem(symbol(MiuixIcons.Symbol.Desktop), stringResource(R.string.tab_home)),
         GlassNavigationItem(symbol(MiuixIcons.Symbol.GridView), stringResource(R.string.tab_categories)),
@@ -182,32 +197,52 @@ private fun MainPage(chrome: MainChrome) {
     )
     // Back from another tab returns to the home tab before leaving the app.
     BackHandler(enabled = chrome.tab != MainTab.HOME) { chrome.select(MainTab.HOME) }
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
-            AnimatedContent(
-                targetState = chrome.tab,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                label = "tab",
-            ) { current ->
-                holder.SaveableStateProvider(current) {
-                    when (current) {
-                        MainTab.HOME -> HomePage()
-                        MainTab.OPERATORS -> CategoriesPage()
-                        MainTab.MODS -> ModsPage()
-                        else -> SettingsPage()
-                    }
-                }
+    val rail = hasRail()
+    Row(Modifier.fillMaxSize()) {
+        // With the room for it the tabs stand at the side: a bar as wide as a tablet is hard to reach across.
+        if (rail) NavigationRail(
+            header = { Icon(AmrIcons.Logo, contentDescription = null, modifier = Modifier.size(32.dp), tint = MiuixTheme.colorScheme.primary) },
+            showDivider = false,
+        ) {
+            items.forEachIndexed { index, item ->
+                NavigationRailItem(selected = chrome.tab == index, onClick = { chrome.select(index) }, icon = item.icon, label = item.label.orEmpty())
             }
         }
-        GlassNavigationBar(
-            items = items,
-            selectedIndex = chrome.tab,
-            onSelect = { chrome.select(it) },
-            backdrop = backdrop,
-            visible = !chrome.barHidden && !chrome.searching,
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .onSizeChanged { chrome.barHeight = with(density) { it.height.toDp() } }
-                .fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-        )
+        val width = pageWidth() - if (rail) NavigationRailDefaults.MinWidth else 0.dp
+        val side = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start)
+        Box(Modifier.weight(1f).fillMaxHeight().then(if (rail) Modifier.consumeWindowInsets(side) else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+                CompositionLocalProvider(LocalPageWidth provides width) { TabPages(chrome) }
+            }
+            if (!rail) GlassNavigationBar(
+                items = items,
+                selectedIndex = chrome.tab,
+                onSelect = { chrome.select(it) },
+                backdrop = backdrop,
+                visible = !chrome.barHidden && !chrome.searching,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .onSizeChanged { chrome.barHeight = with(density) { it.height.toDp() } }
+                    .fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabPages(chrome: MainChrome) {
+    val holder = rememberSaveableStateHolder()
+    AnimatedContent(
+        targetState = chrome.tab,
+        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+        label = "tab",
+    ) { current ->
+        holder.SaveableStateProvider(current) {
+            when (current) {
+                MainTab.HOME -> HomePage()
+                MainTab.OPERATORS -> CategoriesPage()
+                MainTab.MODS -> ModsPage()
+                else -> SettingsPage()
+            }
+        }
     }
 }

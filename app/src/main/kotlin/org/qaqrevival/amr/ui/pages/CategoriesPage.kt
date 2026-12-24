@@ -24,6 +24,7 @@ import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.WHOLE_FILE
 import org.qaqrevival.amr.library.hasParts
 import org.qaqrevival.amr.ui.Section
+import org.qaqrevival.amr.ui.SectionTitle
 import org.qaqrevival.amr.viewer.ViewerTarget
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import org.qaqrevival.amr.viewer.PartStill
@@ -55,12 +56,13 @@ import org.qaqrevival.amr.ui.PageFilters
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Subject
 import org.qaqrevival.amr.ui.Tag
+import org.qaqrevival.amr.ui.cardColumns
+import org.qaqrevival.amr.ui.cards
 import org.qaqrevival.amr.ui.subjectName
 import org.qaqrevival.amr.ui.subjectOf
 import org.qaqrevival.amr.ui.subjectsOf
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
@@ -211,11 +213,12 @@ private fun SubjectsPage(category: Category, switch: PageSwitch?) {
             )
         },
     ) { padding, modifier ->
+        val columns = cardColumns()
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (visible.isEmpty()) item("empty") { EmptyState(stringResource(R.string.subjects_empty), icon = MiuixIcons.Symbol.Backup) }
             for ((title, files) in sections) {
-                if (current == null) item("section:$title") { SmallTitle(stringResource(title)) }
-                items(files, key = { it.key }) { subject ->
+                if (current == null) item("section:$title") { SectionTitle(stringResource(title)) }
+                cards(files, columns, key = { it.key }) { subject ->
                     SubjectRow(subject, names[subject.key], Modifier.padding(bottom = 8.dp)) { navigator.push(Route.Subject(subject.key)) }
                 }
             }
@@ -283,7 +286,8 @@ fun SubjectPage(key: String) {
         return
     }
     val parts = rememberParts(subject.mods)
-    PageScaffold(title = title, subtitle = section, onBack = { navigator.pop() }) { padding, modifier ->
+    PartsPanes(Route.Subject(key), parts, null) { PageScaffold(title = title, subtitle = section, onBack = { navigator.pop() }) { padding, modifier ->
+        val columns = cardColumns(max = 2)
         LazyColumn(modifier = modifier, contentPadding = padding) {
             if (logical != null) item("game-files") {
                 Section {
@@ -294,8 +298,8 @@ fun SubjectPage(key: String) {
                     )
                 }
             }
-            if (logical != null) partSections(parts, null) else unmatchedVersions(subject.mods)
+            if (logical != null) partSections(parts, null, columns) else unmatchedVersions(subject.mods)
             if (subject.mods.isEmpty()) item("none") { EmptyState(stringResource(R.string.parts_none), icon = MiuixIcons.Symbol.Backup) }
         }
-    }
+    } }
 }

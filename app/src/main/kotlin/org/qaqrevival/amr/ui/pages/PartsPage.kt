@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
@@ -66,6 +68,7 @@ import org.qaqrevival.amr.ui.AmrDimens
 import org.qaqrevival.amr.ui.Footnote
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
+import org.qaqrevival.amr.ui.LocalPageWidth
 import org.qaqrevival.amr.ui.LocalStoryActions
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.PageTabs
@@ -74,11 +77,15 @@ import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.StatusTag
 import org.qaqrevival.amr.ui.Subject
 import org.qaqrevival.amr.ui.UNASSIGNED
+import org.qaqrevival.amr.ui.Wide
+import org.qaqrevival.amr.ui.cardColumns
 import org.qaqrevival.amr.ui.cardSegment
+import org.qaqrevival.amr.ui.cards
 import org.qaqrevival.amr.ui.dateTime
 import org.qaqrevival.amr.ui.keyStories
 import org.qaqrevival.amr.ui.listSeparator
 import org.qaqrevival.amr.ui.operatorName
+import org.qaqrevival.amr.ui.pageWidth
 import org.qaqrevival.amr.ui.partLabel
 import org.qaqrevival.amr.ui.pressState
 import org.qaqrevival.amr.ui.resourceStem
@@ -342,31 +349,85 @@ private fun Chevron() {
     Icon(symbol(MiuixIcons.Symbol.ChevronForward), contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 6.dp).size(16.dp))
 }
 
+/** Where the parts of a list open: in the pane beside it, which shows [picked] now, or as a page over it. */
+private class PartOpener(val picked: PartRef?, val open: (PartSlot) -> Unit)
+
+private val LocalPartOpener = compositionLocalOf<PartOpener?> { null }
+
+/**
+ * [page], a list of the parts of [parts], and beside it the page of the one picked where the window
+ * has room for both: going through an operator's parts then takes a tap for each, and no way back.
+ * Until one is picked it is the first of the list.
+ *
+ * @param route the page of the list, which the part belongs to on the way back.
+ * @param type the only kind of part the list shows now.
+ */
+@Composable
+internal fun PartsPanes(route: Route, parts: PartsModel, type: String?, page: @Composable () -> Unit) {
+    val navigator = LocalNavigator.current
+    val beside = navigator.panes && (parts.loading || parts.sections.isNotEmpty())
+    val picked = navigator.partBeside(route)?.let { PartRef(it.logical, it.key) } ?: parts.shown(type).firstOrNull()?.slots?.firstOrNull()?.ref
+    val opener = PartOpener(picked.takeIf { beside }) { navigator.openPart(route, Route.Part(it.logical, it.key)) }
+    val width = pageWidth()
+    val list = if (beside) (width * 0.36f).coerceIn(340.dp, 420.dp) else width
+    // Outside both panes, for a preview of the second to open over the whole window.
+    FullscreenHost {
+        Row(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface)) {
+            Box(Modifier.width(list)) {
+                CompositionLocalProvider(LocalPageWidth provides list, LocalPartOpener provides opener) { page() }
+            }
+            if (beside) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(MiuixTheme.colorScheme.dividerLine))
+                Box(Modifier.weight(1f)) {
+                    if (picked != null) key(picked) {
+                        CompositionLocalProvider(LocalPageWidth provides width - list - 1.dp) { PartPage(picked.logical, picked.key, pane = true) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * The parts of [parts] as rows under their outfits. A row shows the part as it is in use now and
  * opens its page, where the versions are compared and picked.
+ *
+ * @param columns how many rows stand beside each other in the card of an outfit.
  */
-internal fun LazyListScope.partSections(parts: PartsModel, type: String?) {
+internal fun LazyListScope.partSections(parts: PartsModel, type: String?, columns: Int = 1) {
     for (section in parts.shown(type)) {
         item("part-header:${section.key}") { PartHeader(section) }
-        items(section.slots.size, key = { "part:${section.slots[it].logical}|${section.slots[it].key}" }) { i ->
-            val slot = section.slots[i]
+        val lines = section.slots.chunked(columns)
+        items(lines.size, key = { "part:${lines[it].first().logical}|${lines[it].first().key}" }) { i ->
+            val opener = LocalPartOpener.current
             val navigator = LocalNavigator.current
-            PartRow(slot, Modifier.cardSegment(i, section.slots.size), partLabel(slot.key, slot.logical)) { navigator.push(Route.Part(slot.logical, slot.key)) }
+            Row(Modifier.cardSegment(i, lines.size)) {
+                for (slot in lines[i]) key(slot.ref) {
+                    PartRow(slot, Modifier.weight(1f), partLabel(slot.key, slot.logical), picked = opener?.picked == slot.ref) {
+                        if (opener != null) opener.open(slot) else navigator.push(Route.Part(slot.logical, slot.key))
+                    }
+                }
+                repeat(columns - lines[i].size) { Spacer(Modifier.weight(1f)) }
+            }
         }
         item("part-gap:${section.key}") { Spacer(Modifier.size(AmrDimens.Gap)) }
     }
 }
 
-/** A part with the version it has now, or the game's own. */
+/**
+ * A part with the version it has now, or the game's own.
+ *
+ * @param picked it is the one shown in the pane beside the list.
+ */
 @Composable
-internal fun PartRow(slot: PartSlot, modifier: Modifier, title: String, onClick: () -> Unit) {
+internal fun PartRow(slot: PartSlot, modifier: Modifier, title: String, picked: Boolean = false, onClick: () -> Unit) {
     val amr = LocalAmr.current
     val applied by amr.applied.collectAsState()
     val update by amr.update.collectAsState()
     val current = slot.chosen
     Row(
-        modifier.clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier.then(if (picked) Modifier.background(MiuixTheme.colorScheme.primary.copy(alpha = 0.1f)).semantics { selected = true } else Modifier)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PartThumbnail(current?.id, slot.logical, slot.key, Modifier.size(56.dp))
@@ -394,7 +455,7 @@ private fun PartHeader(section: PartSection) {
     val amr = LocalAmr.current
     val actions = LocalStoryActions.current
     val busy by amr.progress.collectAsState()
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 28.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = AmrDimens.Page + 16.dp, end = AmrDimens.Page), verticalAlignment = Alignment.CenterVertically) {
         Text(sectionLabel(section), style = MiuixTheme.textStyles.subtitle, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.weight(1f))
         val used = section.slots.flatMap { it.active }.map { it.id }.distinct()
         if (section.slots.any { it.offers.isNotEmpty() }) PartAction(
@@ -411,9 +472,10 @@ private fun PartHeader(section: PartSection) {
  * the full preview, the one in use first. Picking one takes effect at once.
  *
  * @param title the page's own name for a file that has no parts.
+ * @param pane it stands beside the list it was picked from, which is what is left on the way back.
  */
 @Composable
-fun PartPage(logical: String, key: String, title: String? = null, subtitle: String? = null, header: LazyListScope.() -> Unit = {}) {
+fun PartPage(logical: String, key: String, title: String? = null, subtitle: String? = null, pane: Boolean = false) {
     val amr = LocalAmr.current
     val actions = LocalStoryActions.current
     val navigator = LocalNavigator.current
@@ -440,9 +502,14 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
         CompositionLocalProvider(LocalViewerCache provides cache) {
             val part = key.takeUnless { whole }
             val quality = QualityScope(logical = path, part = part)
+            // What is in use leads; the game's own (null) comes before the candidates not in use.
+            val versions: List<LibraryMod?> = slot.offers.filter { it.id in first } + null + slot.offers.filter { it.id !in first }
+            // Beside each other they can be compared at a glance; one alone keeps to a width it can be seen at.
+            val columns = minOf(cardColumns(), versions.size)
             PageScaffold(
                 title = title ?: partLabel(key, path), subtitle = subtitle ?: partOwner(path, key),
-                onBack = { navigator.pop() },
+                onBack = { navigator.pop() }.takeUnless { pane },
+                maxWidth = if (columns == 1) Wide.Column else Wide.Grid,
                 actions = {
                     if (ready && ArtworkQuality.supportsMod(path)) {
                         QualityToggle(quality, stringResource(if (whole) R.string.quality_bundle else R.string.quality_part))
@@ -450,7 +517,6 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                 },
             ) { padding, modifier ->
                 LazyColumn(modifier = modifier, contentPadding = padding) {
-                    header()
                     if (!ready) {
                         item { Footnote(stringResource(R.string.viewer_loading)) }
                         return@LazyColumn
@@ -482,8 +548,19 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                         // A card shows its own layer. Only the game viewer opens the merged bundle.
                         if (whole) FilePreview(target, path, mod) else PartPreview(target, setOf(key))
                     }
-                    val version: LazyListScope.(LibraryMod) -> Unit = { mod ->
-                        item(mod.id) {
+                    cards(versions, columns, key = { it?.id ?: "original" }, even = false) { mod ->
+                        if (mod == null) {
+                            VersionCard(
+                                title = stringResource(R.string.parts_original),
+                                summary = stringResource(R.string.parts_original_summary),
+                                used = chosen == null,
+                                comparisons = { comparisons(ViewerTarget.original(path)) },
+                                enabled = busy == null,
+                                // Going back to the game's own takes along what the version in use shares with other parts.
+                                note = chosen?.let { linkedNote(it.info, key) },
+                                onUse = { actions.choose(emptyList(), slot.active.map { it.id }) },
+                            ) { preview(ViewerTarget.original(path), null) }
+                        } else {
                             val used = mod.inUse
                             val status = if (used) statusOf(mod, applied, update) else null
                             VersionCard(
@@ -500,21 +577,6 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                             ) { preview(ViewerTarget.mod(mod.id), mod) }
                         }
                     }
-                    // What is in use leads; the game's own comes before the candidates not in use.
-                    slot.offers.filter { it.id in first }.forEach { version(it) }
-                    item("original") {
-                        VersionCard(
-                            title = stringResource(R.string.parts_original),
-                            summary = stringResource(R.string.parts_original_summary),
-                            used = chosen == null,
-                            comparisons = { comparisons(ViewerTarget.original(path)) },
-                            enabled = busy == null,
-                            // Going back to the game's own takes along what the version in use shares with other parts.
-                            note = chosen?.let { linkedNote(it.info, key) },
-                            onUse = { actions.choose(emptyList(), slot.active.map { it.id }) },
-                        ) { preview(ViewerTarget.original(path), null) }
-                    }
-                    slot.offers.filter { it.id !in first }.forEach { version(it) }
                     if (slot.offers.isEmpty()) item("none") { Footnote(stringResource(R.string.parts_none), Modifier.padding(top = 4.dp)) }
                 }
             }

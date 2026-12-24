@@ -1,7 +1,9 @@
 package org.qaqrevival.amr.ui.pages
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,6 +26,7 @@ import org.qaqrevival.amr.core.isNewerVersion
 import org.qaqrevival.amr.game.GameServer
 import org.qaqrevival.amr.ui.AmrColors
 import org.qaqrevival.amr.ui.AmrDialog
+import org.qaqrevival.amr.ui.CardLine
 import org.qaqrevival.amr.ui.ConfirmDialog
 import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
@@ -32,6 +35,7 @@ import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Route
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.accessLabel
+import org.qaqrevival.amr.ui.cardColumns
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
@@ -78,8 +82,9 @@ fun SettingsPage() {
     val newer = release?.takeIf { isNewerVersion(it.version, current) }
 
     PageScaffold(title = stringResource(R.string.tab_settings), main = true) { padding, modifier ->
-        LazyColumn(modifier = modifier, contentPadding = padding) {
-            item("game") {
+        // In the order a phone has them, one under another.
+        val sections: Map<String, @Composable () -> Unit> = mapOf(
+            "game" to {
                 Section(stringResource(R.string.settings_game)) {
                     val servers = GameServer.entries
                     val installed = game.installed.map { it.server }
@@ -100,8 +105,8 @@ fun SettingsPage() {
                         title = stringResource(R.string.settings_stop_game),
                     )
                 }
-            }
-            item("quality") {
+            },
+            "quality" to {
                 Section(stringResource(R.string.quality_group)) {
                     SwitchPreference(
                         title = stringResource(R.string.quality_master),
@@ -115,8 +120,8 @@ fun SettingsPage() {
                         enabled = settings.quality.enabled && !busy, onClick = { qualityAll = true },
                     )
                 }
-            }
-            item("updates") {
+            },
+            "updates" to {
                 Section(stringResource(R.string.settings_updates)) {
                     SwitchPreference(
                         checked = settings.autoRepair,
@@ -145,8 +150,8 @@ fun SettingsPage() {
                         )
                     }
                 }
-            }
-            item("library") {
+            },
+            "library" to {
                 Section(stringResource(R.string.settings_library)) {
                     ArrowPreference(
                         title = stringResource(R.string.settings_scan_folders),
@@ -178,8 +183,8 @@ fun SettingsPage() {
                         onClick = { libraryBackup = true },
                     )
                 }
-            }
-            item("preview") {
+            },
+            "preview" to {
                 Section(stringResource(R.string.settings_preview)) {
                     SwitchPreference(
                         checked = settings.repeatAnimations,
@@ -188,8 +193,8 @@ fun SettingsPage() {
                         summary = stringResource(R.string.settings_repeat_animations_summary),
                     )
                 }
-            }
-            item("appearance") {
+            },
+            "appearance" to {
                 Section(stringResource(R.string.settings_appearance)) {
                     Dropdown(
                         title = stringResource(R.string.settings_language),
@@ -218,8 +223,8 @@ fun SettingsPage() {
                         summary = stringResource(R.string.settings_online_images_summary),
                     )
                 }
-            }
-            item("app") {
+            },
+            "app" to {
                 Section(stringResource(R.string.app_name)) {
                     val working = stringResource(R.string.progress_working)
                     val updateFailed = stringResource(R.string.settings_app_update_failed)
@@ -281,9 +286,9 @@ fun SettingsPage() {
                         onClick = { navigator.push(Route.About) },
                     )
                 }
-            }
+            },
             // Apart from the rest: the one thing here that undoes everything.
-            item("restore") {
+            "restore" to {
                 Section {
                     ArrowPreference(
                         title = stringResource(R.string.op_restore_all),
@@ -292,6 +297,21 @@ fun SettingsPage() {
                         enabled = !busy,
                         onClick = { restoreAll = true },
                     )
+                }
+            },
+        )
+        if (cardColumns(max = 2) == 1) {
+            LazyColumn(modifier = modifier, contentPadding = padding) {
+                items(sections.keys.toList(), key = { it }) { sections.getValue(it)() }
+            }
+        } else {
+            LazyColumn(modifier = modifier, contentPadding = padding) {
+                item("columns") {
+                    CardLine {
+                        val second = listOf("library", "preview", "appearance", "restore")
+                        Column(Modifier.weight(1f)) { for ((name, section) in sections) if (name !in second) section() }
+                        Column(Modifier.weight(1f)) { for (name in second) sections.getValue(name)() }
+                    }
                 }
             }
         }

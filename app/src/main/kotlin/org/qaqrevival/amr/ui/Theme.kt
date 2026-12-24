@@ -8,6 +8,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.qaqrevival.amr.core.ThemeMode
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -72,8 +73,9 @@ object AmrColors {
 
 /** Layout constants shared by every page. */
 object AmrDimens {
-    /** Horizontal page margin, the same inset miuix gives its bars and cards. */
-    val Page = 12.dp
+    /** Horizontal page margin, the same inset miuix gives its bars and cards; half of it between columns. */
+    val Page: Dp
+        @Composable @ReadOnlyComposable get() = LocalPageInset.current
 
     /** Gap between stacked cards. */
     val Gap = 12.dp

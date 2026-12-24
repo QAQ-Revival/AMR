@@ -50,8 +50,9 @@ import java.io.File
 
 /** Renders the screens off screen and saves them as PNG files. */
 object Shots {
-    private const val WIDTH = 411
-    private const val HEIGHT = 891
+    /** The window in dp; `size=1280x800` on the command line stands in for another device. */
+    private var WIDTH = 411
+    private var HEIGHT = 891
     private const val SCALE = 2f
 
     /** One page being driven: positions are in dp from the top left. */
@@ -549,6 +550,7 @@ object Shots {
             scroll(520)
             settle(2500)
         },
+        Shot("compare", routes = listOf(Route.Compare("chararts/char_1012_skadi2.ab", "art:char_1012_skadi2_2", "original:chararts/char_1012_skadi2.ab", "original:chararts/char_1012_skadi2.ab"))) { settle(2500) },
         Shot("parts-model", routes = listOf(Route.Part("chararts/char_1012_skadi2.ab", "battle:char_1012_skadi2")), prepare = ::partsSample) { settle(3000) },
         Shot("parts-full", routes = listOf(Route.Part("skinpack/char_1012_skadi2.ab", "battle:char_1012_skadi2_boc#4")), prepare = ::partsSample) {
             settle(3000)
@@ -727,6 +729,8 @@ object Shots {
         val only = args.firstOrNull { it.startsWith("only=") }?.removePrefix("only=")?.split(',')?.toSet()
         val steps = args.firstOrNull { it.startsWith("do=") }?.removePrefix("do=")
         val sheets = "sheets" in args
+        val size = args.firstOrNull { it.startsWith("size=") }?.removePrefix("size=")
+        size?.split('x')?.let { (w, h) -> WIDTH = w.toInt(); HEIGHT = h.toInt() }
         val written = ArrayList<File>()
         out.mkdirs()
         val data = File(System.getProperty("java.io.tmpdir"), "amr-preview")
@@ -757,7 +761,7 @@ object Shots {
                         else AmrRoot(controller, startTab = shot.tab, startRoutes = shot.pick?.invoke(controller) ?: shot.routes)
                     }
                 }
-                val suffix = (if (dark) "-dark" else "") + (if (english) "-en" else "") + (if (glass) "" else "-noglass")
+                val suffix = (if (dark) "-dark" else "") + (if (english) "-en" else "") + (if (glass) "" else "-noglass") + (if (size != null) "-$size" else "")
                 val stage = Stage(scene, controller, backInput) { name, frameTime ->
                     val file = File(out, "$name$suffix.png")
                     file.writeBytes(scene.render(frameTime).encodeToData(EncodedImageFormat.PNG)!!.bytes)
@@ -781,7 +785,7 @@ object Shots {
         if (sheets) Sheets.write(written, File(out, "sheets"))
     }
 
-    /** Extra steps from the command line: `tap:x,y;hold:x,y;scroll:dy;wait:ms`. */
+    /** Extra steps from the command line: `tap:x,y;hold:x,y;scroll:dy;wait:ms;back;snap:name`. */
     private suspend fun runSteps(stage: Stage, steps: String) {
         for (step in steps.split(';').filter { it.isNotBlank() }) {
             val name = step.substringBefore(':')
@@ -791,6 +795,8 @@ object Shots {
                 "hold" -> stage.hold(numbers[0], numbers[1])
                 "scroll" -> stage.scroll(numbers[0])
                 "wait" -> stage.settle(numbers[0].toLong())
+                "back" -> stage.back()
+                "snap" -> stage.snap(step.substringAfter(':'))
                 "pinch" -> stage.pinch(numbers[0], numbers[1], numbers[2], numbers[3])
             }
         }

@@ -23,7 +23,7 @@ import java.io.File
  * `run` opens the app in a phone-sized window on sample data.
  * F1 cycles the language, F2 the theme, F3 the scenario; Esc goes back.
  *
- * `run --args="shots <dir> [dark] [en] [noglass] [only=a,b]"` writes screenshots instead.
+ * `run --args="shots <dir> [dark] [en] [noglass] [size=1280x800] [only=a,b]"` writes screenshots instead.
  */
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "shots") {

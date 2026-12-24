@@ -74,6 +74,7 @@ fun PreviewTabs(
     val scroll = rememberScrollState()
     var viewportWidth by remember { mutableIntStateOf(0) }
     val shadowPadding = 20.dp
+    val inset = AmrDimens.Page
     Row(
         modifier.fillMaxWidth().onSizeChanged { viewportWidth = it.width }
             .layout { measurable, constraints ->
@@ -102,7 +103,7 @@ fun PreviewTabs(
             LaunchedEffect(active, viewportWidth, width, density) {
                 if (active && viewportWidth > 0) {
                     withFrameNanos { }
-                    val margin = with(density) { AmrDimens.Page.toPx() }
+                    val margin = with(density) { inset.toPx() }
                     requester.bringIntoView(Rect(-margin, 0f, with(density) { width.toPx() } + margin, with(density) { 34.dp.toPx() }))
                 }
             }

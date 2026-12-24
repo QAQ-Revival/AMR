@@ -80,6 +80,7 @@ import org.qaqrevival.amr.ui.LocalAmr
 import org.qaqrevival.amr.ui.LocalNavigator
 import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.Wide
 import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.viewer.FileContent
 import org.qaqrevival.amr.ui.viewer.ContentPager
@@ -166,6 +167,7 @@ fun ViewerPage(target: String) {
         PageScaffold(
             title = title,
             subtitle = subtitle,
+            maxWidth = Wide.Column,
             onBack = { navigator.pop() },
             actions = {
                 if (story == null && target != ViewerTarget.PICKED) {

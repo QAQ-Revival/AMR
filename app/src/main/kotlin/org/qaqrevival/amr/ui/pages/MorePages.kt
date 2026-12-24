@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,7 +47,10 @@ import org.qaqrevival.amr.ui.PageScaffold
 import org.qaqrevival.amr.ui.Section
 import org.qaqrevival.amr.ui.Tag
 import org.qaqrevival.amr.ui.TopBarButton
+import org.qaqrevival.amr.ui.Wide
+import org.qaqrevival.amr.ui.cardColumns
 import org.qaqrevival.amr.ui.cardSegment
+import org.qaqrevival.amr.ui.cards
 import org.qaqrevival.amr.ui.symbol
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -78,13 +80,14 @@ fun AppliedPage() {
         subtitle = if (records.isEmpty()) "" else stringResource(R.string.applied_subtitle, applied.versionId.ifEmpty { "—" }),
         onBack = { navigator.pop() },
     ) { padding, modifier ->
+        val columns = cardColumns()
         LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (records.isEmpty()) {
                 item("empty") {
                     EmptyState(stringResource(R.string.applied_empty), summary = stringResource(R.string.applied_empty_hint), icon = MiuixIcons.Symbol.Replace)
                 }
             }
-            items(records, key = { it.logical }) { record ->
+            cards(records, columns, key = { it.logical }) { record ->
                 Card(Modifier.padding(horizontal = AmrDimens.Page).fillMaxWidth()) {
                     Column(Modifier.padding(AmrDimens.Card)) {
                         Text(record.logical, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium)
@@ -136,6 +139,7 @@ fun ScanFoldersPage() {
 
     PageScaffold(
         title = stringResource(R.string.settings_scan_folders),
+        maxWidth = Wide.Column,
         onBack = { navigator.pop() },
         actions = {
             if (!isDefault) {
@@ -191,7 +195,7 @@ fun AboutPage() {
     val info = amr.info
     val repository = "github.com/${info.repository}"
 
-    PageScaffold(title = stringResource(R.string.about_title), onBack = { navigator.pop() }) { padding, modifier ->
+    PageScaffold(title = stringResource(R.string.about_title), maxWidth = Wide.Column, onBack = { navigator.pop() }) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {
             item("app") {
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
