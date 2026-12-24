@@ -46,7 +46,7 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 37
         versionCode = gitCommitCount
-        versionName = "1.1.1"
+        versionName = "1.1.2"
         buildConfigField("String", "SOURCE_COMMIT", "\"$gitShortHash\"")
         buildConfigField("String", "REPOSITORY", "\"QAQ-Revival/AMR\"")
     }
