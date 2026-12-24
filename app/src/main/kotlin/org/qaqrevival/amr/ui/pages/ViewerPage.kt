@@ -270,8 +270,10 @@ private fun rememberStoryPages(id: String): List<PreviewPage>? {
                     val part = list[index]
                     val applied by amr.applied.collectAsState()
                     // What the game has of the picture now: read again once a mod over it is switched.
-                    key(applied.bundles[part.logical.lowercase()]) { PartPreview(ViewerTarget.bundle(part.logical), setOf(part.key)) }
-                    TextureQualityAction(part.logical, part.key)
+                    Column {
+                        key(applied.bundles[part.logical.lowercase()]) { PartPreview(ViewerTarget.bundle(part.logical), setOf(part.key)) }
+                        TextureQualityAction(part.logical, part.key)
+                    }
                 }
             }
         }
