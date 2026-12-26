@@ -470,6 +470,7 @@
     <plurals name="held_summary">
         <item quantity="other">%1$d 個檔案和遊戲裡的原檔完全相同，匯入後不會有任何效果。仍要匯入嗎？</item>
     </plurals>
+    <string name="usable_partial">已匯入 %1$d 個 MOD。目前遊戲版本缺少其中 %2$d 個的對應資源，這些 MOD 會保留在庫裡。要啟用可用的 %3$d 個嗎？同一部位現在的版本會被換下。</string>
     <plurals name="usable_summary">
         <item quantity="other">新匯入了 %1$d 個 MOD。要全部用上嗎？同一部位現在的版本會被換下。</item>
     </plurals>
@@ -484,6 +485,9 @@
     </plurals>
     <plurals name="import_failures">
         <item quantity="other">%1$d 個失敗</item>
+    </plurals>
+    <plurals name="import_absent">
+        <item quantity="other">其中 %1$d 個在目前遊戲版本中沒有對應資源，已保留在庫裡</item>
     </plurals>
     <plurals name="import_imported">
         <item quantity="other">匯入 %1$d 個 MOD</item>

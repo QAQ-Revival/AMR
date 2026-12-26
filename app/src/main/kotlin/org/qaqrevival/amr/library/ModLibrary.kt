@@ -70,9 +70,10 @@ class ModLibrary private constructor(folder: Lazy<File>, private val choicesFile
         val next = _mods.value.map { mod ->
             if (mod.id !in affected) return@map mod
             val info = associations.attach(mod.info)
-            if (info === mod.info) mod else {
+            val absent = associations.absent(info)
+            if (info === mod.info && absent == mod.absent) mod else {
                 changed++
-                mod.copy(info = info)
+                mod.copy(info = info, absent = absent)
             }
         }
         if (changed > 0) _mods.value = next
@@ -134,7 +135,7 @@ class ModLibrary private constructor(folder: Lazy<File>, private val choicesFile
     }
 
     private fun publish(infos: List<ModInfo>, used: Set<String> = inUse()) {
-        _mods.value = infos.map { LibraryMod(it, it.id in used, it.id in kept) }
+        _mods.value = infos.map { LibraryMod(it, it.id in used, it.id in kept, associations.absent(it)) }
             .sortedWith(RECENT)
     }
 
@@ -215,7 +216,10 @@ class ModLibrary private constructor(folder: Lazy<File>, private val choicesFile
                 if (mod.id !in ids) next += mod
                 else if (mod.inUse) active += mod.id
             }
-            for (info in infos) next += LibraryMod(associations.attach(info), info.id in active, info.id in kept)
+            for (info in infos) {
+                val attached = associations.attach(info)
+                next += LibraryMod(attached, info.id in active, info.id in kept, associations.absent(attached))
+            }
             next.sortWith(RECENT)
             _mods.value = next
         }

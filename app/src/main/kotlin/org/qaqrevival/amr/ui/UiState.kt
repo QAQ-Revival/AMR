@@ -15,7 +15,7 @@ enum class ModStatus(@StringRes val label: Int, @StringRes val detail: Int, val 
     BROKEN(R.string.status_broken, R.string.mod_status_broken, AmrColors.Danger),
     UNRESOLVED(R.string.status_unresolved, R.string.mod_status_unresolved, AmrColors.Warning),
 
-    /** In use, but the game in its current version has no such file to replace. */
+    /** The current game list does not contain this version's target. */
     ABSENT(R.string.status_absent, R.string.mod_status_absent, AmrColors.Warning),
     ;
 
@@ -25,6 +25,7 @@ enum class ModStatus(@StringRes val label: Int, @StringRes val detail: Int, val 
 /** Null for a version that is not in use and could be. */
 fun statusOf(mod: LibraryMod, applied: AppliedState, update: UpdateReport?): ModStatus? {
     val logical = mod.info.file.logical ?: return ModStatus.UNRESOLVED
+    if (mod.absent) return ModStatus.ABSENT
     if (!mod.inUse) return null
     if (update != null && mod.id in update.absent) return ModStatus.ABSENT
     if (mod.info.changesNothing) return ModStatus.ACTIVE

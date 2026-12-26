@@ -477,6 +477,7 @@
         <item quantity="one">%1$d file is byte for byte what the game already has, so importing it would change nothing. Import it anyway?</item>
         <item quantity="other">%1$d files are byte for byte what the game already has, so importing them would change nothing. Import them anyway?</item>
     </plurals>
+    <string name="usable_partial">Imported %1$d MODs. %2$d have no matching resource in this game version and will stay in the library. Enable the %3$d available now? This replaces the current versions of those parts.</string>
     <plurals name="usable_summary">
         <item quantity="one">%1$d MOD was imported. Use it now? It takes the place of what its part has.</item>
         <item quantity="other">%1$d MODs were imported. Use them all? They take the place of what those parts have now.</item>
@@ -496,6 +497,10 @@
     <plurals name="import_failures">
         <item quantity="one">%1$d failed</item>
         <item quantity="other">%1$d failed</item>
+    </plurals>
+    <plurals name="import_absent">
+        <item quantity="one">%1$d kept in the library without a match in this game version</item>
+        <item quantity="other">%1$d kept in the library without a match in this game version</item>
     </plurals>
     <plurals name="import_imported">
         <item quantity="one">Imported %1$d MOD</item>

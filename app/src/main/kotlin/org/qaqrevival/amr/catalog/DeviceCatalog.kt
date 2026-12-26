@@ -78,6 +78,8 @@ class DeviceCatalog(
             if (session.server != games.selectedServer()) return@withLock 0
             select(session.server)
             if (listing === session.index) return@withLock catalog.operators.value.size
+            // A valid game list is useful even while the story data is still downloading.
+            val availability = library.configure(catalog.operators.value, catalog.resources, session.index)
             val stats = IndexStats()
             val next = DeviceIndexer.update(session.index, snapshot, stats) { info ->
                 // The persistent list may still describe the preceding version mid-download.
@@ -94,7 +96,7 @@ class DeviceCatalog(
                 catalog.useDevice(data, next.version)
                 snapshot = next
             }
-            val updated = library.configure(catalog.operators.value, catalog.resources, session.index)
+            val updated = availability + if (changed) library.configure(catalog.operators.value, catalog.resources, session.index) else 0
             listing = session.index
             if (changed || updated > 0) {
                 log.info("Catalog ${session.server.packageName} ${next.version}: bundles=${stats.bundles}, scripts=${stats.parsed}, reused=${stats.reused}, removed=${stats.removed}, mods=${updated}", "Catalog")

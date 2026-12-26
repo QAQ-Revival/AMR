@@ -18,12 +18,12 @@ internal class ModAssociations {
     private var ready = false
     private val dependents = mutableMapOf<String, MutableSet<String>>()
     private val dependencies = mutableMapOf<String, Set<String>>()
-    private val pending = mutableSetOf<String>()
+
+    fun absent(info: ModInfo): Boolean = game?.excludes(info.file.logical) == true
 
     fun clear() {
         dependents.clear()
         dependencies.clear()
-        pending.clear()
     }
 
     fun forget(id: String) {
@@ -32,7 +32,6 @@ internal class ModAssociations {
             ids.remove(id)
             if (ids.isEmpty()) dependents.remove(key)
         }
-        pending.remove(id)
     }
 
     /** Compare the catalogs, not the library. Changes to a title alone need no reassignment. */
@@ -53,8 +52,9 @@ internal class ModAssociations {
             if (before[stem] != after[stem]) changed("portrait:$stem")
         }
         val old = game
-        if (index != null && old !== index) {
-            if (old == null) affected += pending
+        if (old !== index) {
+            // Establish or clear availability for existing rows when the first list arrives or the server changes.
+            if (old == null || index == null || old.size == 0 || index.size == 0) affected += dependencies.keys
             else {
                 for (path in index.logicalPaths) if (path !in old.logicalPaths) changed(fileKey(path))
                 for (path in old.logicalPaths) if (path !in index.logicalPaths) changed(fileKey(path))
@@ -91,9 +91,6 @@ internal class ModAssociations {
         val dynamic = type == ContentTypes.DYNAMIC
         keys += fileKey(file.origin.ifEmpty { file.path })
         file.assetBundleName?.let { keys += fileKey(it) }
-        if (path == null || type == ContentTypes.OTHER || (file.assetBundleName != null && !LogicalPath.of(file.assetBundleName).equals(path, true))) {
-            pending += info.id
-        }
         if (path != null) {
             keys += fileKey(path)
             val references = when (type) {

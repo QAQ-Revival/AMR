@@ -69,6 +69,9 @@ class GameIndex(
 
     fun resolve(logical: String): AbInfo? = byLogical[LogicalPath.of(logical).lowercase()]
 
+    /** Only a populated list can establish absence. APK-only and undownloaded bundles still count. */
+    fun excludes(logical: String?): Boolean = logical != null && size > 0 && resolve(logical) == null
+
     fun withFileName(fileName: String): List<AbInfo> = byFileName[LogicalPath.of(fileName).lowercase()].orEmpty()
 
     /** Best match for a mod file at [relativePath], using the longest matching trailing folders. */

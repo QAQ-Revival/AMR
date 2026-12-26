@@ -426,12 +426,12 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         if (use) choose(import.ids)
     }
 
-    private fun offer(ids: List<String>) {
+    private fun offer(ids: List<String>, imported: Int, absent: Int) {
         if (ids.isEmpty()) return
         val requested = ids.toHashSet()
-        val available = graph.library.mods.value.asSequence().filter { !it.inUse && it.id in requested }.mapTo(hashSetOf()) { it.id }
+        val available = graph.library.mods.value.asSequence().filter { it.canUse && !it.inUse && it.id in requested }.mapTo(hashSetOf()) { it.id }
         val idle = ids.filter(available::contains)
-        if (idle.isNotEmpty()) _usable.value = UsableImport(idle)
+        if (idle.isNotEmpty()) _usable.value = UsableImport(idle, imported, absent)
     }
 
     fun answerPasswords(answers: Map<Int, String>) {
@@ -489,15 +489,16 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 }
                 val message = buildList {
                     if (outcome.imported.isNotEmpty()) add(q(R.plurals.import_imported, outcome.imported.size))
+                    if (outcome.absent.isNotEmpty()) add(q(R.plurals.import_absent, outcome.absent.size))
                     if (outcome.identical.isNotEmpty()) add(q(R.plurals.import_identical, outcome.identical.size))
                     if (outcome.duplicates.isNotEmpty()) add(q(R.plurals.import_duplicates, outcome.duplicates.size))
                     if (outcome.skipped.isNotEmpty()) add(t(R.string.import_skipped_passwords, outcome.skipped.size))
                     if (outcome.failures.isNotEmpty()) add(q(R.plurals.import_failures, outcome.failures.size))
                 }.joinToString(t(R.string.list_separator)).ifEmpty { t(R.string.import_nothing) }
                 val fine = outcome.imported.isNotEmpty() || (outcome.failures.isEmpty() && (outcome.identical.isNotEmpty() || outcome.skipped.isNotEmpty() || outcome.duplicates.isNotEmpty()))
-                emit(OperationResult(title, message, fine, outcome.failures + outcome.duplicates + outcome.skipped))
+                emit(OperationResult(title, message, fine, outcome.failures + outcome.absent + outcome.duplicates + outcome.skipped))
                 if (outcome.reapply.isNotEmpty()) applyQueue.request(outcome.reapply)
-                offer(outcome.usable)
+                offer(outcome.usable, outcome.imported.size, outcome.absent.size)
             }.onFailure { failure(title, it) }
         }
     }

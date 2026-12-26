@@ -13,9 +13,15 @@ internal class ApplySelections(private val library: ModLibrary) {
 
     suspend fun save(choice: Choice, pendingMessage: () -> String): Set<String> = lock.withLock {
         val named = choice.use.toHashSet()
-        check(library.mods.value.none { it.info.awaitingSplit && it.id in named }, pendingMessage)
+        for (mod in library.mods.value) {
+            if (mod.id !in named) continue
+            check(!mod.info.awaitingSplit || mod.absent, pendingMessage)
+            if (!mod.canUse) named.remove(mod.id)
+        }
+        val usable = choice.use.filter(named::contains)
         named += choice.drop
-        val before = library.choose(choice.use, choice.drop)
+        if (named.isEmpty()) return@withLock emptySet()
+        val before = library.choose(usable, choice.drop)
         val mods = library.mods.value
         val files = HashSet<String>()
         for (mod in mods) {

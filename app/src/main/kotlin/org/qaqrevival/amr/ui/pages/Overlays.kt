@@ -267,13 +267,16 @@ fun GlobalOverlays(bottomBar: Dp?) {
         onOther = { amr.answerHeld(true) },
         onMain = { amr.answerHeld(false) },
     )
-    val offered = rememberLast(usable)?.ids.orEmpty()
+    val shownImport = rememberLast(usable)
+    val offered = shownImport?.ids.orEmpty()
     val actions = org.qaqrevival.amr.ui.LocalStoryActions.current
     val library by amr.mods.collectAsState()
     QuestionDialog(
         show = asking && held == null && usable != null,
         title = stringResource(R.string.usable_title),
-        summary = pluralStringResource(R.plurals.usable_summary, offered.size, offered.size),
+        summary = if (shownImport != null && shownImport.absent > 0)
+            stringResource(R.string.usable_partial, shownImport.imported, shownImport.absent, offered.size)
+        else pluralStringResource(R.plurals.usable_summary, offered.size, offered.size),
         lines = remember(offered, library) { offered.toSet().let { ids -> library.filter { it.id in ids } } }.take(PREVIEW_LINES + 1).map { modLine(it.info) },
         count = offered.size,
         other = stringResource(R.string.usable_no),

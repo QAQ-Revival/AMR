@@ -165,6 +165,7 @@ fun ModsPage() {
     }
     // Versions can disappear while they are ticked (deleted from another page, library reload).
     val chosen = remember(selected.toList(), mods) { val ids = mods.mapTo(HashSet()) { it.id }; selected.filter { it in ids } }
+    val usable = remember(chosen, mods) { org.qaqrevival.amr.library.usableIds(mods, chosen) }
 
     DisposableEffect(selecting) {
         chrome.barHidden = selecting
@@ -251,8 +252,8 @@ fun ModsPage() {
                             selected.clear()
                             selected.addAll(next)
                         }
-                        ToolbarAction(MiuixIcons.Symbol.Ok, stringResource(R.string.parts_use), enabled = chosen.isNotEmpty()) {
-                            actions.choose(chosen)
+                        ToolbarAction(MiuixIcons.Symbol.Ok, stringResource(R.string.parts_use), enabled = usable.isNotEmpty()) {
+                            actions.choose(usable)
                             stopSelecting()
                         }
                         ToolbarAction(MiuixIcons.Symbol.Reset, stringResource(R.string.parts_restore), enabled = chosen.isNotEmpty()) {

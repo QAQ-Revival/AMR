@@ -65,6 +65,7 @@ data class ImportOutcome(
     /** Only newly accepted versions are offered for activation. */
     val usable: List<String> = emptyList(),
     val reapply: Set<String> = emptySet(),
+    val absent: List<String> = emptyList(),
 )
 
 /**
@@ -186,13 +187,21 @@ class ModImporter(
                 discard(id)
             }
             val imported = session.imported.mapTo(hashSetOf()) { it.id }
-            val usable = if (imported.isEmpty()) emptySet() else library.mods.value.asSequence()
-                .filter { it.id in imported && !it.info.changesNothing && !it.info.awaitingSplit && !it.info.unresolved }
-                .mapTo(hashSetOf()) { it.id }
+            // The catalog observer can still be starting up. Prefer this import's own list.
+            val absent = mutableListOf<String>()
+            val usable = hashSetOf<String>()
+            if (imported.isNotEmpty()) for (mod in library.mods.value) {
+                if (mod.id !in imported) continue
+                val info = mod.info
+                if (game?.index?.excludes(info.file.logical) ?: mod.absent) {
+                    absent += t(R.string.sync_missing_in_game, info.file.logical.orEmpty())
+                } else if (!info.changesNothing && !info.awaitingSplit && !info.unresolved) usable += mod.id
+            }
             ImportOutcome(
                 session.imported, session.duplicates, session.failures, locked, session.archives.skipped,
                 sessionId = id.takeIf { keep }, identical = session.identical, reapply = session.reapply,
                 usable = session.imported.mapNotNull { it.id.takeIf(usable::contains) },
+                absent = absent,
             )
         } catch (e: Throwable) {
             discard(id)

@@ -107,9 +107,22 @@ data class ModInfo(
  *
  * @param kept the user chose to keep it though it changes nothing, and is not asked again.
  */
-data class LibraryMod(val info: ModInfo, val inUse: Boolean = false, val kept: Boolean = false) {
+data class LibraryMod(
+    val info: ModInfo, val inUse: Boolean = false, val kept: Boolean = false,
+    /** Derived from the selected client's current list. Never saved in version.json. */
+    val absent: Boolean = false,
+) {
     val id: String get() = info.id
+    val canUse: Boolean get() = !absent && !info.unresolved && !info.awaitingSplit
 
     /** Names this version's bytes in the record of what a game file was built from. */
     val layerKey: String get() = "$id:${info.file.sha1}"
+}
+
+/** Preserve the user's order, which determines the winner for overlapping versions. */
+fun usableIds(mods: List<LibraryMod>, requested: Collection<String>): List<String> {
+    if (requested.isEmpty()) return emptyList()
+    val candidates = requested.toHashSet()
+    val usable = mods.asSequence().filter { it.id in candidates && it.canUse }.mapTo(hashSetOf()) { it.id }
+    return requested.filter(usable::contains)
 }

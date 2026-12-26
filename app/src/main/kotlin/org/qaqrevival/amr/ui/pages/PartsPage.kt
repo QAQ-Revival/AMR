@@ -505,6 +505,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
         val ref = PartRef(path, key)
         partSlots(library.filter { it.info.file.logical?.lowercase() == path }, listOf(ref)).firstOrNull { it.ref == ref } ?: PartSlot(ref, emptyList())
     }
+    val absent = slot.offers.firstOrNull()?.absent == true
     // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
     val first = remember(ready, path, key) { slot.active.mapTo(hashSetOf()) { it.id } }
     val settings by amr.settings.collectAsState()
@@ -515,7 +516,8 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
             val part = key.takeUnless { whole }
             val quality = QualityScope(logical = path, part = part)
             // What is in use leads; the game's own (null) comes before the candidates not in use.
-            val versions: List<LibraryMod?> = slot.offers.filter { it.id in first } + null + slot.offers.filter { it.id !in first }
+            val versions: List<LibraryMod?> = if (absent) slot.offers else
+                slot.offers.filter { it.id in first } + null + slot.offers.filter { it.id !in first }
             // Beside each other they can be compared at a glance; one alone keeps to a width it can be seen at.
             val columns = minOf(cardColumns(), versions.size)
             PageScaffold(
@@ -523,7 +525,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                 onBack = { navigator.pop() }.takeUnless { pane },
                 maxWidth = if (columns == 1) Wide.Column else Wide.Grid,
                 actions = {
-                    if (ready && ArtworkQuality.supportsMod(path)) {
+                    if (ready && !absent && ArtworkQuality.supportsMod(path)) {
                         QualityToggle(quality, stringResource(if (whole) R.string.quality_bundle else R.string.quality_part))
                     }
                 },
@@ -535,7 +537,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                     }
                     val chosen = slot.chosen
                     val current = chosen?.let { ViewerTarget.mod(it.id) } ?: ViewerTarget.original(path)
-                    if (whole) item("game-files") {
+                    if (whole && !absent) item("game-files") {
                         Section {
                             ArrowPreference(
                                 title = stringResource(R.string.viewer_game_open),
@@ -546,7 +548,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                     }
                     val enhanced = settings.quality.active(quality)
                     val comparisons: @Composable (String) -> Unit = { target ->
-                        if (ArtworkQuality.supportsMod(path)) {
+                        if (!absent && ArtworkQuality.supportsMod(path)) {
                             val active = if (chosen == null) target == current else slot.active.any { target == ViewerTarget.mod(it.id) }
                             if (!active) CompareAction(hd = false, enabled = busy == null) {
                                 navigator.push(Route.Compare(path, part, current, target))
@@ -575,13 +577,13 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                             ) { preview(ViewerTarget.original(path), null) }
                         } else {
                             val used = mod.inUse
-                            val status = if (used) statusOf(mod, applied, update) else null
+                            val status = statusOf(mod, applied, update)
                             VersionCard(
                                 title = versionName(mod, slot.offers),
                                 summary = listOfNotNull(mod.info.author.takeIf { it.isNotBlank() }, dateTime(mod.info.importedAt)).joinToString(" · "),
                                 used = used,
                                 comparisons = { comparisons(ViewerTarget.mod(mod.id)) },
-                                enabled = busy == null && !mod.info.awaitingSplit,
+                                enabled = busy == null && (used || mod.canUse),
                                 note = linkedNote(mod.info, key),
                                 onUse = { if (used) actions.choose(emptyList(), listOf(mod.id)) else actions.choose(listOf(mod.id)) },
                                 onOpen = { navigator.push(Route.Mod(mod.id)) },

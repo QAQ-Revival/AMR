@@ -28,17 +28,19 @@ class StoryActions(private val amr: AmrController) {
     /** Uses the versions [use] for their parts, and the game's own files for the parts of [drop]. */
     fun choose(use: Collection<String>, drop: Collection<String> = emptyList()) {
         val mods = amr.mods.value
-        val next = org.qaqrevival.amr.library.choose(mods, use, drop)
+        val eligible = org.qaqrevival.amr.library.usableIds(mods, use)
+        if (eligible.isEmpty() && drop.isEmpty()) return
+        val next = org.qaqrevival.amr.library.choose(mods, eligible, drop)
         val stories = mods.asSequence().filter { it.inUse != (it.id in next) }
             .flatMap { mod -> mod.info.slots.asSequence().map { keyStories(amr, it.logical, it.key) } }
             .filter { it.size > 1 }.flatten().distinct().toList()
-        val requested = use.toSet()
+        val requested = eligible.toSet()
         val dropped = drop.toSet()
         val conflicts = mods.filter { (it.inUse || it.id in requested) && it.id !in next && it.id !in dropped }
-        if (stories.isEmpty() && conflicts.isEmpty()) amr.choose(use, drop)
-        else request = Request(stories, conflicts.map { it.info.name }, restores = use.isEmpty()) {
+        if (stories.isEmpty() && conflicts.isEmpty()) amr.choose(eligible, drop)
+        else request = Request(stories, conflicts.map { it.info.name }, restores = eligible.isEmpty()) {
             // If another operation changed the selection, recheck before replacing anything else.
-            if (amr.mods.value === mods) amr.choose(use, drop) else choose(use, drop)
+            if (amr.mods.value === mods) amr.choose(eligible, drop) else choose(use, drop)
         }
     }
 

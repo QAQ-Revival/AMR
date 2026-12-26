@@ -153,12 +153,12 @@ fun ModPage(id: String) {
                                 Text(stringResource(status?.detail ?: R.string.mod_status_off), style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                             if (mod.inUse) InlineAction(stringResource(R.string.parts_disable), { actions.choose(emptyList(), listOf(id)) }, enabled = busy == null)
-                            else InlineAction(stringResource(R.string.parts_use), { actions.choose(listOf(id)) }, enabled = busy == null && !info.unresolved && !info.awaitingSplit, tone = ActionTone.Primary)
+                            else InlineAction(stringResource(R.string.parts_use), { actions.choose(listOf(id)) }, enabled = busy == null && mod.canUse, tone = ActionTone.Primary)
                         }
                     }
                 }
                 info.file.logical?.let { logical ->
-                    item("quality") { TextureQualityAction(logical, info.parts.singleOrNull(), ViewerTarget.mod(id), active = mod.inUse) }
+                    if (!mod.absent) item("quality") { TextureQualityAction(logical, info.parts.singleOrNull(), ViewerTarget.mod(id), active = mod.inUse) }
                     // Where it goes: the page of each part compares it with the other versions.
                     item("parts") { VersionParts(mod) }
                 }

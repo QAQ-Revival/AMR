@@ -41,7 +41,7 @@ class HeldImport(
 }
 
 /** Versions an import brought that are not in use yet, until the user says whether to use them all. */
-data class UsableImport(val ids: List<String>)
+data class UsableImport(val ids: List<String>, val imported: Int = ids.size, val absent: Int = 0)
 
 /** Picked sources waiting to be imported: what each is called, and the name offered for its versions. */
 data class ImportRequest(val sources: List<String>, val names: List<String>)
