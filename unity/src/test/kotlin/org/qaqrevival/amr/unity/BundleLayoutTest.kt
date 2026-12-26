@@ -10,8 +10,34 @@ import org.qaqrevival.amr.unity.io.ByteReader
 import org.qaqrevival.amr.unity.io.ByteWriter
 import org.qaqrevival.amr.unity.compress.Lzma
 import java.nio.ByteBuffer
+import java.io.File
 
 class BundleLayoutTest {
+    private fun fromDisk(bytes: ByteArray, skip: ((String, Int) -> Boolean)? = null): BundleFile {
+        val source = File.createTempFile("unityfs-", ".ab")
+        try {
+            source.writeBytes(bytes)
+            return BundleFile.read(source, skip)
+        } finally {
+            source.delete()
+        }
+    }
+
+    @Test fun storedAndCompressedBlocksReadIdenticallyAcrossNodeBoundaries() {
+        val noise = kotlin.random.Random(24).nextBytes(2_100_001)
+        val repeated = ByteArray(2_200_001) { (it % 251).toByte() }
+        val nodes = mutableListOf(BundleNode("a", 4, noise), BundleNode("b", 0, repeated), BundleNode("c", 0, noise))
+        val bundle = BundleFile(7, "5.x.x", "2021.3.39f1", BundleFile.FLAG_PADDING_AT_START, nodes, 2)
+        for (block in listOf(131072, 3_000_000)) {
+            val packed = bundle.write(blockSize = block)
+            val read = fromDisk(packed)
+            for (i in nodes.indices) assertArrayEquals(nodes[i].data, read.nodes[i].data)
+            val partial = fromDisk(packed) { _, flags -> flags == 4 }
+            assertEquals(0, partial.nodes.first().data.size)
+            assertArrayEquals(repeated, partial.nodes[1].data)
+        }
+    }
+
     private fun lzmaBlock(data: ByteArray, eos: Boolean): ByteArray {
         val options = org.tukaani.xz.LZMA2Options(1)
         val packed = java.io.ByteArrayOutputStream()
@@ -59,6 +85,7 @@ class BundleLayoutTest {
             file.patchI64(at, file.size.toLong())
             val bytes = file.toByteArray()
             val read = BundleFile.read(bytes)
+            assertArrayEquals(last, fromDisk(bytes).nodes.last().data)
             assertArrayEquals(first, read.nodes.first().data)
             assertArrayEquals(last, read.nodes.last().data)
             val partial = BundleFile.read(bytes) { _, flags -> flags == 4 }
@@ -119,6 +146,7 @@ class BundleLayoutTest {
 
         for (file in listOf(moved, trailing)) {
             val reread = BundleFile.read(file)
+            assertArrayEquals(bundle.nodes.last().data, fromDisk(file).nodes.last().data)
             bundle.nodes.zip(reread.nodes).forEach { (a, b) -> assertArrayEquals(a.data, b.data) }
             assertEquals(listOf("CAB-test", "CAB-test.resS"), BundleFile.readNodeNames(file))
         }

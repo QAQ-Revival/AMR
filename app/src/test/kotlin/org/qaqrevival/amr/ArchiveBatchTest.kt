@@ -1,14 +1,22 @@
 package org.qaqrevival.amr
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.EncryptionMethod
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZMethod
+import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.qaqrevival.amr.library.ArchiveBatch
+import org.qaqrevival.amr.library.ArchiveExtractor
+import org.qaqrevival.amr.library.ExtractFailure
+import org.qaqrevival.amr.library.ExtractResult
 import org.qaqrevival.amr.library.Staged
 import java.io.File
 import java.util.zip.ZipEntry
@@ -36,6 +44,38 @@ class ArchiveBatchTest {
     }
 
     private fun source(file: File) = Staged(file.name, "title", file, "batch")
+
+    @Test fun sevenZipLimitsTheDictionaryIndependentlyOfExtractedSize() {
+        val archive = temp.newFile("small-dictionary.7z")
+        val chunk = ByteArray(64 * 1024) { it.toByte() }
+        SevenZOutputFile(archive).use { zip ->
+            zip.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, 256 * 1024)))
+            zip.putArchiveEntry(SevenZArchiveEntry().apply { name = "mod.ab" })
+            repeat(32) { zip.write(chunk) }
+            zip.closeArchiveEntry()
+        }
+        val out = temp.newFolder()
+        assertEquals(ExtractResult.Failed(ExtractFailure.MEMORY),
+            ArchiveExtractor.extract(archive, out, emptySequence(), dictionaryBytes = 128 * 1024L))
+        assertFalse(out.exists())
+        assertEquals(ExtractResult.Ok(null),
+            ArchiveExtractor.extract(archive, out, emptySequence(), dictionaryBytes = 1024 * 1024L))
+        assertEquals(32L * chunk.size, File(out, "mod.ab").length())
+    }
+
+    @Test fun cancellingInsideAnEntryRemovesPartialFilesAndAllowsRetry() {
+        val archive = zip(temp.newFile("large.zip"), "a".repeat(512 * 1024))
+        val out = temp.newFolder()
+        val entry = File(out, "mod.ab")
+        assertThrows(CancellationException::class.java) {
+            ArchiveExtractor.extract(archive, out, emptySequence()) {
+                if (entry.length() > 0) throw CancellationException()
+            }
+        }
+        assertFalse(out.exists())
+        assertEquals(ExtractResult.Ok(null), ArchiveExtractor.extract(archive, out, emptySequence()))
+        assertEquals(512L * 1024, entry.length())
+    }
 
     @Test fun folderAndMultiselectFinishBeforeAskingAndRetryOnlyUnresolvedFiles() = runBlocking {
         val folder = temp.newFolder("in")

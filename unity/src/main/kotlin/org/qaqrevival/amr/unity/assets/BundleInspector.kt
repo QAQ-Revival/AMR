@@ -57,7 +57,7 @@ object BundleInspector {
         var trees = true
         val files = ArrayList<String>()
         for (node in bundle.serializedNodes) {
-            val sf = runCatching { SerializedFile.read(node.data) }.getOrNull() ?: continue
+            val sf = runCatching { SerializedFile.view(node.data) }.getOrNull() ?: continue
             files += node.path
             unity = sf.unityVersion
             platform = sf.targetPlatform
@@ -70,7 +70,7 @@ object BundleInspector {
                 counts.merge(obj.classId, 1, Int::plus)
                 when (obj.classId) {
                     ClassId.TEXTURE_2D -> runCatching {
-                        val v = ParsedObject(sf, obj).value
+                        val v = ParsedObject(sf, obj).metadata
                         textures += BundleSummary.TextureEntry(obj.pathId, v.string("m_Name"), v.int("m_Width"), v.int("m_Height"), v.int("m_TextureFormat"))
                     }
                     ClassId.TEXT_ASSET -> runCatching { texts += ParsedObject(sf, obj).name }

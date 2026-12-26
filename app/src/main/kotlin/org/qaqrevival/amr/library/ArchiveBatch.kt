@@ -30,6 +30,7 @@ internal class ArchiveBatch(
         failed: (String, ExtractResult.Failed) -> Unit,
         analyze: suspend (Staged, Int, Int) -> Unit,
     ): List<LockedArchive> {
+        val context = coroutineContext
         val queue = ArrayDeque<Pair<Job, String?>>()
         val prompts = mutableListOf<LockedArchive>()
         val notes = mutableMapOf<File, MutableList<File>>()
@@ -89,7 +90,7 @@ internal class ArchiveBatch(
                     val source = job.unit.root
                     val supplied = if (password != null) sequenceOf(password)
                         else ArchiveHints.supplied(source, notes[source.parentFile].orEmpty() + pickedNotes)
-                    when (val result = ArchiveExtractor.extract(source, out, supplied)) {
+                    when (val result = ArchiveExtractor.extract(source, out, supplied) { context.ensureActive() }) {
                         is ExtractResult.Ok -> {
                             val keys = if (result.password != null) {
                                 log?.archive(if (password == null) "Hint" else "Manual", job.label, result.password)

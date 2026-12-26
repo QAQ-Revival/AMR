@@ -5,6 +5,7 @@ import org.tukaani.xz.CorruptedInputException
 import org.tukaani.xz.LZMAInputStream
 import java.io.DataInputStream
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 
 /** Compression codes used in UnityFS headers and block flags. */
 object CompressionType {
@@ -46,15 +47,16 @@ object Lzma {
         if (length < 5 || offset < 0 || offset > source.size - length || size < 0) {
             throw UnityFormatException("Invalid LZMA block bounds")
         }
-        val props = source[offset]
-        val dictionary = (source[offset + 1].toInt() and 0xFF) or
-            ((source[offset + 2].toInt() and 0xFF) shl 8) or
-            ((source[offset + 3].toInt() and 0xFF) shl 16) or
-            ((source[offset + 4].toInt() and 0xFF) shl 24)
-        // A match cannot reach further back than this block's entire output.
-        val window = minOf(dictionary.toLong() and 0xffffffffL, size.toLong()).toInt()
+        readBlock({ ByteArrayInputStream(source, offset, length) }, size, read)
+    }
+
+    internal fun readBlock(open: () -> InputStream, size: Int, read: (DataInputStream) -> Unit) {
         fun decode(expected: Long) {
-            val input = ByteArrayInputStream(source, offset + 5, length - 5)
+            val input = DataInputStream(open())
+            val props = input.readByte()
+            val dictionary = Integer.reverseBytes(input.readInt()).toLong() and 0xffffffffL
+            // A match cannot reach further back than this block's entire output.
+            val window = minOf(dictionary, size.toLong()).toInt()
             DataInputStream(LZMAInputStream(input, expected, props, window)).use { stream ->
                 read(stream)
                 if (stream.read() != -1) throw UnityFormatException("LZMA block exceeds declared size")
@@ -79,8 +81,73 @@ object Lzma {
  * (low nibble = literal length) and match offsets are big-endian.
  */
 object Lz4 {
+    /** Some packers put an entire resource in a single block. Retain only
+     * the 16-bit match history and one output chunk, including for LZ4AK. */
+    internal fun readLargeBlock(
+        input: InputStream, size: Int, ak: Boolean, write: (ByteArray, Int, Int) -> Unit,
+    ) {
+        val stream = DataInputStream(input)
+        val window = 65536
+        val buffer = ByteArray(2 * window)
+        var at = window
+        var produced = 0
+        fun flush() {
+            write(buffer, window, window)
+            System.arraycopy(buffer, window, buffer, 0, window)
+            at = window
+        }
+        fun length(nibble: Int, extra: Int = 0): Int {
+            var n = nibble.toLong() + extra
+            if (nibble == 15) do {
+                val next = stream.readUnsignedByte()
+                n += next
+            } while (next == 255)
+            if (n > size - produced) throw UnityFormatException("LZ4 block overrun")
+            return n.toInt()
+        }
+        while (true) {
+            val token = stream.read()
+            if (token < 0) break
+            var literals = length(if (ak) token and 15 else token ushr 4)
+            while (literals > 0) {
+                val count = minOf(literals, buffer.size - at)
+                stream.readFully(buffer, at, count)
+                at += count
+                produced += count
+                literals -= count
+                if (at == buffer.size) flush()
+            }
+            val first = stream.read()
+            if (first < 0) break
+            val second = stream.readUnsignedByte()
+            val offset = if (ak) first * 256 + second else second * 256 + first
+            if (offset == 0 || offset > produced) throw UnityFormatException("Invalid LZ4 offset")
+            var match = length(if (ak) token ushr 4 else token and 15, 4)
+            while (match > 0) {
+                val start = at - offset
+                val stop = minOf(buffer.size - at, match)
+                var copied = 0
+                while (copied < stop) {
+                    val count = minOf(stop - copied, offset + copied)
+                    System.arraycopy(buffer, start, buffer, at + copied, count)
+                    copied += count
+                }
+                at += stop
+                produced += stop
+                match -= stop
+                if (at == buffer.size) flush()
+            }
+        }
+        if (produced != size) throw UnityFormatException("LZ4 produced $produced of $size bytes")
+        if (at > window) write(buffer, window, at - window)
+    }
+
     fun decompress(src: ByteArray, offset: Int, length: Int, outputSize: Int, ak: Boolean = false): ByteArray {
-        val dst = ByteArray(outputSize)
+        return decompressInto(src, offset, length, ByteArray(outputSize), ak)
+    }
+
+    internal fun decompressInto(src: ByteArray, offset: Int, length: Int, dst: ByteArray, ak: Boolean): ByteArray {
+        val outputSize = dst.size
         if (outputSize >= 4096 && org.qaqrevival.amr.unity.NativeKernels.available) {
             if (!org.qaqrevival.amr.unity.NativeKernels.decodeBlock(src, offset, length, dst, ak))
                 throw UnityFormatException("Invalid LZ4 block")
@@ -147,13 +214,29 @@ object Lz4 {
     fun maxCompressedLength(length: Int): Int = length + length / 255 + 16
 
     /** Standard LZ4 block compression (greedy, hash table). */
-    fun compress(src: ByteArray, offset: Int = 0, length: Int = src.size - offset): ByteArray {
-        val dst = ByteArray(maxCompressedLength(length))
+    fun compress(src: ByteArray, offset: Int = 0, length: Int = src.size - offset): ByteArray =
+        Encoder(length).compress(src, offset, length)
+
+    /** One workspace per writer. Blocks have independent dictionaries. */
+    internal class Encoder(capacity: Int) {
+        private val dst = ByteArray(maxCompressedLength(capacity))
+        private val table = IntArray(if (capacity > MF_LIMIT) 1 shl HASH_LOG else 0)
+
+        fun compress(src: ByteArray, offset: Int, length: Int): ByteArray =
+            dst.copyOf(encode(src, offset, length, dst, table))
+
+        fun compressIfSmaller(src: ByteArray, offset: Int, length: Int): ByteArray? {
+            val count = encode(src, offset, length, dst, table)
+            return if (count < length) dst.copyOf(count) else null
+        }
+    }
+
+    private fun encode(src: ByteArray, offset: Int, length: Int, dst: ByteArray, table: IntArray): Int {
         var op = 0
         val end = offset + length
         var anchor = offset
         if (length >= MF_LIMIT + 1) {
-            val table = IntArray(1 shl HASH_LOG) { -1 }
+            table.fill(-1)
             val mfLimit = end - MF_LIMIT
             val matchLimit = end - LAST_LITERALS
             var ip = offset
@@ -183,8 +266,7 @@ object Lz4 {
                 }
             }
         }
-        op = writeLastLiterals(src, anchor, end - anchor, dst, op)
-        return dst.copyOf(op)
+        return writeLastLiterals(src, anchor, end - anchor, dst, op)
     }
 
     private fun hash(sequence: Int): Int = (sequence * -1640531535) ushr (32 - HASH_LOG)

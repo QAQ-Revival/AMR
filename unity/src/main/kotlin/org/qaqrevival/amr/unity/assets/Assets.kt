@@ -124,14 +124,22 @@ object StreamRefs {
 class ParsedObject(val file: SerializedFile, val info: ObjectInfo) {
     val type = file.typeOf(info)
     val tree = type?.typeTree
-    val value: MutableMap<String, Any?> by lazy {
+    private val decoded = lazy {
         val t = tree ?: error("No type tree for ${ClassId.name(info.classId)}")
-        TypeTreeValues.read(t, info.data, file.bigEndian)
+        TypeTreeValues.read(t, info, file.bigEndian)
     }
+    val value: MutableMap<String, Any?> by decoded
 
-    fun encode(): ByteArray = TypeTreeValues.write(tree!!, value, file.bigEndian, info.data.size + 64)
+    /** Reading names and sizes does not need a copy of inline pixels.
+     * For mutable fields that [encode] should write, use [value] instead. */
+    internal val metadata: MutableMap<String, Any?> get() =
+        if (info.classId == ClassId.TEXTURE_2D && !decoded.isInitialized())
+            TypeTreeValues.read(checkNotNull(tree), info, file.bigEndian, borrowImageData = true)
+        else value
 
-    val name: String get() = runCatching { value.string("m_Name") }.getOrDefault("")
+    fun encode(): ByteArray = TypeTreeValues.write(tree!!, value, file.bigEndian, info.dataSize)
+
+    val name: String get() = runCatching { metadata.string("m_Name") }.getOrDefault("")
 }
 
 /** AssetBundle (class 142) contents. */

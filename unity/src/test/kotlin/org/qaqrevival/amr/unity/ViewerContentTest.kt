@@ -92,7 +92,7 @@ class ViewerContentTest {
         var sounds = 0
         val mesh = SpineMesh()
         for (file in files()) {
-            val contents = BundleContents.read(BundleFile.read(file.readBytes()))
+            val contents = BundleContents.read(BundleFile.read(file), consume = true)
             val line = StringBuilder("${file.name}: ")
             for (spine in contents.spines) {
                 try {

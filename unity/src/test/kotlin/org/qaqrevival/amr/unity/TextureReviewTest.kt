@@ -15,6 +15,26 @@ import org.qaqrevival.amr.unity.merge.DifferenceMask
 import org.qaqrevival.amr.unity.merge.Surface
 
 class TextureReviewTest {
+    @Test fun dynamicPreviewUsesABoundedPairAndNeverDiscardsBasedOnSamples() {
+        val root = System.getProperty("amr.samples")?.let(::File)
+        val file = File(root, "arts__dynchars__char_1041_angel2_iteration#6.ab")
+        assumeTrue(root != null && file.isFile)
+        fun read() = BundleContents.read(BundleFile.read(file), consume = true)
+        // ASTC normally goes through GLES. Use equal samples to exercise the
+        // low-memory route without requiring an Android graphics context.
+        val review = TextureReview(read(), read(), "dynamic:char_1041_angel2_iteration#6", previewPage = { texture, limit ->
+            assertTrue(limit in 384..1536)
+            val side = minOf(texture.width, texture.height, limit)
+            Surface(side, side, IntArray(side * side), false)
+        })
+        val page = review.options.indices.first { review.sourceSizes(it).first.first > 3000 }
+        val codec = TextureCodec { null }
+        val frame = checkNotNull(review.load(page, codec))
+        assertTrue(frame.sampled && frame.before.w <= 1536 && frame.after.w <= 1536)
+        assertNotEquals(org.qaqrevival.amr.unity.merge.ImportMatch.EXACT,
+            review.importMatch(codec, emptySet(), emptySet()) {})
+    }
+
     /** Optional numerical check, no files written. Use the PC master to model a
      * smaller input at the Android dimensions. No claim of reconstructing lost detail. */
     @Test fun baseModelResolutionAndContrast() {

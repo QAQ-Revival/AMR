@@ -465,7 +465,7 @@ class ApplyEngine(
                 if (saved != null && file.deltaVersion == session.index.versionId && !needsComparison(file, session.index.versionId)) {
                     addAll(saved)
                 } else if (file.kind == FileKind.BUNDLE) {
-                    val mod = BundleFile.read(library.fileOf(layer.info).readBytes())
+                    val mod = BundleFile.read(library.fileOf(layer.info))
                     val diff = BundleMerger.delta(base, mod, codec)
                     if (diff.matchedFile) addAll(if (saved == null) diff.delta else diff.delta.intersect(saved.toSet()))
                 }
@@ -598,9 +598,9 @@ class ApplyEngine(
 
     private class Built(val bytes: ByteArray?, val warnings: List<String> = emptyList(), val deltas: Map<String, Set<Long>> = emptyMap(), val enhanced: Int = 0)
 
-    private fun readForApply(bytes: ByteArray, modName: String? = null): BundleFile {
+    private inline fun readForApply(modName: String? = null, read: () -> BundleFile): BundleFile {
         return try {
-            BundleFile.read(bytes)
+            read()
         } catch (e: Exception) {
             if (e !is IOException && e !is org.qaqrevival.amr.unity.io.UnityFormatException) throw e
             val label = if (modName == null) texts.get(R.string.sync_game_bundle_read)
@@ -624,16 +624,15 @@ class ApplyEngine(
             val bytes = files.single().second.readBytes()
             return Built(bytes.takeUnless { it.contentEquals(original) })
         }
-        val base = readForApply(original)
+        val base = readForApply { BundleFile.read(original) }
         // Each version's file is parsed and let go of at once, and the merge empties the parsed bundles as
         // it takes their data: a voice mod of a hundred megabytes otherwise does not fit the heap.
         val mergeLayers = files.map { (mod, file) ->
             MergeLayer(mod.id, {
-                val bytes = file.readBytes()
-                if ((mod.info.cut || mod.file.textureOnly) && mod.file.sha1.isNotBlank() && Hashes.sha1(bytes) != mod.file.sha1) {
+                if ((mod.info.cut || mod.file.textureOnly) && mod.file.sha1.isNotBlank() && Hashes.file("SHA-1", file) != mod.file.sha1) {
                     throw IOException(texts.get(R.string.parts_refresh))
                 }
-                readForApply(bytes, mod.info.name)
+                readForApply(mod.info.name) { BundleFile.read(file) }
             }, mod.file.delta?.takeUnless { needsComparison(mod.file, session.index.versionId) }?.toSet(),
                 mod.only, textureOnly = mod.file.textureOnly)
         }

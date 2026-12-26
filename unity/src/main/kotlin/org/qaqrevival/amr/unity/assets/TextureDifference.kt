@@ -25,6 +25,51 @@ object TextureDifference {
         if (bw > aw || bh > ah || abs(aw * bh - bw * ah) > aw || aw * 1000 > bw * 1064 || ah * 1000 > bh * 1064)
             return Result(Kind.LAYOUT)
 
+        // Only ambiguous changes need the four spatial windows. An unchanged
+        // channel contributes zero to every window and to the signed drift.
+        var channels = -1
+        if (!resized) {
+            channels = 0
+            var changed = 0
+            var peak = 0
+            var peakAt = 0
+            var total = 0L
+            var blue = 0L
+            var green = 0L
+            var red = 0L
+            var alpha = 0L
+            for (y in 0 until ah) {
+                if (y and 31 == 0) check()
+                for (i in y * aw until (y + 1) * aw) {
+                    val p = a[i]
+                    val q = b[i]
+                    if (p == q) continue
+                    channels = channels or (p xor q)
+                    changed++
+                    val db = (p and 255) - (q and 255)
+                    val dg = (p ushr 8 and 255) - (q ushr 8 and 255)
+                    val dr = (p ushr 16 and 255) - (q ushr 16 and 255)
+                    val da = (p ushr 24) - (q ushr 24)
+                    blue += db
+                    green += dg
+                    red += dr
+                    alpha += da
+                    val level = maxOf(maxOf(abs(db), abs(dg)), maxOf(abs(dr), abs(da)))
+                    total += level
+                    if (level > peak) {
+                        peak = level
+                        peakAt = i
+                    }
+                }
+            }
+            val n = a.size
+            if (changed <= maxOf(32, n / 500)) return Result(Kind.LOCAL, peak, changed, peakAt % aw, peakAt / aw)
+            val drift = maxOf(maxOf(abs(blue), abs(green)), maxOf(abs(red), abs(alpha)))
+            if (total.toDouble() / n > 2.65 || drift > n * 1.6) return Result(Kind.DIFFERENT, peak, changed)
+            // Even a solid patch cannot exceed the lowest window threshold.
+            if (peak <= 2) return Result(Kind.NOISE, peak, changed)
+        }
+
         // Compare at native resolution, not on the enhanced preview. Upsample only
         // the smaller input at matching texel centres. Keep all four channels,
         // including colour in padding that a separate mask can reveal.
@@ -72,6 +117,7 @@ object TextureDifference {
                 var delta = 0
                 for (c in 0..3) {
                     val shift = c * 8
+                    if (channels ushr shift and 255 == 0) continue
                     val q = if (!resized) b[index] ushr shift and 255 else {
                         val u = (b[top + left] ushr shift and 255) * (256 - fx) + (b[top + right] ushr shift and 255) * fx
                         val v = (b[bottom + left] ushr shift and 255) * (256 - fx) + (b[bottom + right] ushr shift and 255) * fx

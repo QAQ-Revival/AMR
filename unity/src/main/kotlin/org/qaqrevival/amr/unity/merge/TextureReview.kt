@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 class TextureReview(
     val source: BundleContents, val other: BundleContents?, key: String?,
     preferred: Set<Long> = emptySet(), private val original: BundleContents? = null,
-    private val previewPage: ((org.qaqrevival.amr.unity.assets.TextureData) -> Surface?)? = null,
+    private val previewPage: ((TextureData, Int) -> Surface?)? = null,
 ) {
     private val story = key?.substringBefore(':') == BundleParts.STORY
     private val left = Side(source.files.single(), source, key)
@@ -31,6 +31,7 @@ class TextureReview(
 
     val options: List<Option> = buildList {
         if (right != null && (left.pages.name.isBlank() || left.pages.name != right.pages.name)) return@buildList
+        val changedRigs = HashMap<Pair<SpineEntry, SpineEntry>, Boolean>()
         for ((id, page) in left.colors) {
             if (!page.primary && key == null || page.mask in left.pages.shared) continue
             val name = left.pages.names[id] ?: continue
@@ -40,8 +41,10 @@ class TextureReview(
             val spine = page.spine
             val changed = if (spine != null && peer != null) {
                 val otherSpine = peer.spine!!
-                source.textBytes(spine.skel)?.contentEquals(other!!.textBytes(otherSpine.skel)) != true ||
-                    source.textBytes(spine.atlas)?.contentEquals(other.textBytes(otherSpine.atlas)) != true
+                changedRigs.getOrPut(spine to otherSpine) {
+                    source.textBytes(spine.skel)?.contentEquals(other!!.textBytes(otherSpine.skel)) != true ||
+                        source.textBytes(spine.atlas)?.contentEquals(other.textBytes(otherSpine.atlas)) != true
+                }
             } else false
             val model = spine?.takeIf { !changed && it.pages.size == 1 }
             add(Option(name, page, peer, model, changed))
@@ -60,11 +63,8 @@ class TextureReview(
         var primary = false
         for ((index, option) in options.withIndex()) {
             check()
-            val pair = load(index, codec, check) ?: return ImportMatch.DISTINCT
-            val match = if (option.layoutChanged && VisualMatch.repacked(pair.before, pair.after,
-                    option.first.atlas?.value, option.second?.atlas?.value)) ImportMatch.SIMILAR
-                else VisualMatch.compare(pair.before, pair.after, check)
-            if (match != ImportMatch.EXACT || option.layoutChanged || pair.sampled) exact = false
+            val match = matchPage(index, codec, check) ?: return ImportMatch.DISTINCT
+            if (match != ImportMatch.EXACT) exact = false
             val main = story || option.first.primary && option.role != org.qaqrevival.amr.unity.assets.SpineRole.PORTRAIT
             if (main) {
                 primary = true
@@ -78,18 +78,38 @@ class TextureReview(
         }
     }
 
+    /** Release both surfaces before decoding the next page of a multi-page animation. */
+    private fun matchPage(index: Int, codec: TextureCodec, check: () -> Unit): ImportMatch? {
+        val option = options[index]
+        val pair = load(index, codec, check) ?: return null
+        if (option.layoutChanged && VisualMatch.repacked(pair.before, pair.after,
+                option.first.atlas?.value, option.second?.atlas?.value)) return ImportMatch.SIMILAR
+        val match = VisualMatch.compare(pair.before, pair.after, check)
+        return if (match == ImportMatch.EXACT && (option.layoutChanged || pair.sampled)) ImportMatch.SIMILAR else match
+    }
+
     /** A bounded preview can invite a decision on a very large compressed
      * page. It must never be used as proof of equality. */
     fun preview(index: Int): Pairing? = options.getOrNull(index)?.let { sampled(it, right) }
 
     private fun sampled(option: Option, peer: Side?): Pairing? {
         val preview = previewPage ?: return null
+        // The pair, one mask, and the decoder's readback can coexist. Choose
+        // one grid for the whole comparison, including both coverage maps.
+        val heap = Runtime.getRuntime()
+        val room = heap.maxMemory() - heap.totalMemory() + heap.freeMemory() - (12L shl 20)
+        val limit = when {
+            room >= 1536L * 1536 * 16 -> 1536
+            room >= 768L * 768 * 16 -> 768
+            room >= 384L * 384 * 16 -> 384
+            else -> return null
+        }
         fun decode(page: Page, side: Side): Surface? {
             val colour = side.pages.read(page.id) ?: return null
-            val sample = sampleRgba(colour) ?: preview(colour) ?: return null
+            val sample = sampleRgba(colour, limit) ?: preview(colour, limit) ?: return null
             if (page.mask != null) {
                 val mask = side.pages.read(page.mask) ?: return null
-                val alpha = sampleRgba(mask) ?: preview(mask) ?: return null
+                val alpha = sampleRgba(mask, limit) ?: preview(mask, limit) ?: return null
                 org.qaqrevival.amr.unity.assets.Textures.applyAlphaInPlace(sample.data, alpha.data, sample.w, sample.h, alpha.w, alpha.h)
             }
             val pma = page.pair.premultiplied && org.qaqrevival.amr.unity.assets.TextureQuality.looksPremultiplied(sample.data)
@@ -114,12 +134,19 @@ class TextureReview(
         fun cost(s: Side, p: Page) = p.ids.maxOf { id -> s.dimensions(id).let { it.first.toLong() * it.second } }
         val cells = maxOf(cost(left, page), if (right == null) 0L else cost(right, item.second!!))
         val heap = Runtime.getRuntime()
-        if (cells !in 1..16_777_216L || cells * 24 + 24L * 1024 * 1024 > heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) return sampled(item, right)
+        if (cells in 1..16_777_216L && cells * 24 + 24L * 1024 * 1024 <= heap.maxMemory() - heap.totalMemory() + heap.freeMemory()) {
+            full(item, codec, check)?.let { return it }
+        }
+        return sampled(item, right)
+    }
+
+    private fun full(item: Option, codec: TextureCodec, check: () -> Unit): Pairing? {
+        val page = item.first
         check()
-        val a = page.pixels(left.pages::read, codec) ?: return sampled(item, right)
+        val a = page.pixels(left.pages::read, codec) ?: return null
         check()
         if (right != null) {
-            val b = item.second!!.pixels(right.pages::read, codec) ?: return sampled(item, right)
+            val b = item.second!!.pixels(right.pages::read, codec) ?: return null
             return Pairing(a, b, 0)
         }
         val factor = page.qualityFactor(left.pages.read(page.id) ?: return null, left.pages.shared)
@@ -133,20 +160,21 @@ fun sampleRgba(texture: TextureData, limit: Int = 1536): Surface? {
     val w = texture.width
     val h = texture.height
     if (limit <= 0 || texture.format != TextureFormat.RGBA32 || w !in 1..8192 || h !in 1..8192 ||
-        w.toLong()*h*4 > texture.data.size || maxOf(w,h) <= limit) return null
+        w.toLong()*h*4 > texture.region.size || maxOf(w,h) <= limit) return null
     val step = (maxOf(w,h) + limit-1)/limit
     val width = (w/step).coerceAtLeast(1)
     val height = (h/step).coerceAtLeast(1)
-    val data = texture.data
+    val payload = texture.region
+    val data = payload.bytes
     val out = IntArray(width*height)
     for (y in 0 until height) for (x in 0 until width) {
-        var r = 0; var g = 0; var b = 0; var a = 0
+        var r = 0L; var g = 0L; var b = 0L; var a = 0L
         val x0 = x*w/width
         val x1 = (x+1)*w/width
         val y0 = y*h/height
         val y1 = (y+1)*h/height
         for (row in y0 until y1) {
-            var i = ((h-1-row)*w+x0)*4
+            var i = payload.offset + ((h-1-row)*w+x0)*4
             for (col in x0 until x1) {
                 r += data[i++].toInt() and 255
                 g += data[i++].toInt() and 255
@@ -155,7 +183,7 @@ fun sampleRgba(texture: TextureData, limit: Int = 1536): Surface? {
             }
         }
         val count = (x1-x0)*(y1-y0)
-        out[y*width+x] = ((a/count) shl 24) or ((r/count) shl 16) or ((g/count) shl 8) or (b/count)
+        out[y*width+x] = (((a/count) shl 24) or ((r/count) shl 16) or ((g/count) shl 8) or (b/count)).toInt()
     }
     return Surface(width,height,out,false)
 }

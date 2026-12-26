@@ -47,7 +47,9 @@ object PreviewRenderer {
             for (entry in contents.spines.filter { it.role in roles }) {
                 if (changedOnly && entry.pages.filterNotNull().none { it.color.pathId in changed || it.alpha?.pathId in changed }) continue
                 if (results.size >= limit) return
-                val still = runCatching { SpineSnapshot.render(ViewerDecode.spine(contents, entry, media), media, MAX_SIDE) }.getOrNull()
+                val still = runCatching {
+                    SpineSnapshot.render(ViewerDecode.spine(contents, entry, media, pageSide = MAX_SIDE), media, MAX_SIDE)
+                }.getOrNull()
                 still?.asAndroidBitmap()?.let { results += it }
             }
         }
@@ -72,7 +74,7 @@ object PreviewRenderer {
         val resources = bundle.resourceMap()
         val results = ArrayList<Bitmap>()
         for (node in bundle.serializedNodes) {
-            val sf = runCatching { SerializedFile.read(node.data) }.getOrNull() ?: continue
+            val sf = runCatching { SerializedFile.view(node.data) }.getOrNull() ?: continue
             val textures = sf.objects.filter { it.classId == ClassId.TEXTURE_2D }
                 .mapNotNull { runCatching { Textures.extract(sf, it.pathId, resources) }.getOrNull() }
             val alphaByBase = textures.filter { it.isAlphaTexture }.associateBy { it.baseName.lowercase() }
@@ -111,43 +113,19 @@ object PreviewRenderer {
      * [maxSide] on its longer side.
      */
     fun decodeRaw(texture: TextureData, maxSide: Int): Pixels? {
-        if (texture.width !in 1..8192 || texture.height !in 1..8192 ||
+        if (maxSide <= 0 || texture.width !in 1..8192 || texture.height !in 1..8192 ||
             texture.width.toLong() * texture.height > 32_000_000) return null
         org.qaqrevival.amr.unity.merge.sampleRgba(texture, maxSide)?.let { return Pixels(it.w, it.h, it.data) }
-        if (texture.width.toLong() * texture.height > org.qaqrevival.amr.unity.assets.TextureQuality.MAX_PIXELS) {
-            if (maxSide > 1536) return null
-            // Only the GPU path keeps the CPU allocation bounded for large pages.
-        } else Textures.decodeSoftware(texture)?.let { return shrink(Pixels(texture.width, texture.height, it), maxSide) }
+        if (texture.width.toLong() * texture.height > org.qaqrevival.amr.unity.assets.TextureQuality.MAX_PIXELS &&
+            maxSide > 1536) return null
+        val factor = (maxOf(texture.width, texture.height) - 1) / maxSide + 1
+        Textures.decodeScaled(texture, factor)?.let {
+            return Pixels(maxOf(1, texture.width / factor), maxOf(1, texture.height / factor), it)
+        }
         val internal = glFormat(texture.format) ?: return null
         val size = Textures.compressedSize(texture.format, texture.width, texture.height) ?: return null
-        if (texture.data.size < size) return null
-        return runCatching { GpuDecoder.decode(internal, texture.width, texture.height, texture.data, size, maxSide) }.getOrNull()
-    }
-
-    /** Averages blocks of pixels down to at most [maxSide] on the longer side; plain averaging keeps premultiplied values valid. */
-    private fun shrink(pixels: Pixels, maxSide: Int): Pixels {
-        val side = maxOf(pixels.width, pixels.height)
-        if (side <= maxSide) return pixels
-        val factor = (side + maxSide - 1) / maxSide
-        val w = (pixels.width / factor).coerceAtLeast(1)
-        val h = (pixels.height / factor).coerceAtLeast(1)
-        val out = IntArray(w * h)
-        val src = pixels.argb
-        for (y in 0 until h) for (x in 0 until w) {
-            var a = 0; var r = 0; var g = 0; var b = 0; var n = 0
-            for (dy in 0 until factor) {
-                val sy = y * factor + dy
-                if (sy >= pixels.height) break
-                for (dx in 0 until factor) {
-                    val sx = x * factor + dx
-                    if (sx >= pixels.width) break
-                    val p = src[sy * pixels.width + sx]
-                    a += p ushr 24; r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF; n++
-                }
-            }
-            out[y * w + x] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
-        }
-        return Pixels(w, h, out, pixels.premultiplied)
+        val data = texture.buffer(size) ?: return null
+        return runCatching { GpuDecoder.decode(internal, texture.width, texture.height, data, maxSide) }.getOrNull()
     }
 
     private fun glFormat(format: Int): Int? = when (format) {
@@ -191,7 +169,7 @@ out vec4 color;
 void main() { color = texture(uTex, vUv); }"""
 
         @Synchronized
-        fun decode(internalFormat: Int, width: Int, height: Int, data: ByteArray, size: Int, maxSide: Int): Pixels? {
+        fun decode(internalFormat: Int, width: Int, height: Int, data: ByteBuffer, maxSide: Int): Pixels? {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             val version = IntArray(2)
             if (!EGL14.eglInitialize(display, version, 0, version, 1)) return null
@@ -218,7 +196,7 @@ void main() { color = texture(uTex, vUv); }"""
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
                 GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
-                GLES30.glCompressedTexImage2D(GLES30.GL_TEXTURE_2D, 0, internalFormat, width, height, 0, size, ByteBuffer.wrap(data, 0, size))
+                GLES30.glCompressedTexImage2D(GLES30.GL_TEXTURE_2D, 0, internalFormat, width, height, 0, data.remaining(), data)
                 if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return null
 
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[1])

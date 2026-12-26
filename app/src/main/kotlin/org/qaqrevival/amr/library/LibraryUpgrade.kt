@@ -209,7 +209,7 @@ class LibraryUpgrade(
     private fun cut(mod: OldMod, file: ModFile, name: String, original: File, step: FilePlan, supplied: List<File>) {
         val places = step.versions.associateBy { it.id }
         val pieces = step.versions.map { Piece(it.parts, it.delta, cut = true) }
-        Pieces.cut(source(mod, file, origin(mod, file), name), original.readBytes(), pieces) { version, bytes ->
+        Pieces.cut(source(mod, file, origin(mod, file), name), BundleFile.read(original), pieces) { version, bytes ->
             val target = File(library.root, places.getValue(version.id).folder)
             if (complete(target, name)) return@cut
             File(target, name).writeAtomically(bytes)
@@ -237,7 +237,9 @@ class LibraryUpgrade(
         val header = ByteArray(8)
         val unity = original.inputStream().use { it.read(header) } == header.size && BundleFile.isUnityFs(header)
         val file = if (unity) listed.copy(kind = FileKind.BUNDLE) else listed
-        return step(mod, file, Pieces.plan(file, trim = false) { runCatching { BundleParts.inspect(original.readBytes()) }.getOrNull() })
+        return step(mod, file, Pieces.plan(file, trim = false) {
+            runCatching { BundleParts.inspect(BundleFile.read(original) { _, flags -> flags and 4 == 0 }) }.getOrNull()
+        })
     }
 
     /** Carries the choices over: of several mods that were on for a part, the one that showed. */

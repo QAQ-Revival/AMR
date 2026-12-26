@@ -393,6 +393,7 @@
     <string name="extract_not_archive">不是支援的壓縮檔</string>
     <string name="extract_too_many_files">壓縮檔內檔案過多</string>
     <string name="extract_too_large">壓縮檔解壓後過大</string>
+    <string name="extract_memory">解壓縮此檔案所需的記憶體過大，請先解壓縮後匯入資料夾</string>
     <string name="extract_rar5">暫不支援 RAR5 格式，請解壓後重新打包為 zip 或 7z，或直接匯入資料夾</string>
     <string name="import_step_copy">複製 %1$s</string>
     <string name="import_step_extract">解壓 %1$s</string>

@@ -413,8 +413,8 @@ internal fun TextureComparisonPage(route: Route.Compare) {
             ensureActive()
             val right = second?.let { read(it) }
             TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed,
-                if (hd && right == null) left.originalAtlas() else null, previewPage = { texture ->
-                    amr.media.decode(texture, 1536)?.let { Surface(it.width, it.height, it.argb, false) }
+                if (hd && right == null) left.originalAtlas() else null, previewPage = { texture, limit ->
+                    amr.media.decode(texture, limit)?.let { Surface(it.width, it.height, it.argb, false) }
                 })
                 .also { require(it.options.isNotEmpty()) }
         }

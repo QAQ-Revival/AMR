@@ -3,6 +3,8 @@ package org.qaqrevival.amr.unity.serialized
 import org.qaqrevival.amr.unity.io.ByteReader
 import org.qaqrevival.amr.unity.io.ByteWriter
 import org.qaqrevival.amr.unity.io.UnityFormatException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 
 class SerializedType(
     var classId: Int,
@@ -83,16 +85,62 @@ class SerializedType(
     )
 }
 
-class ObjectInfo(
+/** A read-only slice. Never keep one past the lifetime of its bundle. */
+internal class ByteRegion(val bytes: ByteArray, val offset: Int = 0, val size: Int = bytes.size - offset) {
+    init {
+        require(offset >= 0 && size >= 0 && offset <= bytes.size - size)
+    }
+
+    fun buffer(): ByteBuffer = ByteBuffer.wrap(bytes, offset, size)
+}
+
+class ObjectInfo internal constructor(
     var pathId: Long,
     /** Index into [SerializedFile.types] for version 16+, otherwise the raw type id. */
     var typeIndex: Int,
     var classId: Int,
-    var data: ByteArray,
+    payload: ByteRegion,
     var isDestroyed: Int = 0,
     var legacyScriptIndex: Int = -1,
     var stripped: Int = 0,
-)
+) {
+    @Volatile internal var payload: ByteRegion = payload
+        private set
+
+    constructor(
+        pathId: Long, typeIndex: Int, classId: Int, data: ByteArray, isDestroyed: Int = 0,
+        legacyScriptIndex: Int = -1, stripped: Int = 0,
+    ) : this(pathId, typeIndex, classId, ByteRegion(data), isDestroyed, legacyScriptIndex, stripped)
+
+    /** Materialize only when a caller needs its own mutable byte array. */
+    var data: ByteArray
+        get() {
+            val current = payload
+            if (current.size == current.bytes.size) return current.bytes
+            return synchronized(this) {
+                val region = payload
+                if (region.size != region.bytes.size) {
+                    payload = ByteRegion(region.bytes.copyOfRange(region.offset, region.offset + region.size))
+                }
+                payload.bytes
+            }
+        }
+        set(value) { payload = ByteRegion(value) }
+
+    val dataSize: Int get() = payload.size
+
+    internal fun editableCopy() = ObjectInfo(pathId, typeIndex, classId, payload, isDestroyed, legacyScriptIndex, stripped)
+
+    internal fun contentEquals(other: ObjectInfo): Boolean = payload.buffer() == other.payload.buffer()
+
+    internal fun contentEquals(bytes: ByteArray, offset: Int = 0, size: Int = bytes.size - offset): Boolean =
+        dataSize == size && payload.buffer() == ByteBuffer.wrap(bytes, offset, size)
+
+    internal fun updateDigest(md: MessageDigest) {
+        val region = payload
+        md.update(region.bytes, region.offset, region.size)
+    }
+}
 
 class LocalObjectIdentifier(var fileIndex: Int, var pathId: Long)
 
@@ -132,14 +180,21 @@ class SerializedFile(
 
     fun objectByPathId(pathId: Long): ObjectInfo? = objects.firstOrNull { it.pathId == pathId }
 
+    /** Shared ranges keep their entire backing array alive, once per node. */
+    internal val retainedBytes: Long get() {
+        val shared = HashSet<ByteArray>()
+        return objects.sumOf {
+            val region = it.payload
+            if (region.size == region.bytes.size || shared.add(region.bytes)) region.bytes.size.toLong() else 0L
+        }
+    }
+
     /** Merge replaces payloads wholesale. Keep separate records for the editable
      * table while sharing immutable bytes with the original used for comparison. */
     internal fun editableCopy() = SerializedFile(
         version, bigEndian, unityVersion, targetPlatform, enableTypeTree,
         types.mapTo(ArrayList()) { it.copy() }, bigIdEnabled,
-        objects.mapTo(ArrayList()) {
-            ObjectInfo(it.pathId, it.typeIndex, it.classId, it.data, it.isDestroyed, it.legacyScriptIndex, it.stripped)
-        },
+        objects.mapTo(ArrayList()) { it.editableCopy() },
         scriptTypes.toMutableList(), externals.toMutableList(), refTypes.toMutableList(),
         userInformation, headerReserved, headerUnknown, originalDataAlignment,
     )
@@ -167,8 +222,8 @@ class SerializedFile(
                 meta.i32(obj.pathId.toInt())
             }
             if (version >= 22) meta.i64(dataSize) else meta.u32(dataSize)
-            dataSize += obj.data.size
-            meta.u32(obj.data.size.toLong())
+            dataSize += obj.dataSize
+            meta.u32(obj.dataSize.toLong())
             meta.i32(obj.typeIndex)
             if (version < 16) meta.u16(obj.classId)
             if (version < 11) meta.u16(obj.isDestroyed)
@@ -230,7 +285,8 @@ class SerializedFile(
         out.zeros((dataOffset - out.size).toInt())
         for (obj in objects) {
             out.align(8, dataOffset.toInt())
-            out.bytes(obj.data)
+            val region = obj.payload
+            out.bytes(region.bytes, region.offset, region.size)
         }
         return out.finish()
     }
@@ -247,9 +303,16 @@ class SerializedFile(
 
         fun read(bytes: ByteArray): SerializedFile = readSelected(bytes) { _, _, _, _ -> true }
 
+        /** Borrow an immutable serialized node. Unlike [readSelected], a view keeps
+         * the entire node alive. Use [readSelected] when retaining only a few objects. */
+        fun view(bytes: ByteArray): SerializedFile = parse(bytes, borrow = true) { _, _, _, _ -> true }
+
         /** Report object ranges and copy only selected payloads. Lets the catalog hash individual
          * TextAssets in place without duplicating an entire decompressed story pack. */
-        fun readSelected(bytes: ByteArray, retain: (classId: Int, pathId: Long, start: Int, size: Int) -> Boolean): SerializedFile {
+        fun readSelected(bytes: ByteArray, retain: (classId: Int, pathId: Long, start: Int, size: Int) -> Boolean): SerializedFile =
+            parse(bytes, borrow = false, retain = retain)
+
+        private fun parse(bytes: ByteArray, borrow: Boolean, retain: (Int, Long, Int, Int) -> Boolean): SerializedFile {
             val reader = ByteReader(bytes, bigEndian = true)
             var metadataSize = reader.u32()
             var fileSize = reader.u32()
@@ -265,7 +328,7 @@ class SerializedFile(
                 dataOffset = reader.i64()
                 unknown = reader.i64()
             }
-            if (dataOffset > bytes.size || fileSize > bytes.size + 16L) {
+            if (dataOffset < 0 || dataOffset > bytes.size || fileSize < 0 || fileSize > bytes.size + 16L) {
                 throw UnityFormatException("SerializedFile is truncated")
             }
             reader.bigEndian = bigEndian
@@ -279,8 +342,9 @@ class SerializedFile(
             }
             val bigId = if (version in 7..13) reader.i32() else 0
             val objectCount = reader.i32()
-            if (objectCount < 0 || objectCount > 10_000_000) throw UnityFormatException("Bad object count $objectCount")
-            val objects = ArrayList<ObjectInfo>(objectCount)
+            if (objectCount < 0 || objectCount > 10_000_000 || objectCount > reader.remaining / 16)
+                throw UnityFormatException("Bad object count $objectCount")
+            val objects = ArrayList<ObjectInfo>(minOf(objectCount, 4096))
             repeat(objectCount) {
                 val pathId = when {
                     version >= 14 -> {
@@ -298,10 +362,11 @@ class SerializedFile(
                 val script = if (version in 11..16) reader.i16() else -1
                 val stripped = if (version == 15 || version == 16) reader.u8() else 0
                 val from = dataOffset + start
-                if (from < 0 || from + size > bytes.size) throw UnityFormatException("Object $pathId outside file")
+                if (start < 0 || from < 0 || from > bytes.size - size) throw UnityFormatException("Object $pathId outside file")
                 if (retain(classId, pathId, from.toInt(), size.toInt())) objects += ObjectInfo(
                     pathId, typeId, classId,
-                    bytes.copyOfRange(from.toInt(), (from + size).toInt()),
+                    if (borrow) ByteRegion(bytes, from.toInt(), size.toInt())
+                    else ByteRegion(bytes.copyOfRange(from.toInt(), (from + size).toInt())),
                     destroyed, script, stripped,
                 )
             }

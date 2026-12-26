@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.qaqrevival.amr.privileged.GameFs
+import org.qaqrevival.amr.privileged.readSized
 import org.qaqrevival.amr.unity.ark.LogicalPath
 import java.io.IOException
 import java.util.zip.ZipFile
@@ -197,7 +198,7 @@ class OriginalSource(private val fs: GameFs, private val paths: GamePaths, priva
         return runCatching {
             ZipFile(apk).use { zip ->
                 val entry = zip.getEntry(paths.apkBundlePrefix + physical) ?: return@use null
-                zip.getInputStream(entry).use { it.readBytes() }
+                zip.getInputStream(entry).use { it.readSized(entry.size) }
             }
         }.getOrNull()
     }

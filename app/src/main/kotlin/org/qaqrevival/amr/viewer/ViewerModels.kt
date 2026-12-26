@@ -63,6 +63,8 @@ class ViewerFile(
     val effects: EffectReader? = null,
     val textureOnly: Boolean = false,
     val original: (suspend () -> ByteArray?)? = null,
+    /** Local Mods can be unpacked a block at a time under the viewer's decode lock. */
+    val local: (() -> java.io.File)? = null,
     val read: suspend () -> ByteArray,
 )
 

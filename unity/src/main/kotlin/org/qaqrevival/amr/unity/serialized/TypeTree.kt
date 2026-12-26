@@ -19,6 +19,7 @@ class TypeTreeNode(
     val name: String,
 ) {
     val children: MutableList<TypeTreeNode> = ArrayList(0)
+    @Volatile internal var hasPointers: Boolean? = null
     val isArray: Boolean get() = typeFlags and 1 != 0
     val alignsAfter: Boolean get() = metaFlag and 0x4000 != 0
 
@@ -35,6 +36,7 @@ class TypeTree(
         val stack = ArrayDeque<TypeTreeNode>()
         for (node in nodes) {
             node.children.clear()
+            node.hasPointers = null
         }
         for (node in nodes) {
             while (stack.isNotEmpty() && stack.last().level >= node.level) stack.removeLast()
@@ -68,19 +70,20 @@ class TypeTree(
             if (count < 0 || count > 1_000_000 || stringSize < 0 || stringSize > 64 * 1024 * 1024) {
                 throw UnityFormatException("Bad type tree header ($count, $stringSize)")
             }
-            data class Raw(val v: Int, val level: Int, val flags: Int, val t: Int, val n: Int, val size: Int, val index: Int, val meta: Int, val ref: Long)
-            val raw = List(count) {
-                Raw(
-                    reader.u16(), reader.u8(), reader.u8(), reader.i32(), reader.i32(),
-                    reader.i32(), reader.i32(), reader.i32(),
-                    if (version >= 19) reader.i64() else 0L,
-                )
-            }
+            val nodeBytes = count * if (version >= 19) 32 else 24
+            if (nodeBytes > reader.remaining - stringSize) throw UnityFormatException("Truncated type tree")
+            val table = ByteReader(reader.buffer, reader.position, reader.position + nodeBytes, reader.bigEndian)
+            reader.skip(nodeBytes)
             val strings = reader.bytes(stringSize)
-            val nodes = raw.map {
+            val nodes = List(count) {
+                val v = table.u16()
+                val level = table.u8()
+                val flags = table.u8()
+                val type = table.i32()
+                val name = table.i32()
                 TypeTreeNode(
-                    it.v, it.level, it.flags, it.t, it.n, it.size, it.index, it.meta, it.ref,
-                    resolve(strings, it.t), resolve(strings, it.n),
+                    v, level, flags, type, name, table.i32(), table.i32(), table.i32(),
+                    if (version >= 19) table.i64() else 0L, resolve(strings, type), resolve(strings, name),
                 )
             }
             return TypeTree(nodes, strings)

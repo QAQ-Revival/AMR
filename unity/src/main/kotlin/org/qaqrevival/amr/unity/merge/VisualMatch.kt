@@ -165,6 +165,9 @@ internal object VisualMatch {
         val sizes = intArrayOf(4, 8, 16, 32)
         val limits = if (resized) intArrayOf(98,50,24,13) else intArrayOf(43,16,8,5)
         val sums = Array(sizes.size) { IntArray((a.w / sizes[it]+1)*4) }
+        val n = a.w*a.h
+        val maxTotal = n * (if (resized) 9L else 5L)
+        val maxStrong = n * (if (resized) .07 else .02)
         var total = 0L
         var strong = 0
         var changed = 0
@@ -194,6 +197,7 @@ internal object VisualMatch {
                 peak=maxOf(peak,diff)
                 total+=diff
             }
+            if (total > maxTotal || strong > maxStrong) return ImportMatch.DISTINCT
             for (i in sizes.indices) {
                 val s=sizes[i]
                 if (s > minOf(a.w,a.h)) continue
@@ -210,9 +214,7 @@ internal object VisualMatch {
                 }
             }
         }
-        val n = a.w*a.h
-        if (total > n*(if (resized) 9L else 5L) || strong > n*(if (resized) .07 else .02) ||
-            (changed < maxOf(32,n/500) && peak>3) || (peak>48 && strong<=8)) return ImportMatch.DISTINCT
+        if ((changed < maxOf(32,n/500) && peak>3) || (peak>48 && strong<=8)) return ImportMatch.DISTINCT
         return ImportMatch.SIMILAR
     }
 }

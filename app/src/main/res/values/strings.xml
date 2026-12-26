@@ -394,6 +394,7 @@
     <string name="extract_not_archive">Not a supported archive</string>
     <string name="extract_too_many_files">The archive contains too many files</string>
     <string name="extract_too_large">The archive is too large when extracted</string>
+    <string name="extract_memory">This archive needs more memory to unpack. Extract it first and import the folder.</string>
     <string name="extract_rar5">RAR5 is not supported yet; repack it as zip or 7z, or import the folder</string>
     <string name="import_step_copy">Copying %1$s</string>
     <string name="import_step_extract">Extracting %1$s</string>

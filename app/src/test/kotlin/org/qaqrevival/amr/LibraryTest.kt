@@ -209,13 +209,13 @@ class LibraryTest {
         org.junit.Assume.assumeTrue(root != null && File(root,"logos-first.ab").isFile)
         fun content(id: String) = BundleContents.read(BundleFile.read(File(root, "logos-$id.ab").readBytes()))
         val review = TextureReview(content("first"), content("second"), "art:char_4133_logos_ambiencesynesthesia#6",
-            previewPage = { null })
+            previewPage = { _, _ -> null })
         val page = review.options.indices.first { review.sourceSizes(it).first.first == 2380 }
         val frame = checkNotNull(review.load(page, TextureCodec { null }))
         assertTrue(frame.sampled)
         assertEquals(1190, frame.before.w)
         assertTrue(frame.before.data.contentEquals(frame.after.data))
-        val hd = TextureReview(review.source, null, "art:char_4133_logos_ambiencesynesthesia#6", previewPage = { null })
+        val hd = TextureReview(review.source, null, "art:char_4133_logos_ambiencesynesthesia#6", previewPage = { _, _ -> null })
         val fallback = checkNotNull(hd.load(hd.options.indices.first { hd.sourceSizes(it).first.first == 2380 }, TextureCodec { null }))
         assertTrue(fallback.sampled && fallback.before === fallback.after)
         assertEquals(0, fallback.factor)

@@ -1,8 +1,10 @@
 package org.qaqrevival.amr.unity.assets
 
+import org.qaqrevival.amr.unity.serialized.ByteRegion
 import org.qaqrevival.amr.unity.serialized.SerializedFile
 import org.qaqrevival.amr.unity.serialized.int
 import org.qaqrevival.amr.unity.serialized.string
+import java.nio.ByteBuffer
 
 /** Unity TextureFormat values that matter for previews. */
 object TextureFormat {
@@ -60,16 +62,36 @@ object TextureFormat {
     }
 }
 
-/** Raw texture payload pulled out of a bundle. */
-class TextureData(
+/** Borrow the payload from the containing object or resource until a standalone array is requested. */
+class TextureData internal constructor(
     val pathId: Long,
     val name: String,
     val width: Int,
     val height: Int,
     val format: Int,
-    /** Data of mip 0 (for array textures, image 0). */
-    val data: ByteArray,
+    region: ByteRegion,
 ) {
+    constructor(pathId: Long, name: String, width: Int, height: Int, format: Int, data: ByteArray) :
+        this(pathId, name, width, height, format, ByteRegion(data))
+
+    @Volatile internal var region = region
+        private set
+
+    val data: ByteArray
+        get() = synchronized(this) {
+            val current = region
+            if (current.size != current.bytes.size) {
+                region = ByteRegion(current.bytes.copyOfRange(current.offset, current.offset + current.size))
+            }
+            region.bytes
+        }
+
+    fun buffer(size: Int): ByteBuffer? {
+        val payload = region
+        if (size !in 0..payload.size) return null
+        return ByteBuffer.wrap(payload.bytes, payload.offset, size).slice()
+    }
+
     val isAlphaTexture: Boolean get() = ALPHA_SUFFIX.containsMatchIn(name)
     val baseName: String get() = ALPHA_SUFFIX.replace(name, "")
 
@@ -84,35 +106,44 @@ object Textures {
         val info = file.objects.firstOrNull { it.pathId == pathId && it.classId == ClassId.TEXTURE_2D } ?: return null
         val parsed = ParsedObject(file, info)
         if (parsed.tree == null) return null
-        val value = parsed.value
+        val value = parsed.metadata
         val width = value.int("m_Width")
         val height = value.int("m_Height")
         val format = value.int("m_TextureFormat")
-        var data = (value["image data"] as? ByteArray) ?: ByteArray(0)
-        if (data.isEmpty()) {
+        val image = value["image data"]
+        val inline = when (image) {
+            is ByteRegion -> image
+            is ByteArray -> ByteRegion(image)
+            else -> null
+        }
+        val data = if (inline != null && inline.size > 0) inline else {
             val ref = StreamRefs.find(parsed.tree.root, value).firstOrNull() ?: return null
             val source = resources[ref.nodeName] ?: return null
             if (ref.size <= 0 || ref.offset < 0 || ref.offset > source.size - ref.size) return null
-            data = source.copyOfRange(ref.offset.toInt(), (ref.offset + ref.size).toInt())
+            ByteRegion(source, ref.offset.toInt(), ref.size.toInt())
         }
-        TextureFormat.astcBlock(format)?.let { block -> data = stripAstcHeader(data, width, height, block) }
-        return TextureData(pathId, value.string("m_Name"), width, height, format, data)
+        val payload = if (TextureFormat.astcBlock(format) != null) stripAstcHeader(data, width, height) else data
+        return TextureData(pathId, value.string("m_Name"), width, height, format, payload)
     }
 
     /** Some mod tools store a whole `.astc` file, header included. */
     fun stripAstcHeader(data: ByteArray, width: Int, height: Int, block: Int): ByteArray {
+        val payload = stripAstcHeader(ByteRegion(data), width, height)
+        return if (payload.offset == 0) data else data.copyOfRange(payload.offset, data.size)
+    }
+
+    private fun stripAstcHeader(data: ByteRegion, width: Int, height: Int): ByteRegion {
         if (data.size < 16) return data
-        val magic = (data[0].toInt() and 0xFF) == 0x13 && (data[1].toInt() and 0xFF) == 0xAB &&
-            (data[2].toInt() and 0xFF) == 0xA1 && (data[3].toInt() and 0xFF) == 0x5C
-        if (!magic) return data
-        fun u24(at: Int) = (data[at].toInt() and 0xFF) or ((data[at + 1].toInt() and 0xFF) shl 8) or ((data[at + 2].toInt() and 0xFF) shl 16)
-        val bx = data[4].toInt() and 0xFF
-        val by = data[5].toInt() and 0xFF
-        val bz = data[6].toInt() and 0xFF
+        fun byte(i: Int) = data.bytes[data.offset + i].toInt() and 255
+        if (byte(0) != 0x13 || byte(1) != 0xAB || byte(2) != 0xA1 || byte(3) != 0x5C) return data
+        fun u24(at: Int) = byte(at) or (byte(at + 1) shl 8) or (byte(at + 2) shl 16)
+        val bx = byte(4)
+        val by = byte(5)
+        val bz = byte(6)
         if (bx == 0 || by == 0 || bz != 1) return data
         if (u24(7) != width || u24(10) != height || u24(13) != 1) return data
         val needed = ((width + bx - 1) / bx).toLong() * ((height + by - 1) / by) * 16
-        return if (data.size - 16 >= needed) data.copyOfRange(16, data.size) else data
+        return if (data.size - 16 >= needed) ByteRegion(data.bytes, data.offset + 16, data.size - 16) else data
     }
 
     /** Size in bytes of mip 0 for compressed formats this app can hand to the GPU. */
@@ -130,75 +161,134 @@ object Textures {
      * Decodes uncompressed and DXT formats in software into ARGB pixels, top row first.
      * Returns null for formats that need the GPU (ETC, ASTC).
      */
-    fun decodeSoftware(texture: TextureData): IntArray? {
+    fun decodeSoftware(texture: TextureData): IntArray? = decodeScaled(texture, 1)
+
+    /** Downsample in strips instead of holding the full ARGB page alongside a preview.
+     * Compressed rows start on 4x4 block boundaries. The last block row may be partial.
+     * Accumulating bottom-up keeps the same top-aligned averaging grid across strips. */
+    fun decodeScaled(texture: TextureData, factor: Int): IntArray? {
         val w = texture.width
         val h = texture.height
-        if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return null
-        val d = texture.data
-        if (texture.format >= TextureFormat.ETC_RGB4 && texture.format != TextureFormat.R8) return null
-        val out = IntArray(w * h)
-        fun at(i: Int) = d[i].toInt() and 0xFF
+        if (w !in 1..8192 || h !in 1..8192 || factor !in 1..8192) return null
+        // Bytes for four rows in stored order.
+        val stride = when (texture.format) {
+            TextureFormat.RGBA32, TextureFormat.ARGB32, TextureFormat.BGRA32 -> w * 16
+            TextureFormat.RGB24 -> w * 12
+            TextureFormat.ALPHA8, TextureFormat.R8 -> w * 4
+            TextureFormat.RGB565, TextureFormat.RGBA4444, TextureFormat.ARGB4444 -> w * 8
+            TextureFormat.DXT1, TextureFormat.BC4 -> ((w + 3) / 4) * 8
+            TextureFormat.DXT5, TextureFormat.BC5, TextureFormat.BC7 -> ((w + 3) / 4) * 16
+            else -> return null
+        }
+        val nativeBc = texture.format in TextureFormat.BC7..TextureFormat.BC5
+        val blocks = texture.format == TextureFormat.DXT1 || texture.format == TextureFormat.DXT5 || nativeBc
+        val bytes = if (blocks) ((h + 3) / 4) * stride else h * (stride / 4)
+        if (texture.region.size < bytes) return null
+        if (factor == 1) return decodeRows(texture, 0, h, IntArray(w * h))
+
+        val width = maxOf(1, w / factor)
+        val height = maxOf(1, h / factor)
+        val out = IntArray(width * height)
+        val sums = LongArray(width * 4)
+        val rows = minOf(h, (512 * 1024 / w) / 4 * 4)
+        val scratch = IntArray(w * rows)
+        val compressed = if (nativeBc && rows < h) ByteArray(rows / 4 * stride) else null
+        for (start in 0 until h step rows) {
+            val count = minOf(rows, h - start)
+            val strip = if (nativeBc && count < rows) IntArray(w * count) else scratch
+            val pixels = decodeRows(texture, start / 4 * stride, count, strip, compressed) ?: return null
+            for (j in count - 1 downTo 0) {
+                val y = h - start - count + j
+                val target = y / factor
+                if (target >= height) continue
+                for (x in 0 until width) {
+                    val base = x * 4
+                    val n = minOf(factor, w - x * factor)
+                    var i = j * w + x * factor
+                    repeat(n) {
+                        val p = pixels[i++]
+                        sums[base] += p ushr 24
+                        sums[base + 1] += p ushr 16 and 255
+                        sums[base + 2] += p ushr 8 and 255
+                        sums[base + 3] += p and 255
+                    }
+                    if (y % factor == 0) {
+                        val area = n * minOf(factor, h)
+                        out[target * width + x] = ((sums[base] / area).toInt() shl 24) or
+                            ((sums[base + 1] / area).toInt() shl 16) or ((sums[base + 2] / area).toInt() shl 8) or
+                            (sums[base + 3] / area).toInt()
+                    }
+                }
+                if (y % factor == 0) sums.fill(0)
+            }
+        }
+        return out
+    }
+
+    private fun decodeRows(texture: TextureData, start: Int, h: Int, out: IntArray, compressed: ByteArray? = null): IntArray? {
+        val w = texture.width
+        val payload = texture.region
+        val d = payload.bytes
+        val offset = payload.offset + start
+        fun at(i: Int) = d[offset + i].toInt() and 0xFF
         fun put(x: Int, y: Int, argb: Int) {
             out[(h - 1 - y) * w + x] = argb // Unity stores rows bottom-up
         }
         when (texture.format) {
             TextureFormat.BC4, TextureFormat.BC5, TextureFormat.BC7 -> {
                 val native = org.qaqrevival.amr.unity.NativeKernels
-                if (!native.available || !native.decodeBc(d, out, w, h, texture.format)) return null
+                if (!native.available) return null
+                val size = ((w + 3) / 4) * ((h + 3) / 4) * if (texture.format == TextureFormat.BC4) 8 else 16
+                // JNI may copy the entire input array. Pass only the blocks being decoded.
+                val input = when {
+                    d.size == size -> d
+                    compressed?.size == size -> d.copyInto(compressed, 0, offset, offset + size)
+                    else -> d.copyOfRange(offset, offset + size)
+                }
+                if (!native.decodeBc(input, out, w, h, texture.format)) return null
             }
             TextureFormat.RGBA32 -> {
-                if (d.size < w * h * 4) return null
                 for (i in 0 until w * h) {
                     val p = i * 4
                     put(i % w, i / w, (at(p + 3) shl 24) or (at(p) shl 16) or (at(p + 1) shl 8) or at(p + 2))
                 }
             }
             TextureFormat.ARGB32 -> {
-                if (d.size < w * h * 4) return null
                 for (i in 0 until w * h) {
                     val p = i * 4
                     put(i % w, i / w, (at(p) shl 24) or (at(p + 1) shl 16) or (at(p + 2) shl 8) or at(p + 3))
                 }
             }
             TextureFormat.BGRA32 -> {
-                if (d.size < w * h * 4) return null
                 for (i in 0 until w * h) {
                     val p = i * 4
                     put(i % w, i / w, (at(p + 3) shl 24) or (at(p + 2) shl 16) or (at(p + 1) shl 8) or at(p))
                 }
             }
             TextureFormat.RGB24 -> {
-                if (d.size < w * h * 3) return null
                 for (i in 0 until w * h) {
                     val p = i * 3
                     put(i % w, i / w, (0xFF shl 24) or (at(p) shl 16) or (at(p + 1) shl 8) or at(p + 2))
                 }
             }
             TextureFormat.ALPHA8 -> {
-                if (d.size < w * h) return null
                 for (i in 0 until w * h) put(i % w, i / w, (at(i) shl 24) or 0xFFFFFF)
             }
             TextureFormat.R8 -> {
-                if (d.size < w * h) return null
                 for (i in 0 until w * h) put(i % w, i / w, (0xFF shl 24) or (at(i) shl 16))
             }
             TextureFormat.RGB565 -> {
-                if (d.size < w * h * 2) return null
                 for (i in 0 until w * h) {
                     val v = at(i * 2) or (at(i * 2 + 1) shl 8)
                     put(i % w, i / w, (0xFF shl 24) or (expand5(v shr 11) shl 16) or (expand6(v shr 5 and 63) shl 8) or expand5(v and 31))
                 }
             }
             TextureFormat.RGBA4444, TextureFormat.ARGB4444 -> {
-                if (d.size < w * h * 2) return null
                 for (i in 0 until w * h) {
                     val v = at(i * 2) or (at(i * 2 + 1) shl 8)
-                    val n = IntArray(4) { k -> ((v shr (12 - 4 * k)) and 15) * 17 }
-                    val argb = if (texture.format == TextureFormat.RGBA4444) {
-                        (n[3] shl 24) or (n[0] shl 16) or (n[1] shl 8) or n[2]
-                    } else {
-                        (n[0] shl 24) or (n[1] shl 16) or (n[2] shl 8) or n[3]
-                    }
+                    val argb4 = if (texture.format == TextureFormat.RGBA4444) ((v and 15) shl 12) or (v ushr 4) else v
+                    val argb = (((argb4 and 0xf000) shl 12) or ((argb4 and 0xf00) shl 8) or
+                        ((argb4 and 0xf0) shl 4) or (argb4 and 15)) * 17
                     put(i % w, i / w, argb)
                 }
             }
@@ -206,11 +296,11 @@ object Textures {
                 val blockSize = if (texture.format == TextureFormat.DXT1) 8 else 16
                 val bw = (w + 3) / 4
                 val bh = (h + 3) / 4
-                if (d.size < bw * bh * blockSize) return null
                 val pixels = IntArray(16)
+                val palette = DxtPalette()
                 for (by in 0 until bh) for (bx in 0 until bw) {
-                    val base = (by * bw + bx) * blockSize
-                    decodeDxtBlock(d, base, texture.format == TextureFormat.DXT5, pixels)
+                    val base = offset + (by * bw + bx) * blockSize
+                    decodeDxtBlock(d, base, texture.format == TextureFormat.DXT5, pixels, palette)
                     for (py in 0 until 4) for (px in 0 until 4) {
                         val x = bx * 4 + px
                         val y = by * 4 + py
@@ -226,14 +316,21 @@ object Textures {
     private fun expand5(v: Int) = (v shl 3) or (v shr 2)
     private fun expand6(v: Int) = (v shl 2) or (v shr 4)
 
-    private fun decodeDxtBlock(d: ByteArray, base: Int, hasAlpha: Boolean, out: IntArray) {
+    private class DxtPalette {
+        val r = IntArray(4)
+        val g = IntArray(4)
+        val b = IntArray(4)
+        val alpha = IntArray(8)
+    }
+
+    private fun decodeDxtBlock(d: ByteArray, base: Int, hasAlpha: Boolean, out: IntArray, palette: DxtPalette) {
         fun u(i: Int) = d[i].toInt() and 0xFF
         val colorAt = if (hasAlpha) base + 8 else base
         val c0 = u(colorAt) or (u(colorAt + 1) shl 8)
         val c1 = u(colorAt + 2) or (u(colorAt + 3) shl 8)
-        val r = IntArray(4)
-        val g = IntArray(4)
-        val b = IntArray(4)
+        val r = palette.r
+        val g = palette.g
+        val b = palette.b
         r[0] = expand5(c0 shr 11); g[0] = expand6(c0 shr 5 and 63); b[0] = expand5(c0 and 31)
         r[1] = expand5(c1 shr 11); g[1] = expand6(c1 shr 5 and 63); b[1] = expand5(c1 and 31)
         val transparent = !hasAlpha && c0 <= c1
@@ -244,11 +341,11 @@ object Textures {
             r[2] = (r[0] + r[1]) / 2; g[2] = (g[0] + g[1]) / 2; b[2] = (b[0] + b[1]) / 2
         }
         val bits = u(colorAt + 4) or (u(colorAt + 5) shl 8) or (u(colorAt + 6) shl 16) or (u(colorAt + 7) shl 24)
-        val alphas = IntArray(16) { 255 }
+        val table = palette.alpha
+        var alphaBits = 0L
         if (hasAlpha) {
             val a0 = u(base)
             val a1 = u(base + 1)
-            val table = IntArray(8)
             table[0] = a0; table[1] = a1
             if (a0 > a1) {
                 for (i in 1..6) table[i + 1] = ((7 - i) * a0 + i * a1) / 7
@@ -256,14 +353,13 @@ object Textures {
                 for (i in 1..4) table[i + 1] = ((5 - i) * a0 + i * a1) / 5
                 table[6] = 0; table[7] = 255
             }
-            var alphaBits = 0L
             for (i in 0 until 6) alphaBits = alphaBits or (u(base + 2 + i).toLong() shl (8 * i))
-            for (i in 0 until 16) alphas[i] = table[((alphaBits shr (3 * i)) and 7).toInt()]
         }
         for (i in 0 until 16) {
             val index = (bits ushr (2 * i)) and 3
-            val alpha = if (transparent && index == 3) 0 else alphas[i]
-            out[i] = (alpha shl 24) or (r[index] shl 16) or (g[index] shl 8) or b[index]
+            val alpha = if (hasAlpha) table[((alphaBits ushr (3 * i)) and 7).toInt()] else 255
+            out[i] = if (transparent && index == 3) 0 else
+                (alpha shl 24) or (r[index] shl 16) or (g[index] shl 8) or b[index]
         }
     }
 

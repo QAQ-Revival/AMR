@@ -46,7 +46,11 @@ class StockTextures(private val data: ByteArray) {
             return hash.digest().copyOf(8)
         }
 
-        internal fun digest(bundle: String, texture: TextureData): ByteArray =
-            identity(bundle, texture) + MessageDigest.getInstance("SHA-256").digest(texture.data).copyOf(16)
+        internal fun digest(bundle: String, texture: TextureData): ByteArray {
+            val hash = MessageDigest.getInstance("SHA-256")
+            val region = texture.region
+            hash.update(region.bytes, region.offset, region.size)
+            return identity(bundle, texture) + hash.digest().copyOf(16)
+        }
     }
 }

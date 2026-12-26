@@ -112,9 +112,9 @@ class BundleViewer private constructor(
         private val decodeLock = Mutex()
 
         suspend fun open(file: ViewerFile, media: ViewerMedia, exclusions: Set<String>? = null): BundleViewer = withContext(Dispatchers.Default) {
-            val bytes = file.read()
             val content = decodeLock.withLock {
-                val bundle = BundleFile.read(bytes)
+                val bundle = file.local?.let { source -> withContext(Dispatchers.IO) { BundleFile.read(source()) } }
+                    ?: BundleFile.read(file.read())
                 if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle, consume = true)
             }
             val linked = if (file.effects != null && content.isEmpty) file.effects.invoke(content.effectTargets()) else null
@@ -136,7 +136,8 @@ object ViewerDecode {
     fun image(contents: BundleContents, entry: ImageEntry, maxSide: Int, media: ViewerMedia, enhance: Boolean = false): ImageBitmap? =
         pixels(contents, entry.texture, maxSide, entry.crop, media, enhance)?.let(media::image)
 
-    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia, enhance: Boolean = false, singlePage: ImageBitmap? = null, original: BundleContents? = null): LoadedSpine {
+    fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia, enhance: Boolean = false,
+              singlePage: ImageBitmap? = null, original: BundleContents? = null, pageSide: Int = SPINE_PAGE_SIDE): LoadedSpine {
         val atlasText = contents.textBytes(entry.atlas)?.toString(Charsets.UTF_8) ?: error("No atlas")
         val atlas = SpineAtlas.parse(atlasText)
         val skel = contents.textBytes(entry.skel) ?: error("No skeleton")
@@ -147,7 +148,7 @@ object ViewerDecode {
             require(atlas.pages.size == 1)
             listOf(singlePage)
         } else atlas.pages.indices.map { i ->
-            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, SPINE_PAGE_SIDE, null, media, enhance, atlas, i, entry, original)?.let(media::image) }
+            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, pageSide, null, media, enhance, atlas, i, entry, original)?.let(media::image) }
         }
         return LoadedSpine(entry, data, pages)
     }
@@ -282,7 +283,7 @@ object PartStill {
         }
         // The artwork before its entrance, the front before the back.
         val entry = part.spines.minByOrNull { it.role.ordinal } ?: return null
-        return SpineSnapshot.render(ViewerDecode.spine(contents, entry, media), media, maxSide)
+        return SpineSnapshot.render(ViewerDecode.spine(contents, entry, media, pageSide = (maxSide * 2).coerceIn(768, 2048)), media, maxSide)
     }
 
     private fun score(name: String): Int {

@@ -35,6 +35,8 @@ import org.qaqrevival.amr.unity.merge.BundleMerger
 import org.qaqrevival.amr.unity.merge.BundleParts
 import org.qaqrevival.amr.unity.merge.LooseArtwork
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 sealed interface ImportSource {
@@ -85,6 +87,7 @@ class ModImporter(
         ExtractFailure.NOT_ARCHIVE -> t(R.string.extract_not_archive)
         ExtractFailure.TOO_MANY_FILES -> t(R.string.extract_too_many_files)
         ExtractFailure.TOO_LARGE -> t(R.string.extract_too_large)
+        ExtractFailure.MEMORY -> t(R.string.extract_memory)
         ExtractFailure.RAR5 -> t(R.string.extract_rar5)
         ExtractFailure.OTHER -> result.detail
     }
@@ -95,6 +98,7 @@ class ModImporter(
      * .incoming across archive password retries until the whole batch is known. */
     private class Session(val dir: File, val archives: ArchiveBatch) {
         val pending = linkedMapOf<String, Pending>()
+        val pendingByPart = hashMapOf<PartRef, MutableList<Pending>>()
         val reapply = linkedSetOf<String>()
         val imported = ArrayList<ModInfo>()
         val duplicates = ArrayList<String>()
@@ -181,12 +185,14 @@ class ModImporter(
                 }
                 discard(id)
             }
+            val imported = session.imported.mapTo(hashSetOf()) { it.id }
+            val usable = if (imported.isEmpty()) emptySet() else library.mods.value.asSequence()
+                .filter { it.id in imported && !it.info.changesNothing && !it.info.awaitingSplit && !it.info.unresolved }
+                .mapTo(hashSetOf()) { it.id }
             ImportOutcome(
                 session.imported, session.duplicates, session.failures, locked, session.archives.skipped,
                 sessionId = id.takeIf { keep }, identical = session.identical, reapply = session.reapply,
-                usable = session.imported.map { it.id }.filter { found ->
-                    library.get(found)?.info?.let { !it.changesNothing && !it.awaitingSplit && it.slots.isNotEmpty() } == true
-                },
+                usable = session.imported.mapNotNull { it.id.takeIf(usable::contains) },
             )
         } catch (e: Throwable) {
             discard(id)
@@ -194,7 +200,7 @@ class ModImporter(
         }
     }
 
-    private class Copy(val target: File, val write: (File) -> Unit)
+    private class Copy(val target: File, val read: ((InputStream) -> Unit) -> Unit)
 
     /** Count actual documents first. A folder URI is not a unit of progress. */
     private suspend fun stage(
@@ -235,9 +241,7 @@ class ModImporter(
                                 require(relative.isNotEmpty() && ".." !in relative.split('/'))
                                 File(target, relative)
                             } else target
-                            planned += Copy(out) { dest ->
-                                fs.read(file.path) { input -> dest.outputStream().use { input.copyTo(it, 256 * 1024) } }
-                            }
+                            planned += Copy(out) { consume -> fs.read(file.path, consume) }
                         }
                         entry.isDirectory
                     }
@@ -257,13 +261,24 @@ class ModImporter(
                 session.failures += t(R.string.item_detail, source.name, e.message ?: e.javaClass.simpleName)
             }
         }
+        val buffer = ByteArray(256 * 1024)
+        val ctx = coroutineContext
         for ((i, copy) in copies.withIndex()) {
             coroutineContext.ensureActive()
             val step = t(R.string.import_step_copy, copy.target.name)
             progress.update(step, i, copies.size)
             try {
                 copy.target.parentFile?.mkdirs()
-                copy.write(copy.target)
+                copy.read { input ->
+                    copy.target.outputStream().use { output ->
+                        while (true) {
+                            ctx.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 copy.target.delete()
                 if (e is CancellationException) throw e
@@ -282,10 +297,9 @@ class ModImporter(
         return standalone + grouped
     }
 
-    private fun document(uri: Uri, target: File) = Copy(target) { dest ->
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { input.copyTo(it, 256 * 1024) }
-        } ?: throw java.io.IOException(t(R.string.import_cannot_read, dest.name))
+    private fun document(uri: Uri, target: File) = Copy(target) { consume ->
+        context.contentResolver.openInputStream(uri)?.use(consume)
+            ?: throw java.io.IOException(t(R.string.import_cannot_read, target.name))
     }
 
     private suspend fun planTree(tree: Uri, documentId: String, target: File, depth: Int, planned: MutableList<Copy>) {
@@ -351,31 +365,31 @@ class ModImporter(
             }
             return
         }
-        val picturesOf = shared(pictures, bundles)
-        val textsOf = shared(texts, bundles)
+        val owners = if (pictures.isEmpty() && texts.isEmpty()) emptyMap() else ownersByFolder(bundles)
+        val picturesOf = shared(pictures, owners)
+        val textsOf = shared(texts, owners)
         val renders = if (bundles.size > SHARED_LIMIT) 1 else 2
         var saved = 0
         for ((i, found) in bundles.withIndex()) {
             coroutineContext.ensureActive()
             progress.update(t(R.string.import_step_analyze, found.file.name), i, bundles.size)
             runCatching {
-                val bytes = found.file.readBytes()
-                val bundle = if (found.unity) runCatching { BundleFile.read(bytes) }.getOrNull() else null
+                val digest = identify(found.file)
+                val bundle = if (found.unity) BundleFile.read(found.file) else null
                 val summary = bundle?.let { runCatching { BundleInspector.summarize(it) }.getOrNull() }
                 val logical = if (found.unity) resolveLogical(found.relative, summary, game) else game?.index?.match(found.relative)?.logical
-                val sha1 = Hashes.sha1(bytes)
-                val existing = library.imported(logical, found.relative, sha1)
+                val existing = library.imported(logical, found.relative, digest.sha1)
                 if (existing.isNotEmpty()) {
                     val known = existing.first()
                     log.warn(t(R.string.import_duplicate, found.relative, known.info.name) + "\n${unit.sourceName}\n${library.dir(known.id)}", "Import")
                     session.duplicates += t(R.string.import_duplicate, found.file.name, known.info.name)
                     session.present += existing.map { it.id }
-                } else if (game != null && logical != null && isGamesOwn(game, logical, bytes)) {
+                } else if (game != null && logical != null && isGamesOwn(game, logical, digest)) {
                     log.info("Identical to game · ${unit.sourceName}\n$logical\n${found.relative}", "Import")
                     session.identical += found.file.name
                 } else {
                     val note = textsOf[found.relative].orEmpty().minByOrNull { it.first.length }?.second
-                    saved += save(unit, found, bytes, bundle, summary, logical, sha1, picturesOf[found.relative].orEmpty(), note, renders, game, session).size
+                    saved += save(unit, found, digest, bundle, summary, logical, picturesOf[found.relative].orEmpty(), note, renders, game, session).size
                 }
             }.onFailure {
                 if (it is CancellationException) throw it
@@ -439,8 +453,9 @@ class ModImporter(
                     continue
                 }
                 val bundle = BundleFile.read(bytes)
-                save(unit, Found(label, names.values.first(), true), bytes, bundle, BundleInspector.summarize(bundle),
-                    logical, sha1, emptyList(), null, 1, game, session, textures = ids)
+                save(unit, Found(label, names.values.first(), true), ImportedFile(sha1, Hashes.md5(bytes), bytes.size.toLong()),
+                    bundle, BundleInspector.summarize(bundle), logical, emptyList(), null, 1, game, session,
+                    textures = ids, generated = bytes)
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 val label = label()
@@ -450,38 +465,69 @@ class ModImporter(
         }
     }
 
+    /** One bounded pass supplies both the import identity and the game checksum. */
+    private suspend fun identify(file: File): ImportedFile {
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        val md5 = MessageDigest.getInstance("MD5")
+        val buffer = ByteArray(128 * 1024)
+        var size = 0L
+        file.inputStream().use { input ->
+            while (true) {
+                coroutineContext.ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                sha1.update(buffer, 0, n)
+                md5.update(buffer, 0, n)
+                size += n
+            }
+        }
+        return ImportedFile(Hashes.hex(sha1.digest()), Hashes.hex(md5.digest()), size)
+    }
+
     /**
-     * Whether [bytes] are, beyond doubt, the game's own file for [logical] as it stands on disk:
+     * Whether [digest] identifies the game's own file for [logical] as it stands on disk:
      * the checksum is one the game has on record, the file there is the game's and not one this
      * app or another tool wrote, and it holds the same bytes.
      */
-    private fun isGamesOwn(game: GameSession, logical: String, bytes: ByteArray): Boolean = runCatching {
+    private fun isGamesOwn(game: GameSession, logical: String, digest: ImportedFile): Boolean = runCatching {
         val info = game.index.resolve(logical) ?: return false
-        val md5 = Hashes.md5(bytes)
+        val md5 = digest.md5
         if (!info.lists(md5)) return false
         val path = game.paths.bundle(info.stored)
         val stat = game.fs.stat(path) ?: return false
-        if (stat.size != bytes.size.toLong()) return false
+        if (stat.size != digest.size) return false
         val owner = folderOwners.getOrPut(game.paths.bundles) { game.fs.stat(game.paths.bundles)?.owner ?: -1 }
         if (owner >= 0 && stat.owner >= 0 && stat.owner != owner) return false
         game.fs.md5(path) == md5
     }.getOrDefault(false)
+
+    /** Stop retaining descendants once a folder is known to describe the pack as a whole. */
+    private fun ownersByFolder(bundles: List<Found>): Map<String, List<Found>> {
+        val byFolder = hashMapOf<String, MutableList<Found>>()
+        for (bundle in bundles) {
+            var dir = bundle.relative.substringBeforeLast('/', "")
+            while (true) {
+                val owners = byFolder.getOrPut(dir) { ArrayList() }
+                if (owners.size > SHARED_LIMIT) break
+                owners += bundle
+                if (dir.isEmpty()) break
+                dir = dir.substringBeforeLast('/', "")
+            }
+        }
+        return byFolder
+    }
 
     /**
      * Pictures and notes by the bundle they describe. One belongs to the bundles under its folder
      * (or under the nearest folder above that holds any); when those are many it describes the
      * pack rather than a mod, and goes to none.
      */
-    private fun shared(entries: List<Pair<String, File>>, bundles: List<Found>): Map<String, List<Pair<String, File>>> {
+    private fun shared(entries: List<Pair<String, File>>, byFolder: Map<String, List<Found>>): Map<String, List<Pair<String, File>>> {
         val out = HashMap<String, MutableList<Pair<String, File>>>()
-        fun under(dir: String) = if (dir.isEmpty()) bundles else bundles.filter { it.relative.startsWith("$dir/") }
         for (entry in entries) {
             var dir = entry.first.substringBeforeLast('/', "")
-            var owners = under(dir)
-            while (owners.isEmpty() && dir.isNotEmpty()) {
-                dir = dir.substringBeforeLast('/', "")
-                owners = under(dir)
-            }
+            while (dir.isNotEmpty() && dir !in byFolder) dir = dir.substringBeforeLast('/', "")
+            val owners = byFolder[dir].orEmpty()
             if (owners.size <= SHARED_LIMIT) owners.forEach { out.getOrPut(it.relative) { ArrayList() } += entry }
         }
         return out
@@ -507,11 +553,11 @@ class ModImporter(
 
     /** Inspect a newly imported or refreshed file without applying it to the game. */
     private suspend fun inspectFile(
-        path: String, name: String, origin: String, logical: String?, bytes: ByteArray, sha1: String,
+        path: String, name: String, origin: String, logical: String?, digest: ImportedFile,
         bundle: BundleFile?, summary: BundleSummary?, game: GameSession?, warnings: MutableCollection<ModWarning>,
         previous: ModFile? = null,
     ): ModFile {
-        val md5 = Hashes.md5(bytes)
+        val (sha1, md5, size) = digest
         if (summary != null && summary.targetPlatform != 0 && summary.targetPlatform != BundleSummary.PLATFORM_ANDROID) {
             val pc = summary.targetPlatform in setOf(BundleSummary.PLATFORM_WINDOWS, BundleSummary.PLATFORM_WINDOWS64)
             warnings += ModWarning(if (pc) ModWarning.PC_TEXTURES else ModWarning.PLATFORM, name, BundleSummary.platformName(summary.targetPlatform))
@@ -542,8 +588,8 @@ class ModImporter(
                     warnings += ModWarning(ModWarning.SAME_AS_GAME, name)
                 }
                 // Measure against the unmodified original; skip when none can be trusted.
-                val original = engine.pristineOriginal(game, info) ?: return@runCatching
-                val result = BundleMerger.delta(BundleFile.read(original), bundle, engine.codec)
+                val original = pristineBundle(game, info) ?: return@runCatching
+                val result = BundleMerger.delta(original, bundle, engine.codec)
                 if (result.matchedFile) {
                     delta = result.delta.sorted()
                     deltaVersion = game.index.versionId
@@ -561,7 +607,7 @@ class ModImporter(
             path = path,
             logical = logical,
             kind = if (bundle == null) FileKind.RAW else FileKind.BUNDLE,
-            size = bytes.size.toLong(),
+            size = size,
             sha1 = sha1,
             md5 = md5,
             assetBundleName = summary?.assetBundleName,
@@ -577,6 +623,10 @@ class ModImporter(
             comparisonVersion = comparisonVersion,
         )
     }
+
+    // Drop the packed game file before comparing its decoded objects and pixels.
+    private fun pristineBundle(game: GameSession, info: org.qaqrevival.amr.game.AbInfo): BundleFile? =
+        engine.pristineOriginal(game, info)?.let { BundleFile.read(it) }
 
     private suspend fun finishReview(session: Session, accepted: Map<String, ImportDecision>, progress: Progress) {
         val kept = arrayListOf<ModInfo>()
@@ -627,37 +677,39 @@ class ModImporter(
     }
 
     private fun reviewPair(info: ModInfo, other: BundleContents, incoming: BundleContents) =
-        TextureReview(other, incoming, info.parts.single(), info.file.delta.orEmpty().toSet(), previewPage = { texture ->
-            media.decode(texture, 1536)?.let { org.qaqrevival.amr.unity.merge.Surface(it.width, it.height, it.argb, false) }
+        TextureReview(other, incoming, info.parts.single(), info.file.delta.orEmpty().toSet(), previewPage = { texture, limit ->
+            media.decode(texture, limit)?.let { org.qaqrevival.amr.unity.merge.Surface(it.width, it.height, it.argb, false) }
         })
 
     /** Do not capture the decoded bundles, staged archive or caller's byte arrays. */
-    private fun candidate(info: ModInfo, name: String, layer: String?, original: () -> ByteArray?): Pending {
+    private fun candidate(info: ModInfo, name: String, layer: String?, original: () -> BundleFile?): Pending {
         val logical = requireNotNull(info.file.logical)
         return Pending(info, SimilarImport(info.id, logical, info.parts.single(), name, info.name, layer) {
-            val left = BundleContents.read(BundleFile.read(checkNotNull(original())))
-            val right = BundleContents.read(BundleFile.read(File(library.incoming(info.id), info.file.path).readBytes()))
+            val left = BundleContents.read(checkNotNull(original()), consume = true)
+            val right = BundleContents.read(BundleFile.read(File(library.incoming(info.id), info.file.path)), consume = true)
             reviewPair(info, left, right)
         })
     }
 
     /** Look for exact matches, including pending versions in this batch,
      * before queuing the first similarity against a known version. */
-    private suspend fun accept(info: ModInfo, session: Session, game: GameSession?): Boolean {
+    private suspend fun accept(info: ModInfo, session: Session, game: GameSession?, opened: BundleFile?): Boolean {
         val logical = info.file.logical ?: return true
         val key = info.parts.singleOrNull() ?: return true
         if (info.file.kind != FileKind.BUNDLE) return true
         val ctx = coroutineContext
-        val incoming = runCatching {
-            BundleContents.read(BundleFile.read(File(library.incoming(info.id), info.file.path).readBytes()))
-        }.getOrNull() ?: return true
+        val incoming by lazy(LazyThreadSafetyMode.NONE) {
+            val bundle = opened ?: BundleFile.read(File(library.incoming(info.id), info.file.path))
+            BundleContents.read(bundle, consume = true).also { bundle.nodes.clear() }
+        }
+        val edits = info.file.delta?.toSet()
         var similar: Pending? = null
-        fun compare(name: String, ids: Set<Long>?, layer: String? = null, pending: Boolean = false, read: () -> ByteArray?): Boolean {
+        fun compare(name: String, ids: Set<Long>?, layer: String? = null, pending: Boolean = false, read: () -> BundleFile?): Boolean {
             ctx.ensureActive()
             return try {
-                val other = BundleContents.read(BundleFile.read(read() ?: return false))
+                val other = BundleContents.read(read() ?: return false, consume = true)
                 val review = reviewPair(info, other, incoming)
-                when (review.importMatch(engine.codec, ids, info.file.delta?.toSet()) { ctx.ensureActive() }) {
+                when (review.importMatch(engine.codec, ids, edits) { ctx.ensureActive() }) {
                     ImportMatch.EXACT -> true
                     ImportMatch.SIMILAR -> {
                         if (!pending && similar == null) similar = candidate(info, name, layer, read)
@@ -671,11 +723,11 @@ class ModImporter(
                 false
             }
         }
-        for (item in session.pending.values) {
+        val part = PartRef(logical.lowercase(), key)
+        for (item in session.pendingByPart[part].orEmpty()) {
             val earlier = item.info
-            if (!earlier.file.logical.equals(logical, true) || earlier.parts != info.parts) continue
             if (earlier.file.sha1.isNotBlank() && earlier.file.sha1 == info.file.sha1 || compare(earlier.name, earlier.file.delta?.toSet(), pending = true) {
-                    File(library.incoming(earlier.id), earlier.file.path).readBytes()
+                    BundleFile.read(File(library.incoming(earlier.id), earlier.file.path))
                 }) {
                 session.duplicates += t(R.string.import_duplicate, info.name, earlier.name)
                 return false
@@ -684,18 +736,20 @@ class ModImporter(
         val peers = library.mods.value.filter { mod -> mod.info.file.logical.equals(logical,true) &&
             !mod.info.awaitingSplit && mod.info.file.kind == FileKind.BUNDLE && key in mod.info.parts }.sortedByDescending { it.inUse }
         for (peer in peers) {
-            if (compare(peer.info.name, peer.info.file.delta?.toSet(), peer.layerKey.takeIf { peer.info.parts == info.parts }) { library.fileOf(peer.info).readBytes() }) {
+            if (compare(peer.info.name, peer.info.file.delta?.toSet(), peer.layerKey.takeIf { peer.info.parts == info.parts }) { BundleFile.read(library.fileOf(peer.info)) }) {
                 session.duplicates += t(R.string.import_duplicate, info.name, peer.info.name)
                 return false
             }
         }
         if (game != null && compare(t(R.string.parts_original), null) {
-                game.index.resolve(logical)?.let { engine.pristineOriginal(game, it) }
+                game.index.resolve(logical)?.let { pristineBundle(game, it) }
             }) {
             session.identical += info.name
             return false
         }
-        session.pending[info.id] = similar ?: return true
+        val pending = similar ?: return true
+        session.pending[info.id] = pending
+        session.pendingByPart.getOrPut(part) { ArrayList() } += pending
         return false
     }
 
@@ -703,22 +757,22 @@ class ModImporter(
     private suspend fun save(
         unit: Staged,
         found: Found,
-        bytes: ByteArray,
+        digest: ImportedFile,
         bundle: BundleFile?,
         summary: BundleSummary?,
         logical: String?,
-        sha1: String,
         pictures: List<Pair<String, File>>,
         note: File?,
         renders: Int,
         game: GameSession?,
         session: Session,
         textures: Set<Long>? = null,
+        generated: ByteArray? = null,
     ): List<ModInfo> {
         val origin = newId()
         val name = sanitize(logical?.substringAfterLast('/') ?: found.file.name)
         val warnings = LinkedHashSet<ModWarning>()
-        val file = inspectFile(name, found.file.name, found.relative, logical, bytes, sha1, bundle, summary,
+        val file = inspectFile(name, found.file.name, found.relative, logical, digest, bundle, summary,
             game.takeIf { textures == null }, warnings).let { info ->
             if (textures == null) info else info.copy(textureOnly = true, delta = textures.sorted(),
                 deltaVersion = game?.index?.versionId, replaced = textures.size)
@@ -742,7 +796,7 @@ class ModImporter(
             tags = listOf(ContentTypes.classify(logical)),
             file = file,
             warnings = warnings.toList(),
-            fingerprint = Pieces.fingerprint(logical, found.relative, sha1),
+            fingerprint = Pieces.fingerprint(logical, found.relative, digest.sha1),
             batch = unit.batch,
             archiveKeys = unit.archiveKeys,
             previewVersion = PREVIEW_VERSION,
@@ -752,10 +806,13 @@ class ModImporter(
             .take(8).map { it.second }
         // A part has its own still drawn when a list shows it, so only a bundle kept whole gets a picture here.
         val plan = Pieces.plan(file, trim = true) { bundle?.let { runCatching { BundleParts.inspect(it) }.getOrNull() } }
-        val stored = write(source, bytes, plan, skip = session.present, session = session, game = game, opened = bundle) { info, dir ->
+        val stored = write(source, found.file, plan, skip = session.present, session = session, game = game, opened = bundle, generated = generated) { info, dir ->
             covers.mapIndexedNotNull { i, picture -> savePreview(picture, File(dir, "image$i.webp"))?.name }.ifEmpty {
                 if (info.cut || bundle == null) emptyList()
-                else renderPreviews(if (plan.first().cut) BundleFile.read(bytes) else bundle, dir, renders, changed = info.file.delta, textureOnly = file.textureOnly)
+                else {
+                    val preview = if (plan.first().cut) BundleFile.read(File(dir.parentFile, info.file.path)) else bundle
+                    renderPreviews(preview, dir, renders, changed = info.file.delta, textureOnly = file.textureOnly)
+                }
             }
         }
         library.adopt(stored)
@@ -766,22 +823,26 @@ class ModImporter(
     }
 
     /**
-     * Puts the [pieces] of [bytes] into the library without listing them yet, each with the
+     * Puts the [pieces] of [input] into the library without listing them yet, each with the
      * pictures [draw] makes for it. A bundle that turns out not to come apart is kept whole. A
      * piece the library has already is left out, and its id added to [skip].
      */
     private suspend fun write(
-        source: ModInfo, bytes: ByteArray, pieces: List<Piece>, skip: MutableSet<String>,
-        session: Session? = null, game: GameSession? = null, opened: BundleFile?, draw: (ModInfo, File) -> List<String>,
+        source: ModInfo, input: File, pieces: List<Piece>, skip: MutableSet<String>,
+        session: Session? = null, game: GameSession? = null, opened: BundleFile?, generated: ByteArray? = null,
+        draw: (ModInfo, File) -> List<String>,
     ): List<ModInfo> {
         val staged = ArrayList<ModInfo>()
-        fun put(info: ModInfo, data: ByteArray) {
+        fun put(info: ModInfo, data: ByteArray?) {
             library.sameVersion(info, source.id)?.let {
                 skip += it.id
                 return
             }
             val dir = library.incoming(info.id)
-            File(dir, info.file.path).writeAtomically(data)
+            val target = File(dir, info.file.path)
+            // The entire .incoming directory is unpublished until store() renames it.
+            if (data == null) input.copyTo(target, overwrite = true, bufferSize = 128 * 1024)
+            else target.writeAtomically(data)
             staged += info.copy(previews = draw(info, File(dir, ModLibrary.PREVIEWS).apply { mkdirs() }))
         }
         try {
@@ -796,15 +857,19 @@ class ModImporter(
                     staged.clear()
                     plan = listOf(Pieces.whole(plan, source.file.delta))
                 }
+                // A failed cut also needs to release the source before opening the fallback.
+                opened?.nodes?.clear()
             }
             if (!plan.first().cut) {
                 val piece = plan.single()
                 put(source.copy(
                     parts = piece.parts, pending = piece.pending,
                     from = ImportedFile(source.file.sha1, source.file.md5, source.file.size),
-                ), bytes)
+                ), generated)
             }
-            return staged.filter { session == null || accept(it, session, game) }.map { library.store(it) }
+            // A cutter consumed the source. An uncut version can reuse its open nodes.
+            val whole = opened?.takeUnless { pieces.first().cut }
+            return staged.filter { session == null || accept(it, session, game, whole) }.map { library.store(it) }
         } finally {
             for (info in staged) if (session?.pending?.containsKey(info.id) != true) library.incoming(info.id).deleteRecursively()
         }
@@ -831,10 +896,9 @@ class ModImporter(
             progress.update(t(R.string.import_step_analyze, info.file.logical!!), i, waiting.size)
             try {
                 val current = game.index.resolve(info.file.logical) ?: continue
-                val pristine = engine.pristineOriginal(game, current) ?: continue
-                val bytes = library.fileOf(info).readBytes()
-                val opened = BundleFile.read(bytes)
-                val result = BundleMerger.delta(BundleFile.read(pristine), opened, engine.codec)
+                val input = library.fileOf(info)
+                val opened = BundleFile.read(input)
+                val result = BundleMerger.delta(pristineBundle(game, current) ?: continue, opened, engine.codec)
                 val file = if (!result.matchedFile) info.file else info.file.copy(
                     delta = result.delta.sorted(), deltaVersion = game.index.versionId, comparisonVersion = COMPARISON_VERSION,
                     replaced = result.replaced, added = result.added, identical = result.identical,
@@ -859,7 +923,7 @@ class ModImporter(
                 }
                 val covers = info.previews.filter { !it.startsWith("render") }
                 val present = LinkedHashSet<String>()
-                val stored = write(source, bytes, pieces, present, opened = opened) { _, dir ->
+                val stored = write(source, input, pieces, present, opened = opened) { _, dir ->
                     covers.filter { name -> runCatching { library.previewOf(info.id, name).copyTo(File(dir, name), overwrite = true) }.isSuccess }
                 }
                 if (stored.any { it.id == info.id }) {
@@ -917,7 +981,8 @@ class ModImporter(
     }
 
     private fun readText(file: File): String {
-        val bytes = file.readBytes().take(16 * 1024).toByteArray()
+        val bytes = ByteArray(minOf(file.length(), 16L * 1024).toInt())
+        file.inputStream().buffered().use { java.io.DataInputStream(it).readFully(bytes) }
         val utf8 = String(bytes, Charsets.UTF_8)
         return if (utf8.contains('\uFFFD')) String(bytes, charset("GBK")) else utf8.removePrefix("\uFEFF")
     }
@@ -978,15 +1043,15 @@ class ModImporter(
         val warnings = mutableListOf<ModWarning>()
         try {
             val source = library.fileOf(previous)
-            val bytes = source.readBytes()
-            val bundle = if (file.kind == FileKind.BUNDLE || BundleFile.isUnityFs(bytes)) BundleFile.read(bytes) else null
+            val digest = identify(source)
+            val bundle = if (file.kind == FileKind.BUNDLE || isUnityFs(source)) BundleFile.read(source) else null
             val summary = bundle?.let(BundleInspector::summarize)
             val logical = resolveLogical(file.origin.ifEmpty { file.path }, summary, game) ?: file.logical
-            val sha1 = Hashes.sha1(bytes)
+            val sha1 = digest.sha1
             if (file.textureOnly && (sha1 != file.sha1 || logical != file.logical || file.delta.isNullOrEmpty()))
                 throw java.io.IOException(t(R.string.png_target, source.name))
             val refreshed = inspectFile(
-                file.path, source.name, file.origin, logical, bytes, sha1, bundle, summary, game, warnings, previous = file,
+                file.path, source.name, file.origin, logical, digest, bundle, summary, game, warnings, previous = file,
             ).copy(textureOnly = file.textureOnly)
             if (bundle != null && !disk.cut) {
                 generated += renderPreviews(bundle, File(dir, ModLibrary.PREVIEWS), 2, "render${PREVIEW_VERSION}_${newId()}", refreshed.delta, refreshed.textureOnly)
@@ -1021,7 +1086,7 @@ class ModImporter(
             val file = info.file
             val source = library.fileOf(info)
             val pictures = if (source.isFile) {
-                runCatching { PreviewRenderer.render(BundleFile.read(source.readBytes()), 1, media, file.delta.orEmpty().toSet(), file.textureOnly) }.getOrDefault(emptyList())
+                runCatching { PreviewRenderer.render(BundleFile.read(source), 1, media, file.delta.orEmpty().toSet(), file.textureOnly) }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }

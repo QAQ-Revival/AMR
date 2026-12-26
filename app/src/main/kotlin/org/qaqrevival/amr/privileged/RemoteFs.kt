@@ -1,9 +1,21 @@
 package org.qaqrevival.amr.privileged
 
 import android.os.ParcelFileDescriptor
+import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+
+/** The descriptor and APK entry both report their actual size. Avoid growing
+ * a second copy alongside the original bundle, and never accept a short read. */
+internal fun InputStream.readSized(size: Long): ByteArray {
+    if (size < 0) return readBytes()
+    if (size > Int.MAX_VALUE || size >= Runtime.getRuntime().maxMemory()) throw IOException("File too large ($size bytes)")
+    val bytes = ByteArray(size.toInt())
+    DataInputStream(this).readFully(bytes)
+    if (read() != -1) throw IOException("File changed while reading")
+    return bytes
+}
 
 /** File operations the engine needs on the game's storage. */
 interface GameFs {
@@ -43,7 +55,10 @@ class RemoteFs(private val service: IPrivilegedService) : GameFs {
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).use(block)
     }
 
-    override fun readBytes(path: String): ByteArray = read(path) { it.readBytes() }
+    override fun readBytes(path: String): ByteArray {
+        val pfd = call { service.openRead(path) } ?: throw IOException("Cannot read $path")
+        return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readSized(pfd.statSize) }
+    }
 
     /** Writes through a temporary file next to [path], then swaps it in. */
     fun writeAtomic(path: String, block: (OutputStream) -> Unit) {

@@ -115,7 +115,7 @@ class BundleContents private constructor(
 ) {
     /** Byte payloads kept alive by a viewer. Compressed file length can undercount them by 10x. */
     val retainedBytes: Long = resources.values.sumOf { it.size.toLong() } +
-        files.sumOf { file -> file.objects.sumOf { it.data.size.toLong() } }
+        files.sumOf { file -> file.retainedBytes }
 
     val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
 
@@ -236,7 +236,7 @@ class BundleContents private constructor(
                     }
                     for (obj in slice) {
                         if (obj.classId != ClassId.TEXTURE_2D || (main.isNotEmpty() && obj.pathId !in main)) continue
-                        val v = ParsedObject(file, obj).value
+                        val v = ParsedObject(file, obj).metadata
                         val name = v.string("m_Name")
                         if (name.endsWith("[alpha]", true) || name.endsWith("_alpha", true)) continue
                         val ref = ObjectRef(index, obj.pathId)
@@ -250,7 +250,7 @@ class BundleContents private constructor(
 
         fun read(bundle: BundleFile, consume: Boolean = false): BundleContents {
             val files = bundle.serializedNodes.mapNotNull { node ->
-                val file = try { SerializedFile.read(node.data) } catch (_: Exception) { null }
+                val file = try { SerializedFile.view(node.data) } catch (_: Exception) { null }
                 if (consume) node.data = ByteArray(0)
                 file
             }
@@ -260,7 +260,7 @@ class BundleContents private constructor(
         /** An imported PNG carries the local bundle for preview, but only the selected
          * textures belong to this MOD. Include even a separately edited "b" crop. */
         fun readTexturePatch(bundle: BundleFile, ids: Set<Long>): BundleContents {
-            val files = listOf(SerializedFile.read(bundle.serializedNodes.single().data))
+            val files = listOf(SerializedFile.view(bundle.serializedNodes.single().data))
             val resources = bundle.resourceMap()
             val all = read(files, resources, keepCompanions = true)
             fun contains(pair: TexturePair) = pair.color.pathId in ids || pair.alpha?.pathId in ids
@@ -307,7 +307,7 @@ class BundleContents private constructor(
                     if (classId !in INTERESTING) continue
                     val parsed = ParsedObject(sf, info)
                     if (parsed.tree == null) continue
-                    val v = runCatching { parsed.value }.getOrNull() ?: continue
+                    val v = runCatching { parsed.metadata }.getOrNull() ?: continue
                     val self = ObjectRef(fi, info.pathId)
                     when (classId) {
                         ClassId.TEXTURE_2D -> textures[self] = Tex(self, v.string("m_Name"), v.int("m_Width"), v.int("m_Height"))

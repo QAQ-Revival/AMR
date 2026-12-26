@@ -56,11 +56,17 @@ fun partSlots(mods: List<LibraryMod>, known: Collection<PartRef> = emptyList()):
         for (ref in mod.info.slots) offers.getOrPut(ref) { ArrayList() } += mod
     }
     for (ref in known) offers.getOrPut(ref) { ArrayList() }
-    for (whole in offers.keys.filter { it.key == WHOLE_FILE }) {
-        val parts = offers.keys.filter { it != whole && it.logical == whole.logical }
-        if (parts.isEmpty()) continue
-        val list = offers.remove(whole)!!
-        for (part in parts) offers.getValue(part) += list
+    val whole = HashMap<String, PartRef>()
+    for (ref in offers.keys) if (ref.key == WHOLE_FILE) whole[ref.logical] = ref
+    if (whole.isNotEmpty()) {
+        val expanded = HashSet<PartRef>()
+        for ((ref, versions) in offers) {
+            if (ref.key == WHOLE_FILE) continue
+            val file = whole[ref.logical] ?: continue
+            versions.addAll(offers.getValue(file))
+            expanded += file
+        }
+        for (file in expanded) offers.remove(file)
     }
     return offers.map { (ref, list) -> PartSlot(ref, list) }
 }
@@ -75,17 +81,19 @@ internal fun ModInfo.conflictsWith(other: ModInfo): Boolean {
         !pending && !other.pending && !a.isNullOrEmpty() && !b.isNullOrEmpty() &&
         !file.deltaVersion.isNullOrBlank() && file.deltaVersion == other.file.deltaVersion &&
         file.comparisonVersion >= COMPARISON_VERSION && other.file.comparisonVersion >= COMPARISON_VERSION) {
-        val changed = a.toHashSet()
-        return b.any(changed::contains)
+        if (a.size == 1) return a[0] in b
+        if (b.size == 1) return b[0] in a
+        return if (a.size < b.size) b.any(a.toHashSet()::contains) else a.any(b.toHashSet()::contains)
     }
-    return slots.any { left -> other.slots.any(left::overlaps) }
+    return parts.isEmpty() || other.parts.isEmpty() || WHOLE_FILE in parts || WHOLE_FILE in other.parts ||
+        parts.any { it in other.parts }
 }
 
 /** Reuse this plan both for the conflict prompt and for committing the selection. */
 fun choose(mods: List<LibraryMod>, use: Collection<String>, drop: Collection<String> = emptyList()): Set<String> {
     val byId = mods.associateBy { it.id }
     val holders = HashMap<String, LinkedHashMap<String, LibraryMod>>()
-    fun of(mod: LibraryMod) = mod.info.slots.firstOrNull()?.let { holders.getOrPut(it.logical) { LinkedHashMap() } }
+    fun of(mod: LibraryMod) = mod.info.file.logical?.let { holders.getOrPut(it.lowercase()) { LinkedHashMap() } }
     for (mod in mods) if (mod.inUse) of(mod)?.put(mod.id, mod)
     for (id in drop) byId[id]?.let { of(it)?.remove(id) }
     for (id in use) {

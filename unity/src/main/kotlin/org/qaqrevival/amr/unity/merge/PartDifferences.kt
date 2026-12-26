@@ -19,7 +19,7 @@ object PartDifferences {
         val colors = pages.entries.filterKeys { it in textures }
 
         fun dimensions(id: Long): Pair<Int, Int> {
-            val v = ParsedObject(file, file.objectByPathId(id)!!).value
+            val v = ParsedObject(file, file.objectByPathId(id)!!).metadata
             return v.int("m_Width") to v.int("m_Height")
         }
 

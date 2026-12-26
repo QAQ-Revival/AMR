@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.qaqrevival.amr.catalog.Operator
+import org.qaqrevival.amr.catalog.ResourceCatalog
 import org.qaqrevival.amr.catalog.StoryPortraits
 import org.qaqrevival.amr.catalog.indexOperators
 import org.qaqrevival.amr.unity.ark.LogicalPath
@@ -14,6 +15,38 @@ import org.qaqrevival.amr.core.Hashes
 import org.qaqrevival.amr.core.writeTextAtomically
 import org.qaqrevival.amr.unity.merge.BundleParts
 import java.io.File
+
+/** In manifest order. Share one part across the stories that use it, even
+ * when several assets in a bundle refer to the same picture. */
+internal fun storyInventory(
+    catalog: ResourceCatalog, bundles: Set<String>, manifest: ResourceManifest,
+): Map<String, List<PartRef>> {
+    val result = HashMap<String, MutableSet<PartRef>>()
+    fun add(ids: List<String>, ref: PartRef) {
+        for (id in ids) result.getOrPut(id) { LinkedHashSet() } += ref
+    }
+    val folders = listOf("/avg/images/", "/avg/imgs/", "/avg/bg/", "/avg/backgrounds/")
+    for ((bundle, assets) in manifest.assetsByBundle) {
+        if (!bundle.startsWith("avg/") || bundle !in bundles) continue
+        val stem = bundle.substringAfterLast('/').removeSuffix(".ab")
+        when (ContentTypes.classify(bundle)) {
+            ContentTypes.STORY -> add(catalog.portraits[stem].orEmpty(), PartRef(bundle, "story:$stem"))
+            ContentTypes.CG -> {
+                var fallback: List<String>? = null
+                for (asset in assets) {
+                    val path = "/" + asset.lowercase()
+                    if (folders.none { it in path }) continue
+                    val picture = path.substringAfterLast('/').substringBeforeLast('.')
+                    val ids = catalog.pictureStories(picture).ifEmpty {
+                        fallback ?: catalog.pictureStories(stem).also { fallback = it }
+                    }
+                    add(ids, PartRef(bundle, "cg:$picture"))
+                }
+            }
+        }
+    }
+    return result.mapValues { it.value.toList() }
+}
 
 /** Build once per resource version. No file probes, unpacking, or per-card scan
  * of the full game index. A form's assets belong to its parent operator. */

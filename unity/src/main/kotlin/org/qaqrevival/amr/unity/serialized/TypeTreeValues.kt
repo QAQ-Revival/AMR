@@ -24,13 +24,23 @@ class UnityString(val bytes: ByteArray) {
  * classes are [LinkedHashMap] keyed by field name.
  */
 object TypeTreeValues {
-    fun read(tree: TypeTree, data: ByteArray, bigEndian: Boolean): MutableMap<String, Any?> {
-        val reader = ByteReader(data, bigEndian = bigEndian)
+    fun read(tree: TypeTree, data: ByteArray, bigEndian: Boolean): MutableMap<String, Any?> =
+        read(tree, ByteReader(data, bigEndian = bigEndian), false)
+
+    /** Read directly from the serialized node. An inline texture can remain
+     * a [ByteRegion] when only its metadata is needed or modified. */
+    internal fun read(tree: TypeTree, obj: ObjectInfo, bigEndian: Boolean, borrowImageData: Boolean = false): MutableMap<String, Any?> {
+        val data = obj.payload
+        return read(tree, ByteReader(data.bytes, data.offset, data.offset + data.size, bigEndian), borrowImageData)
+    }
+
+    private fun read(tree: TypeTree, reader: ByteReader, borrowImageData: Boolean): MutableMap<String, Any?> {
+        val origin = reader.position
         @Suppress("UNCHECKED_CAST")
-        val value = readNode(tree.root, reader) as? MutableMap<String, Any?>
+        val value = readNode(tree.root, reader, origin, borrowImageData) as? MutableMap<String, Any?>
             ?: throw UnityFormatException("Root is not a class")
-        if (reader.position != data.size) {
-            throw UnityFormatException("Type tree consumed ${reader.position} of ${data.size} bytes")
+        if (reader.position != reader.limit) {
+            throw UnityFormatException("Type tree consumed ${reader.position - origin} of ${reader.limit - origin} bytes")
         }
         return value
     }
@@ -44,8 +54,15 @@ object TypeTreeValues {
     private fun isArrayContainer(node: TypeTreeNode): Boolean =
         node.children.isNotEmpty() && (node.children[0].isArray || node.children[0].type == "Array")
 
-    private fun readNode(node: TypeTreeNode, reader: ByteReader): Any? {
+    private fun readNode(node: TypeTreeNode, reader: ByteReader, origin: Int, borrowImageData: Boolean): Any? {
         var align = node.alignsAfter
+        fun bytes(length: Int): Any {
+            if (length < 0 || length > reader.remaining) throw UnityFormatException("Bad data length $length")
+            if (!borrowImageData || node.name != "image data") return reader.bytes(length)
+            val data = ByteRegion(reader.buffer, reader.position, length)
+            reader.skip(length)
+            return data
+        }
         val value: Any? = when (node.type) {
             "SInt8" -> reader.i8().toLong()
             "UInt8", "char" -> reader.u8().toLong()
@@ -63,11 +80,7 @@ object TypeTreeValues {
                 if (node.children.isNotEmpty() && node.children[0].alignsAfter) align = true
                 UnityString(reader.bytes(length))
             }
-            "TypelessData" -> {
-                val length = reader.i32()
-                if (length < 0 || length > reader.remaining) throw UnityFormatException("Bad data length $length")
-                reader.bytes(length)
-            }
+            "TypelessData" -> bytes(reader.i32())
             else -> if (isArrayContainer(node) || node.isArray) {
                 val arrayNode = if (node.isArray) node else node.children[0]
                 if (arrayNode.alignsAfter) align = true
@@ -75,19 +88,19 @@ object TypeTreeValues {
                 if (count < 0 || count > reader.remaining + 1) throw UnityFormatException("Bad array size $count for ${node.name}")
                 val element = arrayNode.children.getOrNull(1) ?: throw UnityFormatException("Array without element type")
                 if (element.children.isEmpty() && (element.type == "UInt8" || element.type == "SInt8" || element.type == "char") && !element.alignsAfter) {
-                    reader.bytes(count)
+                    bytes(count)
                 } else {
                     val list = ArrayList<Any?>(minOf(count, 4096))
-                    repeat(count) { list += readNode(element, reader) }
+                    repeat(count) { list += readNode(element, reader, origin, borrowImageData) }
                     list
                 }
             } else {
                 val map = LinkedHashMap<String, Any?>(node.children.size * 2)
-                for (child in node.children) map[child.name] = readNode(child, reader)
+                for (child in node.children) map[child.name] = readNode(child, reader, origin, borrowImageData)
                 map
             }
         }
-        if (align) reader.align(4)
+        if (align) reader.align(4, origin)
         return value
     }
 
@@ -126,20 +139,13 @@ object TypeTreeValues {
                 writer.bytes(bytes)
                 if (node.children.isNotEmpty() && node.children[0].alignsAfter) align = true
             }
-            "TypelessData" -> {
-                val bytes = value as? ByteArray ?: ByteArray(0)
-                writer.i32(bytes.size)
-                writer.bytes(bytes)
-            }
+            "TypelessData" -> writeBytes(value, writer)
             else -> if (isArrayContainer(node) || node.isArray) {
                 val arrayNode = if (node.isArray) node else node.children[0]
                 if (arrayNode.alignsAfter) align = true
                 val element = arrayNode.children.getOrNull(1) ?: throw UnityFormatException("Array without element type")
                 when (value) {
-                    is ByteArray -> {
-                        writer.i32(value.size)
-                        writer.bytes(value)
-                    }
+                    is ByteRegion, is ByteArray -> writeBytes(value, writer)
                     is List<*> -> {
                         writer.i32(value.size)
                         for (item in value) writeNode(element, item, writer)
@@ -153,6 +159,20 @@ object TypeTreeValues {
             }
         }
         if (align) writer.align(4)
+    }
+
+    private fun writeBytes(value: Any?, writer: ByteWriter) {
+        when (value) {
+            is ByteRegion -> {
+                writer.i32(value.size)
+                writer.bytes(value.bytes, value.offset, value.size)
+            }
+            is ByteArray -> {
+                writer.i32(value.size)
+                writer.bytes(value)
+            }
+            else -> writer.i32(0)
+        }
     }
 
     /**
@@ -191,13 +211,11 @@ object TypeTreeValues {
         return changed
     }
 
-    private val pointerCache = java.util.IdentityHashMap<TypeTreeNode, Boolean>()
-
-    fun containsPointer(node: TypeTreeNode): Boolean = synchronized(pointerCache) {
-        pointerCache.getOrPut(node) {
-            node.type.startsWith("PPtr<") || node.children.any { containsPointer(it) }
-        }
-    }
+    // Nodes go away with their bundle. A process-wide map would keep every
+    // imported tree and all its children alive after the import.
+    fun containsPointer(node: TypeTreeNode): Boolean = node.hasPointers ?: (
+        node.type.startsWith("PPtr<") || node.children.any { containsPointer(it) }
+    ).also { node.hasPointers = it }
 
     /** Collects every (fileId, pathId) referenced from [value]. */
     fun collectPointers(node: TypeTreeNode, value: Any?, sink: MutableList<Pair<Int, Long>>) {

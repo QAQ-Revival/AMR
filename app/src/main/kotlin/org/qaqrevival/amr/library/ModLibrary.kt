@@ -123,11 +123,13 @@ class ModLibrary(val root: File, private val choicesFile: File) {
     }.onFailure { audit?.warn("Unreadable record · $dir · ${it.message}", "MOD") }.getOrNull()
         ?.let { it.copy(tags = listOf(ContentTypes.classify(it.file.logical))) }
 
-    private fun inUse(): Set<String> = _mods.value.filter { it.inUse }.mapTo(HashSet()) { it.id }
+    private fun inUse(): Set<String> = buildSet {
+        for (mod in _mods.value) if (mod.inUse) add(mod.id)
+    }
 
     private fun publish(infos: List<ModInfo>, used: Set<String> = inUse()) {
         _mods.value = infos.map { LibraryMod(it, it.id in used, it.id in kept) }
-            .sortedWith(compareByDescending<LibraryMod> { it.info.importedAt }.thenBy { it.info.file.logical }.thenBy { it.info.parts.firstOrNull() })
+            .sortedWith(RECENT)
     }
 
     private fun currentInfos(): List<ModInfo> = _mods.value.map { it.info }
@@ -199,7 +201,17 @@ class ModLibrary(val root: File, private val choicesFile: File) {
         if (infos.isEmpty()) return@withContext
         mutex.withLock {
             val ids = infos.mapTo(HashSet()) { it.id }
-            publish(currentInfos().filter { it.id !in ids } + infos.map(associations::attach))
+            // Keep the existing rows, including their selection. Only replaced ids need their flags transferred.
+            val before = _mods.value
+            val next = ArrayList<LibraryMod>(before.size + infos.size)
+            val active = HashSet<String>()
+            for (mod in before) {
+                if (mod.id !in ids) next += mod
+                else if (mod.inUse) active += mod.id
+            }
+            for (info in infos) next += LibraryMod(associations.attach(info), info.id in active, info.id in kept)
+            next.sortWith(RECENT)
+            _mods.value = next
         }
     }
 
@@ -275,8 +287,9 @@ class ModLibrary(val root: File, private val choicesFile: File) {
                 folders.remove(id)
                 clearEmpty(dir)
             }
-            kept = kept - ids.toSet()
-            publish(currentInfos().filter { it.id !in ids }, inUse() - ids.toSet())
+            val deleted = ids.toSet()
+            kept = kept - deleted
+            _mods.value = _mods.value.filterNot { it.id in deleted }
             writeChoices()
         }
     }
@@ -297,7 +310,10 @@ class ModLibrary(val root: File, private val choicesFile: File) {
             val next = choose(before, use, drop)
             val changed = before.filter { it.inUse != (it.id in next) }
             if (changed.isEmpty()) return@withLock emptyMap()
-            publish(currentInfos(), next)
+            _mods.value = before.map { mod ->
+                val selected = mod.id in next
+                if (mod.inUse == selected) mod else mod.copy(inUse = selected)
+            }
             writeChoices()
             if (!quiet) for (mod in changed) {
                 audit?.info("${labels?.getString(if (mod.inUse) R.string.logs_disabled else R.string.logs_enabled)} · ${describe(mod.info)}", "MOD")
@@ -310,9 +326,12 @@ class ModLibrary(val root: File, private val choicesFile: File) {
     suspend fun keep(ids: Collection<String>, quiet: Boolean = false) = withContext(Dispatchers.IO) {
         mutex.withLock {
             kept = kept + ids
-            publish(currentInfos())
+            _mods.value = _mods.value.map { mod -> if (mod.kept || mod.id !in kept) mod else mod.copy(kept = true) }
             writeChoices()
-            if (!quiet) for (mod in _mods.value) if (mod.id in ids) audit?.info("${labels?.getString(R.string.logs_preserve)} · ${describe(mod.info)}", "MOD")
+            if (!quiet) {
+                val marked = ids.toSet()
+                for (mod in _mods.value) if (mod.id in marked) audit?.info("${labels?.getString(R.string.logs_preserve)} · ${describe(mod.info)}", "MOD")
+            }
         }
     }
 
@@ -330,6 +349,9 @@ class ModLibrary(val root: File, private val choicesFile: File) {
         /** Where versions are put together, inside the library so that moving them out is a rename. */
         internal const val INCOMING = ".incoming"
         internal const val PREVIEWS = "previews"
+
+        private val RECENT = compareByDescending<LibraryMod> { it.info.importedAt }
+            .thenBy { it.info.file.logical }.thenBy { it.info.parts.firstOrNull() }
 
         internal val ORDER = compareBy<LibraryMod>({ it.info.file.logical?.lowercase() }, { it.info.parts.firstOrNull() }, { it.id })
     }

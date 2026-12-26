@@ -2,10 +2,27 @@ package org.qaqrevival.amr.unity
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
+import org.junit.Assert.assertThrows
+import org.qaqrevival.amr.unity.io.UnityFormatException
 import org.qaqrevival.amr.unity.compress.Lz4
 import kotlin.random.Random
 
 class CompressionTest {
+    @Test fun longOverlappingRunsCrossTheStreamingWindowInBothLayouts() {
+        val size = 1_200_000
+        val rest = size - 2 - 19
+        for (ak in listOf(false, true)) {
+            val header = if (ak) byteArrayOf(0xf2.toByte(), 65, 66, 0, 2) else byteArrayOf(0x2f, 65, 66, 2, 0)
+            val packed = header + ByteArray(rest / 255) { -1 } + (rest % 255).toByte()
+            val out = java.io.ByteArrayOutputStream()
+            Lz4.readLargeBlock(packed.inputStream(), size, ak, out::write)
+            assertArrayEquals(ByteArray(size) { (65 + it % 2).toByte() }, out.toByteArray())
+            assertThrows(UnityFormatException::class.java) {
+                Lz4.readLargeBlock(packed.inputStream(), size - 1, ak, out::write)
+            }
+        }
+    }
+
     @Test
     fun lz4RoundTripsMixedData() {
         val random = Random(7)

@@ -12,6 +12,9 @@ import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.library.ModFile
 import org.qaqrevival.amr.library.ModInfo
+import org.qaqrevival.amr.library.PartRef
+import org.qaqrevival.amr.library.storyInventory
+import org.qaqrevival.amr.unity.ark.ResourceManifest
 import org.qaqrevival.amr.ui.Category
 import org.qaqrevival.amr.ui.CategoryCount
 import org.qaqrevival.amr.ui.StoryKind
@@ -26,6 +29,25 @@ class StoriesTest {
     private val catalog = AppJson.decodeFromString(ResourceCatalog.serializer(), File("src/main/assets/catalog/resources.json").readText())
 
     private fun mod(id: String, path: String) = LibraryMod(ModInfo(id, id, file = ModFile(path, logical = path)), inUse = true)
+
+    @Test fun inventoryKeepsPictureScopeAndFallsBackToTheAlbumOnlyForUnknownImages() {
+        val portrait = "avg/characters/p.ab"
+        val album = "avg/imgs/a.ab"
+        val refs = ResourceCatalog(
+            portraits = mapOf("p" to listOf("s1", "s2")),
+            pictures = mapOf("known" to listOf("s1")),
+            albums = mapOf("a" to listOf("s2")),
+        )
+        val manifest = ResourceManifest(emptyList(), linkedMapOf(
+            portrait to emptyList(),
+            album to listOf("avg/imgs/Known.png", "dyn/avg/imgs/known.asset", "avg/imgs/extra.png", "other/skip.png"),
+            "avg/images/absent.ab" to listOf("avg/images/known.png"),
+        ))
+        val parts = storyInventory(refs, setOf(portrait, album), manifest)
+        val shared = PartRef(portrait, "story:p")
+        assertEquals(listOf(shared, PartRef(album, "cg:known")), parts["s1"])
+        assertEquals(listOf(shared, PartRef(album, "cg:extra")), parts["s2"])
+    }
 
     @Test
     fun portraitsKeepTheirExactStoriesAndTheirOperator() {
