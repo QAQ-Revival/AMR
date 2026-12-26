@@ -14,17 +14,18 @@ import java.net.URL
 
 class AppUpdatesTest {
     private val repo = BuildConfig.REPOSITORY
-    private val api = "https://api.github.com/repos/$repo/releases/latest"
+    private val api = "https://api.github.com/repositories/1503324944/releases/latest"
     private val releases = "https://github.com/$repo/releases"
     private val tag = "$releases/tag/v2.0.1"
     private val apk = "$releases/download/v2.0.1/AMR-2.0.1.apk"
-    private val json = """{"tag_name":"v2.0.1","body":"notes","assets":[{"name":"AMR-2.0.1.apk","browser_download_url":"$apk"}]}"""
+    private val json = """{"tag_name":"v2.0.1","html_url":"$tag","body":"notes","assets":[{"name":"AMR-2.0.1.apk","browser_download_url":"$apk"}]}"""
+    private val meta = """<meta name="octolytics-dimension-repository_id" content="1503324944" />"""
 
     private fun URL.reply(status: Int, body: String = "", vararg headers: Pair<String, String>) =
         object : HttpURLConnection(this) {
             override fun getResponseCode(): Int {
                 assertFalse(instanceFollowRedirects)
-                assertEquals(if (url.host == "github.com") "HEAD" else "GET", requestMethod)
+                assertEquals(if (url.host == "github.com" && url.path.endsWith("/latest")) "HEAD" else "GET", requestMethod)
                 return status
             }
             override fun getHeaderField(name: String) = headers.firstOrNull { it.first == name }?.second
@@ -55,10 +56,14 @@ class AppUpdatesTest {
             val calls = mutableListOf<String>()
             val updates = AppUpdates {
                 calls += it.toString()
-                if (it.toString() == api) fail(it) else it.reply(302, "", "Location" to "/$repo/releases/tag/v2.0.1")
+                when (it.toString()) {
+                    api -> fail(it)
+                    tag -> it.reply(200, meta)
+                    else -> it.reply(302, "", "Location" to "/$repo/releases/tag/v2.0.1")
+                }
             }
             assertEquals(AppRelease("2.0.1", "", tag, apk), updates.check().getOrThrow())
-            assertEquals(listOf(api, "$releases/latest"), calls)
+            assertEquals(listOf(api, "$releases/latest", tag), calls)
         }
     }
 
@@ -67,7 +72,8 @@ class AppUpdatesTest {
         var calls = 0
         var location = tag
         val updates = AppUpdates({ time }) {
-            if (it.toString() != api) it.reply(302, "", "Location" to location)
+            if (it.toString() == location) it.reply(200, meta)
+            else if (it.toString() != api) it.reply(302, "", "Location" to location)
             else if (++calls == 2) it.reply(429, "", "Retry-After" to "120")
             else it.reply(200, json)
         }
@@ -94,5 +100,37 @@ class AppUpdatesTest {
         }
         location = releases
         assertNull(updates.check().getOrThrow())
+    }
+
+    @Test fun followsTheSameRepositoryThroughAnOrganisationRename() = runBlocking {
+        val moved = "https://github.com/Mira-Tools/AMR/releases"
+        val movedTag = "$moved/tag/v2.0.1"
+        val movedApk = "$moved/download/v2.0.1/AMR-2.0.1.apk"
+        val fromApi = AppUpdates { it.reply(200, json.replace(releases, moved)) }
+        assertEquals(AppRelease("2.0.1", "notes", movedTag, movedApk), fromApi.check().getOrThrow())
+        for (oldStatus in listOf(301, 404)) {
+            val updates = AppUpdates {
+                when (it.toString()) {
+                    api -> it.reply(403)
+                    "$releases/latest" -> it.reply(oldStatus, "", "Location" to "$moved/latest")
+                    "$moved/latest" -> it.reply(302, "", "Location" to movedTag)
+                    movedTag -> it.reply(200, meta)
+                    else -> error("Unexpected URL $it")
+                }
+            }
+            assertEquals(AppRelease("2.0.1", "", movedTag, movedApk), updates.check().getOrThrow())
+        }
+    }
+
+    @Test fun ignoresAReusedRepositoryName() = runBlocking {
+        val updates = AppUpdates {
+            when (it.toString()) {
+                api -> it.reply(403)
+                "$releases/latest" -> it.reply(302, "", "Location" to tag)
+                tag -> it.reply(200, meta.replace("1503324944", "1"))
+                else -> it.reply(404)
+            }
+        }
+        assertTrue(updates.check().isFailure)
     }
 }

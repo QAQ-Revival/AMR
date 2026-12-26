@@ -193,7 +193,8 @@ fun AboutPage() {
     val amr = LocalAmr.current
     val navigator = LocalNavigator.current
     val info = amr.info
-    val repository = "github.com/${info.repository}"
+    val release by amr.release.collectAsState()
+    val repository = release?.pageUrl?.substringBefore("/releases")?.removePrefix("https://") ?: "github.com/${info.repository}"
 
     PageScaffold(title = stringResource(R.string.about_title), maxWidth = Wide.Column, onBack = { navigator.pop() }) { padding, modifier ->
         LazyColumn(modifier = modifier, contentPadding = padding) {

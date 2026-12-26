@@ -30,7 +30,8 @@ class AppUpdates(
 
     private val lock = Mutex()
     private var retryAfter = 0L
-    private val releases = "https://github.com/${BuildConfig.REPOSITORY}/releases"
+    private val releases = listOf(BuildConfig.REPOSITORY, "Mira-Tools/AMR", "QAQ-Revival/AMR")
+        .distinct().map { "https://github.com/$it/releases" }
 
     private fun connection(url: String) = open(URL(url)).apply {
         connectTimeout = 7_000
@@ -39,27 +40,52 @@ class AppUpdates(
         setRequestProperty("User-Agent", "AMR")
     }
 
-    // Read the official latest redirect without following arbitrary links or
-    // relying on an API token. Use the same APK name as the release workflow.
+    // During the organisation rename the old latest link can return a 404
+    // or redirect to the new latest link. Only request the known GitHub paths.
     private fun fromReleaseLink(allowMissing: Boolean = false): AppRelease? {
-        val page = connection("$releases/latest")
-        try {
-            page.requestMethod = "HEAD"
-            val status = page.responseCode
-            if (allowMissing && status == 404) return null
-            if (status !in setOf(301, 302, 303, 307, 308)) throw IOException("GitHub HTTP $status")
-            val location = page.getHeaderField("Location") ?: throw IOException("Missing GitHub release")
-            val link = URL(page.url, location).toExternalForm()
-            if (allowMissing && link == releases) return null
-            val tag = link.removePrefix("$releases/tag/v")
-            if (!link.startsWith("$releases/tag/v") || !STABLE.matches(tag)) throw IOException("Unexpected GitHub release")
+        for (base in releases) {
+            val page = connection("$base/latest")
+            val link = try {
+                page.requestMethod = "HEAD"
+                val status = page.responseCode
+                if (status == 404) continue
+                if (status !in setOf(301, 302, 303, 307, 308)) throw IOException("GitHub HTTP $status")
+                val location = page.getHeaderField("Location") ?: throw IOException("Missing GitHub release")
+                URL(page.url, location).toExternalForm()
+            } finally { page.disconnect() }
+            if (releases.any { link == "$it/latest" || allowMissing && link == it }) continue
+            val owner = releases.firstOrNull { link.startsWith("$it/tag/v") } ?: throw IOException("Unexpected GitHub release")
+            val tag = link.removePrefix("$owner/tag/v")
+            if (!STABLE.matches(tag)) throw IOException("Unexpected GitHub release")
+            if (!belongsToAmr(link)) continue
             val notes = _latest.value?.takeIf { it.version == tag }?.notes.orEmpty()
-            return AppRelease(tag, notes, link, "$releases/download/v$tag/AMR-$tag.apk")
+            return AppRelease(tag, notes, link, "$owner/download/v$tag/AMR-$tag.apk")
+        }
+        if (allowMissing) return null
+        throw IOException("Missing GitHub release")
+    }
+
+    // Neither spelling of the organisation should be trusted if a different
+    // repository takes the name. The public page exposes its ID in the head.
+    private fun belongsToAmr(link: String): Boolean {
+        val page = connection(link)
+        try {
+            if (page.responseCode !in listOf(200, 206)) return false
+            val head = ByteArray(64 * 1024)
+            var size = 0
+            page.inputStream.use { input ->
+                while (size < head.size) {
+                    val n = input.read(head, size, head.size - size)
+                    if (n < 0) break
+                    size += n
+                }
+            }
+            return REPOSITORY_META.find(head.decodeToString(0, size))?.groupValues?.get(1) == REPOSITORY_ID
         } finally { page.disconnect() }
     }
 
     private fun fromApi(): AppRelease? {
-        val api = connection("https://api.github.com/repos/${BuildConfig.REPOSITORY}/releases/latest")
+        val api = connection("https://api.github.com/repositories/$REPOSITORY_ID/releases/latest")
         try {
             api.setRequestProperty("Accept", "application/vnd.github+json")
             val status = api.responseCode
@@ -75,11 +101,12 @@ class AppUpdates(
             require(STABLE.matches(tag))
             require(root["draft"]?.jsonPrimitive?.contentOrNull != "true")
             require(root["prerelease"]?.jsonPrimitive?.contentOrNull != "true")
-            val page = "$releases/tag/v$tag"
+            val page = root["html_url"]?.jsonPrimitive?.contentOrNull ?: throw IOException("Missing release URL")
+            val base = releases.firstOrNull { page == "$it/tag/v$tag" } ?: throw IOException("Unexpected release URL")
             val apk = (root["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }
                 ?.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == "AMR-$tag.apk" }
                 ?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it == "$releases/download/v$tag/AMR-$tag.apk" }
+                ?.takeIf { it == "$base/download/v$tag/AMR-$tag.apk" }
             return AppRelease(tag, root["body"]?.jsonPrimitive?.contentOrNull.orEmpty(), page, apk)
         } finally { api.disconnect() }
     }
@@ -110,6 +137,8 @@ class AppUpdates(
     }
 
     private companion object {
+        const val REPOSITORY_ID = "1503324944"
+        val REPOSITORY_META = Regex("""<meta\s+name="octolytics-dimension-repository_id"\s+content="(\d+)"[^>]*>""")
         val STABLE = Regex("""(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)""")
     }
 }
