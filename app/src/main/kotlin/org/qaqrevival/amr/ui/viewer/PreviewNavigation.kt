@@ -80,6 +80,11 @@ internal class PreviewSlot(val parent: PreviewLevel? = null, val index: Int = 0)
     /** The slot of the whole preview this one belongs to. */
     val root: PreviewSlot get() = parent?.owner?.root ?: this
 
+    /** A preloaded page may be selected inside a hidden outer pager. */
+    fun active(fullscreen: PreviewSlot?): Boolean =
+        if (fullscreen != null) fullscreen.selected === this
+        else parent == null || (parent.current === this && parent.owner.active(null))
+
     fun focus(): PreviewSlot {
         val level = parent ?: return this
         level.select(index)
@@ -154,6 +159,9 @@ internal class PreviewLevel(
 private val LocalSlot = compositionLocalOf<PreviewSlot?> { null }
 
 @Composable
+internal fun rememberPreviewSlot(): PreviewSlot = LocalSlot.current ?: remember { PreviewSlot() }
+
+@Composable
 internal fun rememberPreviewLevel(
     count: Int, pager: PagerState? = null, visual: List<Boolean>? = null, labels: List<String>? = null, below: Boolean = false, marked: Set<Int> = emptySet(),
 ): PreviewLevel {
@@ -175,9 +183,9 @@ internal fun PreviewLevel.Page(index: Int, content: @Composable () -> Unit) {
 @Composable
 internal fun rememberOpenPreview(
     controls: (@Composable () -> Unit)? = null,
+    slot: PreviewSlot = rememberPreviewSlot(),
     content: @Composable (Modifier) -> Unit,
 ): () -> Unit {
-    val slot = LocalSlot.current ?: remember { PreviewSlot() }
     val fullscreen = LocalFullscreen.current
     val latest by rememberUpdatedState(content)
     val buttons by rememberUpdatedState(controls)

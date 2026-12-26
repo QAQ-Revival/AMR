@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,13 +68,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private val _stopped = MutableStateFlow<String?>(null)
     val stopped: StateFlow<String?> = _stopped.asStateFlow()
 
-    private val applyQueue: ApplyQueue = ApplyQueue(scope, save = ::choose, apply = ::apply, failed = { failure(t(R.string.op_apply), it) })
-
-    /**
-     * What was in use for each game file before the choices that have not reached the game yet. A
-     * file the game cannot take gets that back, so what is shown as in use is what the game has.
-     */
-    private val undo = HashMap<String, Set<String>>()
+    private val selections = ApplySelections(graph.library)
+    private val applyQueue = ApplyQueue(scope, save = ::choose, apply = ::apply, failed = { failure(t(R.string.op_apply), it) })
 
     val busy: Boolean get() = _progress.value != null
 
@@ -90,6 +84,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     /** The library is read, and an older one converted, before anything works with it. */
     private suspend fun awaitLibrary() {
+        if (graph.library.loaded.value) return
         val reason = combine(graph.library.loaded, stopped) { loaded, reason -> if (loaded) "" else reason }.first { it != null }
         if (!reason.isNullOrEmpty()) throw IllegalStateException(t(R.string.upgrade_stopped, reason))
     }
@@ -104,7 +99,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         startService()
         graph.log.info(title, "Start")
         try {
-            block(Progress { step, done, total -> _progress.value = OperationProgress(title, step, done, total, detailed) })
+            block(OperationReporter(title, detailed) { _progress.value = it })
         } finally {
             _progress.value = null
         }
@@ -132,32 +127,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     private suspend fun choose(choice: Choice): Set<String> {
         awaitLibrary()
-        check(choice.use.none { graph.library.get(it)?.info?.awaitingSplit == true }) { t(R.string.parts_pending) }
-        val before = graph.library.choose(choice.use, choice.drop)
-        val named = choice.use + choice.drop
-        val files = HashSet<String>()
-        val held = HashMap<String, HashSet<String>>()
-        for (mod in graph.library.mods.value) {
-            val logical = mod.info.file.logical?.lowercase() ?: continue
-            if (mod.id in before || mod.id in named) files += logical
-            if (before[mod.id] ?: mod.inUse) held.getOrPut(logical) { HashSet() } += mod.id
-        }
-        synchronized(undo) { for (file in files) undo.putIfAbsent(file, held[file].orEmpty()) }
-        return files
-    }
-
-    /** Gives [files] back what they had, unless something else has been chosen for them since. */
-    private suspend fun revert(files: Map<String, Set<String>>) {
-        val back = synchronized(undo) {
-            // The later choice is still to be written; if that fails too, this is what it falls back to.
-            val (later, last) = files.entries.partition { it.key in undo }
-            for ((file, held) in later) undo[file] = held
-            last.associate { it.toPair() }
-        }
-        if (back.isEmpty()) return
-        val now = graph.library.mods.value.filter { it.inUse && it.info.file.logical?.lowercase() in back }.map { it.id }
-        val held = back.values.flatten()
-        graph.library.choose(held, now - held.toSet())
+        return selections.save(choice) { t(R.string.parts_pending) }
     }
 
     fun requestApply() {
@@ -177,23 +147,24 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
 
     private suspend fun apply(targets: Set<String>?) {
         val title = t(R.string.op_apply)
-        var open = emptyMap<String, Set<String>>()
         runCatching {
             exclusive(title) { progress ->
-                open = synchronized(undo) { undo.toMap().also { undo.clear() } }
-                val session = graph.games.session()
-                prepare(session)
-                settle(session, progress)
-                val report = graph.engine.sync(session, graph.library.chosen(), progress = progress, targets = targets)
-                revert(open.filterKeys { it in report.rejected })
-                open = emptyMap()
+                val open = selections.take(targets)
+                val session: GameSession
+                val report = try {
+                    session = graph.games.session()
+                    prepare(session)
+                    settle(session, progress)
+                    graph.engine.sync(session, graph.library.chosen(), progress = progress, targets = targets)
+                } catch (e: Throwable) {
+                    selections.revert(open)
+                    throw e
+                }
+                selections.revert(open.filterKeys { it in report.rejected })
                 _update.value = graph.engine.check(session, graph.library.chosen(), targets = report.targets, previous = _update.value)
                 report
             }
-        }.onSuccess { emit(summary(title, it)) }.onFailure {
-            revert(open)
-            failure(title, it)
-        }
+        }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
     }
 
     /** Files imported before the game could be read are cut into their parts now that it can. */
@@ -224,9 +195,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
         return try {
             val title = t(R.string.op_check_mods)
             _checking.value = OperationProgress(title)
-            graph.engine.check(session, graph.library.chosen(), progress = { file, done, total ->
-                _checking.value = OperationProgress(title, file, done, total)
-            }).also { _update.value = it }
+            val reporter = OperationReporter(title) { _checking.value = it }
+            graph.engine.check(session, graph.library.chosen(), progress = reporter).also { _update.value = it }
         } finally {
             _checking.value = null
             mutex.unlock()
@@ -280,11 +250,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             val title = t(R.string.op_repair)
             _progress.value = OperationProgress(title)
             try {
-                repairNow { step, done, total ->
-                    val p = OperationProgress(title, step, done, total)
-                    _progress.value = p
-                    progress(p)
-                }
+                repairNow(OperationReporter(title, foreground = progress) { _progress.value = it })
             } finally {
                 _progress.value = null
             }
@@ -351,8 +317,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
                 exclusive(title) { progress ->
                     val session = graph.games.session()
                     prepare(session)
-                    graph.library.choose(emptyList(), graph.library.chosen().map { it.id })
-                    synchronized(undo) { undo.clear() }
+                    selections.clear()
                     graph.engine.restoreAll(session, progress)
                 }
             }.onSuccess { emit(summary(title, it)) }.onFailure { failure(title, it) }
@@ -463,7 +428,10 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     }
 
     private fun offer(ids: List<String>) {
-        val idle = ids.filter { id -> graph.library.get(id)?.inUse == false }
+        if (ids.isEmpty()) return
+        val requested = ids.toHashSet()
+        val available = graph.library.mods.value.asSequence().filter { !it.inUse && it.id in requested }.mapTo(hashSetOf()) { it.id }
+        val idle = ids.filter(available::contains)
         if (idle.isNotEmpty()) _usable.value = UsableImport(idle)
     }
 
@@ -576,6 +544,9 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             if (!graph.library.loaded.value) {
                 runCatching { awaitLibrary() }.onFailure { failure(t(R.string.op_launch), it); return@launch }
             }
+            // A version may already be shown as selected while its game write is
+            // still coalescing. Let that write finish before starting the game.
+            applyQueue.flush()
             // Make sure what is in use is in place first when access is available without prompting.
             val report = runCatching {
                 val session = graph.games.session(askPermission = false)

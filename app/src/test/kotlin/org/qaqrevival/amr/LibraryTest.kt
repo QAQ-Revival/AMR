@@ -12,6 +12,8 @@ import org.qaqrevival.amr.library.Pieces
 import org.qaqrevival.amr.library.PartRef
 import org.qaqrevival.amr.library.partSlots
 import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.bundle.BundleNode
+import org.qaqrevival.amr.core.Hashes
 import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.merge.TextureReview
 import org.qaqrevival.amr.unity.merge.TextureCodec
@@ -30,6 +32,25 @@ internal suspend fun ModLibrary.add(info: ModInfo, bytes: ByteArray = byteArrayO
 }
 
 class LibraryTest {
+    @Test fun openedNodesAreSharedButNeverTrustedAfterASameSizeEdit() = inLibrary { dir, library ->
+        val input = File(dir, "local.ab")
+        val source = ByteArray(8 shl 20)
+        val bundle = BundleFile(7, "5.x.x", "2021.3.39f1", 0, mutableListOf(BundleNode("a", 4, source)), 0)
+        input.writeBytes(bundle.write(0))
+        val info = ModFile(input.name, size = input.length(), sha1 = Hashes.file("SHA-1", input))
+        library.opened.offer(info.sha1, bundle)
+        val preview = library.opened.open(input, info, true)
+        assertTrue(preview.nodes.single().data === source)
+        preview.nodes.single().data = ByteArray(0)
+        assertTrue(library.opened.open(input, info, false).nodes.single().data === source)
+        java.io.RandomAccessFile(input, "rw").use { it.seek(it.length() - 1); it.write(7) }
+        assertEquals(7, library.opened.open(input, info, true).nodes.single().data.last().toInt())
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            library.opened.open(input, info, false) { error("changed cut") }
+        }
+        Unit
+    }
+
     private fun version(id: String, logical: String, vararg parts: String, characters: List<String> = emptyList()) =
         ModInfo(id, id, characters = characters, file = ModFile(logical.substringAfterLast('/'), logical, sha1 = "sha-$id"), parts = parts.toList(), cut = parts.isNotEmpty())
 

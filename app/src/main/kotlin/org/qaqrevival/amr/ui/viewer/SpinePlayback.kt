@@ -25,6 +25,8 @@ import org.qaqrevival.amr.viewer.startAnimation
 class SpinePlayback(val spine: LoadedSpine, looping: Boolean = false) {
     val animator = SpineAnimator(spine.data)
     val mesh = SpineMesh()
+    // The card and full-screen stage share the same camera or sampled pose bounds.
+    internal var bounds by mutableStateOf(spine.entry.view)
 
     var animation by mutableStateOf(startAnimation(spine))
         private set
@@ -113,13 +115,18 @@ class SpinePlayback(val spine: LoadedSpine, looping: Boolean = false) {
     }
 }
 
-/** A playback of [spine] whose time runs with the display's frames while it is composed. */
+/** Hidden pages keep their pose and play state without subscribing to every display frame. */
 @Composable
-fun rememberSpinePlayback(spine: LoadedSpine): SpinePlayback {
+fun rememberSpinePlayback(spine: LoadedSpine, active: Boolean = true): SpinePlayback {
     val settings by LocalAmr.current.settings.collectAsState()
     val playback = remember(spine) { SpinePlayback(spine, settings.repeatAnimations) }
     LaunchedEffect(playback, settings.repeatAnimations) { playback.updateLooping(settings.repeatAnimations) }
-    LaunchedEffect(playback, playback.needsFrame) {
+    LaunchedEffect(playback, active, playback.needsFrame) {
+        if (!active) {
+            // A neighbouring page can be dragged into view before it becomes current.
+            if (playback.frame == 0L) playback.tick(0f)
+            return@LaunchedEffect
+        }
         var last = 0L
         while (playback.needsFrame) {
             withFrameNanos { now ->

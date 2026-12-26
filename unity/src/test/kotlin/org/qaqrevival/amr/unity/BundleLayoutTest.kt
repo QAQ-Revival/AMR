@@ -8,11 +8,36 @@ import org.qaqrevival.amr.unity.bundle.BundleNode
 import org.qaqrevival.amr.unity.compress.CompressionType
 import org.qaqrevival.amr.unity.io.ByteReader
 import org.qaqrevival.amr.unity.io.ByteWriter
+import org.qaqrevival.amr.unity.io.UnityFormatException
+import org.qaqrevival.amr.unity.serialized.ByteRegion
 import org.qaqrevival.amr.unity.compress.Lzma
 import java.nio.ByteBuffer
 import java.io.File
 
 class BundleLayoutTest {
+    @Test fun slicedWriterAndReadbackPreserveBoundariesAndDetectCorruption() {
+        val n = BundleFile.DEFAULT_BLOCK_SIZE
+        val bytes = kotlin.random.Random(3).nextBytes(4 * n + 71)
+        bytes.fill(31, n, 3 * n)
+        val node = BundleNode("CAB", 4, bytes)
+        val file = BundleFile(7, "5.x.x", "2021.3.39f1", 0, mutableListOf(node), 2)
+        val parts = listOf(ByteRegion(bytes, 0, 7), ByteRegion(ByteArray(0)), ByteRegion(bytes, 7, 3 * n),
+            ByteRegion(bytes, 3 * n + 7))
+        for (type in listOf(CompressionType.NONE, CompressionType.LZ4)) {
+            val packed = file.writeSegments(type, mapOf(node to parts))
+            assertArrayEquals(file.write(type), packed)
+            assertEquals(1, BundleFile.verifyNodes(packed, mapOf("CAB" to parts)))
+            for (i in listOf(0, n - 1, n, 2 * n + 50, bytes.lastIndex)) {
+                val saved = bytes[i]
+                bytes[i] = (saved.toInt() xor 1).toByte()
+                org.junit.Assert.assertThrows(UnityFormatException::class.java) {
+                    BundleFile.verifyNodes(packed, mapOf("CAB" to parts))
+                }
+                bytes[i] = saved
+            }
+        }
+    }
+
     private fun fromDisk(bytes: ByteArray, skip: ((String, Int) -> Boolean)? = null): BundleFile {
         val source = File.createTempFile("unityfs-", ".ab")
         try {

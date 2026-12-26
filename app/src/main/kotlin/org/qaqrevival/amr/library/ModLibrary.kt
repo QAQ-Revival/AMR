@@ -47,6 +47,9 @@ class ModLibrary(val root: File, private val choicesFile: File) {
 
     private val mutex = Mutex()
     private val associations = ModAssociations()
+    internal val opened = OpenedMods()
+
+    internal fun openPreview(info: ModInfo) = opened.open(fileOf(info), info.file, preview = true)
     private val folders = ConcurrentHashMap<String, File>()
     private var kept: Set<String> = emptySet()
 

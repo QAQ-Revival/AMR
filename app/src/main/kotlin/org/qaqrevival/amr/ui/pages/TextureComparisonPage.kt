@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.qaqrevival.amr.R
@@ -131,6 +133,7 @@ private fun renderFrame(
     val sizeA = original?.first?.let { "${it.first}×${it.second}" } ?: "${left.w}×${left.h}"
     val sizeB = original?.second?.let { "${it.first}×${it.second}" } ?: "${right.w}×${right.h}"
     val a = left.image(media)
+    check()
     val b = if (left === right) a else right.image(media)
     val spine = entry.spine ?: entry.originalSpine?.takeIf { entry.layoutChanged && it.pages.size == 1 }
     val skipped = hd && review.other == null && pair.factor == 0
@@ -142,9 +145,11 @@ private fun renderFrame(
             val data = ViewerDecode.spine(owner, rig, media, enhance = false, singlePage = image)
             return SpineSnapshot.render(data, media, 1536)
         }
+        check()
         val first = runCatching { snapshot(a) }.getOrNull()
         check()
-        val second = runCatching { snapshot(b, true) }.getOrNull()
+        val second = if (first != null) runCatching { snapshot(b, true) }.getOrNull() else null
+        check()
         if (first != null && second != null) {
             val mask = DifferenceMask.between(first.surface(), second.surface(), check)
             return Frame(first, second, mask, stats, sizeA, sizeB, skipped, true, pair.sampled)
@@ -185,7 +190,9 @@ internal fun ColumnScope.ComparisonView(
             val heat by key(data) {
                 produceState<ImageBitmap?>(null, gain, cutoff) {
                     if (data.peak > 0) value = loadComparison {
-                        media.image(Pixels(data.w, data.h, data.overlay(cutoff, gain) { ensureActive() }))
+                        val pixels = data.overlay(cutoff, gain) { ensureActive() }
+                        ensureActive()
+                        media.image(Pixels(data.w, data.h, pixels))
                     }.getOrNull()
                 }
             }
@@ -340,7 +347,8 @@ private fun reviewLabels(review: TextureReview): List<String> {
             } else item.name
         }
     }
-    return names.mapIndexed { i, name -> if (names.count { it == name } > 1) "$name · ${i + 1}" else name }
+    val counts = names.groupingBy { it }.eachCount()
+    return names.mapIndexed { i, name -> if (counts.getValue(name) > 1) "$name · ${i + 1}" else name }
 }
 
 @Composable
@@ -348,14 +356,15 @@ private fun ImportReviewPage(entry: SimilarImport) {
     val amr = LocalAmr.current
     var index by rememberSaveable(entry.id) { mutableIntStateOf(0) }
     var mode by rememberSaveable(entry.id) { mutableStateOf(CompareMode.WIPE) }
-    val opened by produceState<Result<TextureReview>?>(null, entry) {
-        value = loadComparison { entry.load() }
+    val opened by key(entry) {
+        produceState<Result<TextureReview>?>(null) { value = loadComparison { entry.load() } }
     }
     val review = opened?.getOrNull()
     val page = index.coerceIn(0, (review?.options?.lastIndex ?: 0).coerceAtLeast(0))
-    val loaded by produceState<Result<Frame>?>(null, review, page) {
-        value = null
-        if (review != null) value = loadComparison { frame(review, page, amr.media, hd = false, pose = true) { ensureActive() } }
+    val loaded by key(review, page) {
+        produceState<Result<Frame>?>(null) {
+            if (review != null) value = loadComparison { frame(review, page, amr.media, hd = false, pose = true) { ensureActive() } }
+        }
     }
     val shown = loaded?.getOrNull()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -384,7 +393,8 @@ internal fun TextureComparisonPage(route: Route.Compare) {
     val nav = LocalNavigator.current
     val settings by amr.settings.collectAsState()
     val applied by amr.applied.collectAsState()
-    val busy by amr.progress.collectAsState()
+    val busy by remember(amr) { amr.progress.map { it != null }.distinctUntilChanged() }
+        .collectAsState(initial = amr.progress.value != null)
     val hd = route.candidate == null
     val scope = QualityScope(logical = route.logical, part = route.key)
     val policy = settings.quality
@@ -401,22 +411,26 @@ internal fun TextureComparisonPage(route: Route.Compare) {
         offers.associate { ViewerTarget.mod(it.id) to versionName(it, offers) }
     val ref = if (installed) ViewerTarget.BEFORE + route.logical else reference
     val second = if (installed) ViewerTarget.bundle(route.logical) else route.candidate
-    val comparison by produceState<Result<TextureReview>?>(null, ref, second, record, busy != null) {
-        value = null
-        if (busy != null) return@produceState
-        value = loadComparison {
-            suspend fun read(target: String): BundleViewer {
-                val file = amr.viewerFiles(target).single { it.title.equals(route.logical, ignoreCase = true) }
-                return BundleViewer.open(file, amr.media)
+    // produceState restarts its coroutine on a key change but otherwise keeps
+    // the old value. Drop both previous bundles before opening another pair.
+    val comparison by key(ref, second, route.key, record, busy) {
+        produceState<Result<TextureReview>?>(null) {
+            if (busy) return@produceState
+            value = loadComparison {
+                suspend fun read(target: String): BundleViewer {
+                    val file = amr.viewerFiles(target).single { it.title.equals(route.logical, ignoreCase = true) }
+                    return BundleViewer.open(file, amr.media)
+                }
+                val left = read(ref)
+                ensureActive()
+                val right = second?.let { read(it) }
+                ensureActive()
+                TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed,
+                    if (hd && right == null) left.originalAtlas() else null, previewPage = { texture, limit ->
+                        amr.media.decode(texture, limit)?.let { Surface(it.width, it.height, it.argb, false) }
+                    })
+                    .also { require(it.options.isNotEmpty()) }
             }
-            val left = read(ref)
-            ensureActive()
-            val right = second?.let { read(it) }
-            TextureReview(left.contents, right?.contents, route.key, right?.file?.changed.orEmpty() + left.file.changed,
-                if (hd && right == null) left.originalAtlas() else null, previewPage = { texture, limit ->
-                    amr.media.decode(texture, limit)?.let { Surface(it.width, it.height, it.argb, false) }
-                })
-                .also { require(it.options.isNotEmpty()) }
         }
     }
     val review = comparison?.getOrNull()
@@ -424,9 +438,10 @@ internal fun TextureComparisonPage(route: Route.Compare) {
     val index = selection.coerceIn(0, (review?.options?.lastIndex ?: 0).coerceAtLeast(0))
     var pose by rememberSaveable(route) { mutableStateOf(true) }
     var mode by rememberSaveable { mutableStateOf(CompareMode.WIPE) }
-    val loaded by produceState<Result<Frame>?>(null, review, index, pose) {
-        value = null
-        if (review != null) value = loadComparison { frame(review, index, amr.media, hd, pose) { ensureActive() } }
+    val loaded by key(review, index, pose) {
+        produceState<Result<Frame>?>(null) {
+            if (review != null) value = loadComparison { frame(review, index, amr.media, hd, pose) { ensureActive() } }
+        }
     }
     val shown = loaded?.getOrNull()
     val option = review?.options?.getOrNull(index)
@@ -459,7 +474,7 @@ internal fun TextureComparisonPage(route: Route.Compare) {
         }
         if (shown == null) {
             val label = when {
-                busy != null -> R.string.compare_busy
+                busy -> R.string.compare_busy
                 comparison?.isFailure == true || loaded?.isFailure == true -> R.string.compare_unknown
                 else -> R.string.compare_reading
             }

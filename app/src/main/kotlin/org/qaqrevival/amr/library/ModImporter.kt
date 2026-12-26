@@ -806,6 +806,7 @@ class ModImporter(
             .take(8).map { it.second }
         // A part has its own still drawn when a list shows it, so only a bundle kept whole gets a picture here.
         val plan = Pieces.plan(file, trim = true) { bundle?.let { runCatching { BundleParts.inspect(it) }.getOrNull() } }
+        if (bundle != null && !plan.first().cut) library.opened.offer(file.sha1, bundle)
         val stored = write(source, found.file, plan, skip = session.present, session = session, game = game, opened = bundle, generated = generated) { info, dir ->
             covers.mapIndexedNotNull { i, picture -> savePreview(picture, File(dir, "image$i.webp"))?.name }.ifEmpty {
                 if (info.cut || bundle == null) emptyList()

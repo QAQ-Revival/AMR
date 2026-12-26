@@ -131,7 +131,7 @@ class ObjectInfo internal constructor(
 
     internal fun editableCopy() = ObjectInfo(pathId, typeIndex, classId, payload, isDestroyed, legacyScriptIndex, stripped)
 
-    internal fun contentEquals(other: ObjectInfo): Boolean = payload.buffer() == other.payload.buffer()
+    internal fun contentEquals(other: ObjectInfo): Boolean = payload === other.payload || payload.buffer() == other.payload.buffer()
 
     internal fun contentEquals(bytes: ByteArray, offset: Int = 0, size: Int = bytes.size - offset): Boolean =
         dataSize == size && payload.buffer() == ByteBuffer.wrap(bytes, offset, size)
@@ -200,6 +200,19 @@ class SerializedFile(
     )
 
     fun write(): ByteArray {
+        val pieces = segments()
+        val bytes = ByteArray(pieces.sumOf { it.size })
+        var position = 0
+        for (part in pieces) {
+            System.arraycopy(part.bytes, part.offset, bytes, position, part.size)
+            position += part.size
+        }
+        return bytes
+    }
+
+    /** UnityFS can compress straight from the object ranges. Only metadata and
+     * alignment bytes need storage of their own, even for large inline images. */
+    internal fun segments(): List<ByteRegion> {
         val meta = ByteWriter(64 * 1024, bigEndian)
         if (version >= 7) meta.cstring(unityVersion)
         if (version >= 8) meta.i32(targetPlatform)
@@ -264,7 +277,7 @@ class SerializedFile(
         dataOffset = (dataOffset + alignment - 1) / alignment * alignment
         val fileSize = dataOffset + dataSize
         if (fileSize > Int.MAX_VALUE - 16) throw UnityFormatException("Serialized file too large")
-        val out = ByteWriter(fileSize.toInt(), bigEndian = true)
+        val out = ByteWriter(dataOffset.toInt(), bigEndian = true)
         if (version >= 22) {
             out.i32(0); out.i32(0); out.i32(version); out.i32(0)
             out.u8(if (bigEndian) 1 else 0)
@@ -283,12 +296,17 @@ class SerializedFile(
         }
         out.bytes(metadata)
         out.zeros((dataOffset - out.size).toInt())
+        val result = ArrayList<ByteRegion>(objects.size + 1)
+        result += ByteRegion(out.finish())
+        val zeros = ByteArray(8)
+        var position = 0
         for (obj in objects) {
-            out.align(8, dataOffset.toInt())
-            val region = obj.payload
-            out.bytes(region.bytes, region.offset, region.size)
+            val pad = -position and 7
+            if (pad > 0) result += ByteRegion(zeros, 0, pad)
+            result += obj.payload
+            position += pad + obj.dataSize
         }
-        return out.finish()
+        return result
     }
 
     companion object {
@@ -312,7 +330,15 @@ class SerializedFile(
         fun readSelected(bytes: ByteArray, retain: (classId: Int, pathId: Long, start: Int, size: Int) -> Boolean): SerializedFile =
             parse(bytes, borrow = false, retain = retain)
 
-        private fun parse(bytes: ByteArray, borrow: Boolean, retain: (Int, Long, Int, Int) -> Boolean): SerializedFile {
+        /** Read just the emitted header and object table. Payloads follow in separate segments. */
+        internal fun inspectLayout(header: ByteArray, size: Int, visit: (Long, Int, Int) -> Unit) {
+            parse(header, borrow = false, length = size) { _, id, start, count ->
+                visit(id, start, count)
+                false
+            }
+        }
+
+        private fun parse(bytes: ByteArray, borrow: Boolean, length: Int = bytes.size, retain: (Int, Long, Int, Int) -> Boolean): SerializedFile {
             val reader = ByteReader(bytes, bigEndian = true)
             var metadataSize = reader.u32()
             var fileSize = reader.u32()
@@ -328,7 +354,7 @@ class SerializedFile(
                 dataOffset = reader.i64()
                 unknown = reader.i64()
             }
-            if (dataOffset < 0 || dataOffset > bytes.size || fileSize < 0 || fileSize > bytes.size + 16L) {
+            if (dataOffset < 0 || dataOffset > bytes.size || fileSize < 0 || fileSize > length + 16L) {
                 throw UnityFormatException("SerializedFile is truncated")
             }
             reader.bigEndian = bigEndian
@@ -362,7 +388,7 @@ class SerializedFile(
                 val script = if (version in 11..16) reader.i16() else -1
                 val stripped = if (version == 15 || version == 16) reader.u8() else 0
                 val from = dataOffset + start
-                if (start < 0 || from < 0 || from > bytes.size - size) throw UnityFormatException("Object $pathId outside file")
+                if (start < 0 || from < 0 || from > length - size) throw UnityFormatException("Object $pathId outside file")
                 if (retain(classId, pathId, from.toInt(), size.toInt())) objects += ObjectInfo(
                     pathId, typeId, classId,
                     if (borrow) ByteRegion(bytes, from.toInt(), size.toInt())

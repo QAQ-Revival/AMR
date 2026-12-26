@@ -7,6 +7,7 @@ import org.qaqrevival.amr.unity.compress.Lzma
 import org.qaqrevival.amr.unity.io.ByteReader
 import org.qaqrevival.amr.unity.io.ByteWriter
 import org.qaqrevival.amr.unity.io.UnityFormatException
+import org.qaqrevival.amr.unity.serialized.ByteRegion
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -40,19 +41,24 @@ class BundleFile(
     /** True when the engine version uses the 2020.3.34+/2021.3.2+/2022.1.1+ flag layout. */
     val usesNewFlags: Boolean get() = isNewFlagLayout(engineVersion)
 
-    fun write(compression: Int = CompressionType.LZ4, blockSize: Int = DEFAULT_BLOCK_SIZE): ByteArray {
+    fun write(compression: Int = CompressionType.LZ4, blockSize: Int = DEFAULT_BLOCK_SIZE): ByteArray =
+        writeSegments(compression, emptyMap(), blockSize)
+
+    internal fun writeSegments(
+        compression: Int, segments: Map<BundleNode, List<ByteRegion>>, blockSize: Int = DEFAULT_BLOCK_SIZE,
+    ): ByteArray {
         require(compression == CompressionType.NONE || compression == CompressionType.LZ4 || compression == CompressionType.LZ4HC) {
             "Only uncompressed or LZ4 output is supported"
         }
         require(blockSize > 0)
-        val total = nodes.sumOf { it.data.size.toLong() }
-        if (total > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle too large")
         val directory = ArrayList<Triple<Long, Long, BundleNode>>()
-        var cursor = 0L
+        var total = 0L
         for (node in nodes) {
-            directory += Triple(cursor, node.data.size.toLong(), node)
-            cursor += node.data.size
+            val size = segments[node]?.sumOf { it.size.toLong() } ?: node.data.size.toLong()
+            directory += Triple(total, size, node)
+            total += size
         }
+        if (total > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle too large")
 
         // Blocks are cut straight from the nodes, one block's worth at a time: joining the nodes
         // first would hold a large bundle (a voice mod runs to a hundred megabytes) twice.
@@ -72,15 +78,15 @@ class BundleFile(
                 else -> Block(size, data, 0, start)
             }
         }
-        for ((index, node) in nodes.withIndex()) {
-            var at = 0
-            while (at < node.data.size) {
-                val count = minOf(blockSize - filled, node.data.size - at)
-                // Only a block spanning multiple nodes needs a staging copy.
-                if (filled == 0 && (count == blockSize || index == nodes.lastIndex)) {
-                    emit(node.data, at, count)
+        fun append(data: ByteArray, offset: Int, length: Int, last: Boolean) {
+            var at = offset
+            val end = offset + length
+            while (at < end) {
+                val count = minOf(blockSize - filled, end - at)
+                if (filled == 0 && (count == blockSize || last)) {
+                    emit(data, at, count)
                 } else {
-                    System.arraycopy(node.data, at, buffer, filled, count)
+                    System.arraycopy(data, at, buffer, filled, count)
                     filled += count
                     if (filled == blockSize) {
                         emit(buffer, 0, filled, staged = true)
@@ -88,6 +94,14 @@ class BundleFile(
                     }
                 }
                 at += count
+            }
+        }
+        for ((index, node) in nodes.withIndex()) {
+            val last = index == nodes.lastIndex
+            val slices = segments[node]
+            if (slices == null) append(node.data, 0, node.data.size, last)
+            else for ((i, slice) in slices.withIndex()) {
+                append(slice.bytes, slice.offset, slice.size, last && i == slices.lastIndex)
             }
         }
         if (filled != 0) emit(buffer, 0, filled, staged = true)
@@ -215,7 +229,58 @@ class BundleFile(
         fun read(file: File, skip: ((path: String, flags: Int) -> Boolean)? = null): BundleFile =
             RandomAccessFile(file, "r").use { read(BundleInput(it), skip) }
 
-        private fun read(input: BundleInput, skip: ((String, Int) -> Boolean)?): BundleFile {
+        /** Re-read the emitted archive, checking serialized nodes against their
+         * source ranges without retaining another uncompressed copy. */
+        internal fun verifyNodes(bytes: ByteArray, expected: Map<String, List<ByteRegion>>): Int {
+            val checks = expected.mapValues { Check(it.value) }
+            val result = read(BundleInput(bytes), { path, flags -> flags and 4 == 0 || path !in checks }, checks)
+            for ((name, check) in checks) if (check.seen != check.size || check.seen == 0) {
+                throw UnityFormatException("Missing or incomplete serialized file $name")
+            }
+            return result.nodes.size
+        }
+
+        private class Check(private val parts: List<ByteRegion>) {
+            val size = parts.sumOf { it.size }
+            var seen = 0
+            private var part = 0
+            private var offset = 0
+            private val compare = ByteArray(DEFAULT_BLOCK_SIZE)
+            private var stored: ByteArray? = null
+
+            fun accept(block: ByteArray, start: Int, position: Int, length: Int) {
+                if (seen != position || length > size - seen) throw UnityFormatException("Bad serialized node range")
+                var at = start
+                while (at < start + length) {
+                    val range = parts[part]
+                    val n = minOf(start + length - at, range.size - offset)
+                    val expected = range.offset + offset
+                    // ART has an intrinsic for whole-array equality. Avoid a
+                    // virtual ByteBuffer.get for every byte of a large texture.
+                    if (n == compare.size) {
+                        System.arraycopy(range.bytes, expected, compare, 0, n)
+                        val actual = if (block.size == n) block else {
+                            val copy = stored ?: ByteArray(n).also { stored = it }
+                            System.arraycopy(block, at, copy, 0, n)
+                            copy
+                        }
+                        if (!compare.contentEquals(actual)) throw UnityFormatException("Serialized bytes changed at offset $seen")
+                    } else for (i in 0 until n) {
+                        if (block[at + i] != range.bytes[expected + i])
+                            throw UnityFormatException("Serialized bytes changed at offset ${seen + i}")
+                    }
+                    seen += n
+                    at += n
+                    offset += n
+                    if (offset == range.size) {
+                        part++
+                        offset = 0
+                    }
+                }
+            }
+        }
+
+        private fun read(input: BundleInput, skip: ((String, Int) -> Boolean)?, checks: Map<String, Check>? = null): BundleFile {
             val reader = input.header()
             val signature = reader.cstring(16)
             if (signature != SIGNATURE) throw UnityFormatException("Not a UnityFS bundle ($signature)")
@@ -266,7 +331,7 @@ class BundleFile(
                     throw UnityFormatException("Node ${entry.path} outside data")
                 }
                 if (skip?.invoke(entry.path, entry.flags) == true) 0 else {
-                    requested += entry.size
+                    if (checks == null) requested += entry.size
                     entry.size.toInt()
                 }
             }
@@ -274,7 +339,7 @@ class BundleFile(
             if (requested > Runtime.getRuntime().maxMemory() * 7 / 8)
                 throw UnityFormatException("Bundle nodes exceed memory budget ($requested bytes)")
             val nodes = entries.mapIndexed { i, entry ->
-                BundleNode(entry.path, entry.flags, ByteArray(sizes[i]))
+                BundleNode(entry.path, entry.flags, ByteArray(if (checks == null) sizes[i] else 0))
             }.toMutableList()
             // Every block goes straight into the nodes it belongs to; the data is never held as one stream beside them.
             var out = 0L
@@ -283,21 +348,26 @@ class BundleFile(
                 val size = uncompressedSizes[i]
                 if (position < 0 || packed < 0 || size < 0 || packed > input.size - position) throw UnityFormatException("Truncated block $i")
                 val end = out + size
-                val wanted = entries.indices.filter { nodes[it].data.isNotEmpty() && entries[it].offset < end && entries[it].offset + entries[it].size > out }
+                val wanted = entries.indices.filter { sizes[it] > 0 && entries[it].offset < end && entries[it].offset + entries[it].size > out }
                 if (wanted.isNotEmpty()) {
                     val type = blockFlags[i] and 0x3F
                     fun copyRange(block: ByteArray, start: Int, position: Long, count: Int) {
                         for (k in wanted) {
                             val from = maxOf(entries[k].offset, position)
                             val to = minOf(entries[k].offset + entries[k].size, position + count)
-                            if (from < to) System.arraycopy(block, start + (from - position).toInt(), nodes[k].data,
-                                (from - entries[k].offset).toInt(), (to - from).toInt())
+                            if (from >= to) continue
+                            val src = start + (from - position).toInt()
+                            val dst = (from - entries[k].offset).toInt()
+                            val length = (to - from).toInt()
+                            if (checks == null) System.arraycopy(block, src, nodes[k].data, dst, length)
+                            else checks.getValue(entries[k].path).accept(block, src, dst, length)
                         }
                     }
                     when (type) {
                         CompressionType.NONE -> {
                             if (packed != size) throw UnityFormatException("Stored block size mismatch")
-                            for (k in wanted) {
+                            if (checks != null) copyRange(input.packedBytes(), position, out, size)
+                            else for (k in wanted) {
                                 val entry = entries[k]
                                 val from = maxOf(entry.offset, out)
                                 val to = minOf(entry.offset + entry.size, end)

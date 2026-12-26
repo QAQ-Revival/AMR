@@ -134,15 +134,22 @@ object TextureQuality {
      * channel then exceeds alpha, beyond compression noise. Straight-alpha art breaks that rule
      * all along its edges.
      */
-    fun looksPremultiplied(argb: IntArray): Boolean {
+    fun looksPremultiplied(argb: IntArray): Boolean = looksPremultiplied(argb.size) { argb[it] }
+
+    /** RGBA32 in bottom-up Unity order. Sample the exact same positions as
+     * the decoded page. Only alpha and max(R,G,B) matter here. */
+    fun looksPremultipliedRgba(pixels: java.nio.IntBuffer, width: Int, height: Int): Boolean =
+        looksPremultiplied(width * height) { i -> pixels[(height - 1 - i / width) * width + i % width] }
+
+    private inline fun looksPremultiplied(size: Int, pixel: (Int) -> Int): Boolean {
         var partial = 0
         var over = 0
         var transparent = 0
         var coloured = 0
-        val step = maxOf(1, argb.size / 200_000)
+        val step = maxOf(1, size / 200_000)
         var i = 0
-        while (i < argb.size) {
-            val p = argb[i]
+        while (i < size) {
+            val p = pixel(i)
             val a = p ushr 24
             if (a == 0 || a in 17..239) {
                 val m = maxOf((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)

@@ -220,8 +220,8 @@ void main() { color = texture(uTex, vUv); }"""
                 GLES30.glVertexAttribPointer(location, 2, GLES30.GL_FLOAT, false, 0, quad)
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
-                val pixels = ByteBuffer.allocateDirect(outW * outH * 4).order(ByteOrder.nativeOrder())
-                GLES30.glReadPixels(0, 0, outW, outH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+                val out = IntArray(outW * outH)
+                GLES30.glReadPixels(0, 0, outW, outH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, java.nio.IntBuffer.wrap(out))
                 if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return null
                 GLES30.glDeleteFramebuffers(1, fbo, 0)
                 GLES30.glDeleteTextures(2, ids, 0)
@@ -229,16 +229,14 @@ void main() { color = texture(uTex, vUv); }"""
 
                 // Unity rows are bottom-up and glReadPixels returns bottom-up: the first row read is the
                 // last row of the picture.
-                val out = IntArray(outW * outH)
-                pixels.position(0)
-                for (y in 0 until outH) {
-                    val row = outH - 1 - y
+                fun argb(p: Int) = (p and 0xff00ff00.toInt()) or (p ushr 16 and 255) or ((p and 255) shl 16)
+                for (y in 0 until (outH + 1) / 2) {
+                    val top = y * outW
+                    val bottom = (outH - 1 - y) * outW
                     for (x in 0 until outW) {
-                        val r = pixels.get().toInt() and 0xFF
-                        val g = pixels.get().toInt() and 0xFF
-                        val b = pixels.get().toInt() and 0xFF
-                        val a = pixels.get().toInt() and 0xFF
-                        out[row * outW + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                        val first = out[top + x]
+                        out[top + x] = argb(out[bottom + x])
+                        out[bottom + x] = argb(first)
                     }
                 }
                 return Pixels(outW, outH, out)

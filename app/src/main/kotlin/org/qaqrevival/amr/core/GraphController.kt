@@ -220,7 +220,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
             val info = graph.library.get(target.removePrefix(ViewerTarget.MOD))?.info
             listOfNotNull(info?.file?.takeIf { it.kind == FileKind.BUNDLE }?.let { file ->
                 ViewerFile("${info.id}/${file.path}", file.logical ?: file.origin.ifEmpty { file.path }, ContentTypes.classify(file.logical),
-                    file.size, file.delta.orEmpty().toSet(), textureOnly = file.textureOnly, local = { graph.library.fileOf(info) },
+                    file.size, file.delta.orEmpty().toSet(), textureOnly = file.textureOnly, local = { graph.library.openPreview(info) },
+                    revision = file.sha1,
                     original = file.logical?.let { logical -> suspend {
                         withContext(Dispatchers.IO) {
                             val session = graph.games.session()
@@ -238,7 +239,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
             withContext(Dispatchers.IO) {
                 listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
                     val logical = found.logical.lowercase()
-                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size, gameEdits(session, found), effects = effectReader(session, logical, false)) {
+                    ViewerFile("game/$logical", logical, ContentTypes.classify(logical), found.size, gameEdits(session, found),
+                        effects = effectReader(session, logical, false), revision = found.md5) {
                         withContext(Dispatchers.IO) { session.originals.read(found) ?: throw IOException(logical) }
                     }
                 })
@@ -259,7 +261,8 @@ class GraphController(private val graph: AppGraph) : AmrController {
             withContext(Dispatchers.IO) {
                 listOfNotNull(info?.takeIf { session.originals.has(it) }?.let { found ->
                     val logical = found.logical.lowercase()
-                    ViewerFile("original/$logical", logical, ContentTypes.classify(logical), found.size, effects = effectReader(session, logical, true)) {
+                    ViewerFile("original/$logical", logical, ContentTypes.classify(logical), found.size,
+                        effects = effectReader(session, logical, true), revision = found.md5) {
                         withContext(Dispatchers.IO) { pristine(session, found) ?: throw IOException(logical) }
                     }
                 })
@@ -290,7 +293,7 @@ class GraphController(private val graph: AppGraph) : AmrController {
                 mod.info.previews.firstOrNull { it.startsWith("render") }?.let { name -> graph.library.previewOf(modId, name).takeIf { it.isFile }?.let { return it } }
             }
             val source = graph.library.fileOf(mod.info)
-            return graph.partThumbnails.get("mod|$modId|${file.sha1}|${source.length()}", key) { BundleFile.read(source) }
+            return graph.partThumbnails.get("mod|$modId|${file.sha1}|${source.length()}", key) { graph.library.openPreview(mod.info) }
         }
         // A thumbnail never asks for access; the rows keep their icons until the game can be read.
         val session = graph.games.sessions.value ?: runCatching { graph.games.session(askPermission = false) }.getOrNull() ?: return null

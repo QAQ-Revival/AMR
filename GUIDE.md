@@ -59,6 +59,22 @@
 
 发版时修改 `app/build.gradle.kts` 中的 `versionName`，然后推送 `vX.Y.Z` 标签。GitHub Actions 会构建、签名并发布。
 
+### 低内存回归
+
+`app/src/debug` 的 `DynamicImportProbe` 在 Android 上运行真实的导入、预览和应用代码。它在新建的测试目录里模拟游戏文件访问，对照原包检查应用结果、重复应用和还原。测试入口只编进调试包。
+
+用一台独立测试模拟器，准备与其 ABI 一致的 `libamr_native.so`、调试 APK 和三个输入文件。将 MOD 的原始 AB 放入 `dynamic.zip`，用 `original.ab` 保存未修改的游戏原包，`index.json` 保留对应版本的 `versionId` 和仅含该文件的 `abInfos`（`name`、`abSize`、`md5`）。资源文件只存放在本地。确保测试进程的 ART 堆上限是 256 MiB，入口会在运行前检查。
+
+在模拟器 shell 中，工作目录包含只读的 `debug.apk`、`lib/libamr_native.so` 和存放输入文件的 `case` 目录时，可执行
+
+```sh
+CLASSPATH="$PWD/debug.apk" LD_LIBRARY_PATH="$PWD/lib" app_process64 \
+  -Djava.library.path="$PWD/lib" /system/bin org.qaqrevival.amr.DynamicImportProbe \
+  "$PWD/debug.apk" "$PWD/case" 0
+```
+
+末尾数字是额外预留的堆内存量，单位为 MiB。每个阶段报告耗时、Java 堆采样峰值、结束用量和原生堆采样峰值。抽样间隔目标为 2 ms，极短的峰值可能漏采。预览检查会绘制快照和 60 帧动画。应用时保留打开的预览，应用后的独立回读另计为 `verify`。测试不会启动游戏或修改游戏目录。
+
 ### MOD 库的存放
 
 库在 `Android/data/org.qaqrevival.amr/files/library`，按「分类 / 对象 / 部位 / 版本」分文件夹，没有部位的省掉部位一层：

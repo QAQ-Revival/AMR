@@ -1,8 +1,10 @@
-//! Bounded Unity LZ4 and LZ4AK block decoding. The Java side owns the
+//! Bounded Unity LZ4 block coding and LZ4AK decoding. The Java side owns the
 //! arrays. No thread state, files or Android service handles cross JNI.
 use jni_sys::{jboolean, jbyteArray, jint, jintArray, jobject, JNIEnv, JNI_ABORT};
 use std::ptr::null_mut;
 use std::slice;
+
+mod encode;
 
 fn length(input: &[u8], at: &mut usize, nibble: u8) -> Option<usize> {
     let mut size = nibble as usize;

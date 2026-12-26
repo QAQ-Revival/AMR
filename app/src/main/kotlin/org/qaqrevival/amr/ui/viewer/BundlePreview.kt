@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -195,10 +196,7 @@ private fun ownPictures(mod: LibraryMod?): List<PreviewPage> {
 @Composable
 fun ModPreview(mod: LibraryMod, placeholder: @Composable () -> Unit) {
     val amr = LocalAmr.current
-    val files by produceState<Result<List<ViewerFile>>?>(null, mod.id, mod.info.file.sha1) {
-        value = null
-        value = runCatching { amr.viewerFiles(ViewerTarget.mod(mod.id)) }
-    }
+    val files by rememberFiles(ViewerTarget.mod(mod.id), mod.info.file.sha1)
     DisposableEffect(mod.id) { onDispose { amr.media.stop() } }
     val pictures = ownPictures(mod)
     val result = rememberViewerResult(files?.getOrNull()?.firstOrNull())
@@ -238,7 +236,7 @@ private fun Pages(pages: List<PreviewPage>) {
         Spacer(Modifier.height(6.dp))
         ChoiceStrip(labels, pager.currentPage) { index -> scope.launch { pager.animateScrollToPage(index) } }
     }
-    ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }, visual = pages.map { it.visual }, labels = labels) { page ->
+    ContentPager(state = pager, modifier = Modifier.fillMaxWidth(), key = { pages[it].key }, preload = false, visual = pages.map { it.visual }, labels = labels) { page ->
         pages[page].content()
     }
 }
@@ -252,7 +250,7 @@ internal fun FilePreview(target: String, logical: String, mod: LibraryMod?) {
     val amr = LocalAmr.current
     DisposableEffect(target) { onDispose { amr.media.stop() } }
     val applied by amr.applied.collectAsState()
-    val files by produceState<Result<List<ViewerFile>>?>(null, target) { value = runCatching { amr.viewerFiles(target) } }
+    val files by rememberFiles(target, mod?.info?.file?.sha1)
     val file = files?.getOrNull()?.firstOrNull()
     val result = rememberViewerResult(file)
     val error = files?.exceptionOrNull() ?: result?.exceptionOrNull()
@@ -288,11 +286,8 @@ internal fun FilePreview(target: String, logical: String, mod: LibraryMod?) {
  * file or the game's original. The parts of a bundle that were not asked for stay out.
  */
 @Composable
-internal fun PartPreview(target: String, keys: Set<String>) {
-    val amr = LocalAmr.current
-    val files by produceState<Result<List<ViewerFile>>?>(null, target) {
-        value = runCatching { amr.viewerFiles(target) }
-    }
+internal fun PartPreview(target: String, keys: Set<String>, revision: String? = null) {
+    val files by rememberFiles(target, revision)
     val file = files?.getOrNull()?.singleOrNull()
     val result = rememberViewerResult(file)
     val error = files?.exceptionOrNull() ?: result?.exceptionOrNull()
@@ -422,8 +417,19 @@ internal inline fun <T> List<T>.marked(test: (T) -> Boolean): Set<Int> =
     indices.filterTo(linkedSetOf()) { test(this[it]) }
 
 /** Keep variants of the same outfit distinguishable without exposing their asset suffixes. */
-internal fun numberedLabels(labels: List<String>): List<String> = labels.mapIndexed { i, label ->
-    if (labels.count { it == label } > 1) "$label ${labels.take(i + 1).count { it == label }}" else label
+internal fun numberedLabels(labels: List<String>): List<String> {
+    if (labels.size <= 1) return labels
+    val totals = labels.groupingBy { it }.eachCount()
+    if (totals.size == labels.size) return labels
+    val seen = hashMapOf<String, Int>()
+    return labels.map { label ->
+        if (totals.getValue(label) == 1) label
+        else {
+            val number = (seen[label] ?: 0) + 1
+            seen[label] = number
+            "$label $number"
+        }
+    }
 }
 
 @Composable
@@ -446,16 +452,21 @@ private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
 @Composable
 fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
     val amr = LocalAmr.current
-    val loaded by produceState<Result<LoadedSpine>?>(null, entry) {
-        value = null
-        value = viewer.loadSpine(entry)
+    val loaded by key(viewer, entry) {
+        produceState<Result<LoadedSpine>?>(null) { value = viewer.loadSpine(entry) }
     }
-    val playback = loaded?.getOrNull()?.let { rememberSpinePlayback(it) }
+    val slot = rememberPreviewSlot()
+    val fullscreen = LocalFullscreen.current.shown
+    var visible by remember { mutableStateOf(false) }
+    val playback = loaded?.getOrNull()?.let {
+        rememberSpinePlayback(it, active = (visible || fullscreen != null) && slot.active(fullscreen))
+    }
     val zoom = remember(entry) { ZoomState() }
     Column {
         val ratio = entry.view?.let { v -> ((v[2] - v[0]) / (v[3] - v[1])).coerceIn(0.6f, 1.8f) } ?: if (entry.role == SpineRole.DYNAMIC) 0.85f else 1.1f
         Box(
             Modifier.padding(horizontal = 12.dp, vertical = 4.dp).previewFrame(ratio, windowSize().height * 0.5f)
+                .onVisibilityChanged(minFractionVisible = 0f) { visible = it }
                 .clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -470,11 +481,11 @@ fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
                     Text(message, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(16.dp))
                 }
                 else -> {
-                    val open = rememberOpenPreview({ SpineControls(playback, overlay = true) }) { m ->
+                    val open = rememberOpenPreview({ SpineControls(playback, overlay = true) }, slot) { m ->
                         SpineStage(playback, amr.media, m, fill = 0.85f)
                     }
                     Box(Modifier.fillMaxSize().zoomable(zoom, open)) {
-                        SpineStage(playback, amr.media, Modifier.fillMaxSize().zoomed(zoom))
+                        if (fullscreen == null) SpineStage(playback, amr.media, Modifier.fillMaxSize().zoomed(zoom))
                     }
                 }
             }
@@ -512,18 +523,7 @@ private fun SpineControls(playback: SpinePlayback, overlay: Boolean) {
             Row(Modifier.padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlayButton(playback)
                 Spacer(Modifier.width(10.dp))
-                ScrubBar(
-                    fraction = playback.time / duration,
-                    onScrub = { playback.seek(it * duration) },
-                    onStart = { playback.pause() },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "%.2f / %.2fs".format(playback.time, duration),
-                    style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
+                SpineProgress(playback, duration, overlay || LocalFullscreen.current.shown == null, Modifier.weight(1f))
             }
         }
         val names = remember(playback.spine) { animationNames(playback.spine) }
@@ -531,11 +531,33 @@ private fun SpineControls(playback: SpinePlayback, overlay: Boolean) {
     }
 }
 
+/** Only this part of the controls observes the animation clock. */
+@Composable
+private fun SpineProgress(playback: SpinePlayback, duration: Float, active: Boolean, modifier: Modifier) {
+    val time = if (active) playback.time else 0f
+    ScrubBar(
+        fraction = time / duration,
+        onScrub = { playback.seek(it * duration) },
+        onStart = { playback.pause() },
+        modifier = modifier,
+    )
+    Spacer(Modifier.width(10.dp))
+    val format = remember { java.text.DecimalFormat("0.00") }
+    val end = remember(duration) { " / ${format.format(duration.toDouble())}s" }
+    Text(
+        format.format(time.toDouble()) + end,
+        style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+    )
+}
+
 // ---- pictures ------------------------------------------------------------------------------------
 
 @Composable
 private fun rememberImage(viewer: BundleViewer, entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? {
-    val image by produceState<ImageBitmap?>(null, entry) { value = viewer.loadImage(entry, maxSide) }
+    val image by key(viewer, entry, maxSide) {
+        produceState<ImageBitmap?>(null) { value = viewer.loadImage(entry, maxSide) }
+    }
     return image
 }
 
@@ -662,9 +684,15 @@ private fun TextureGrid(viewer: BundleViewer, entries: List<ImageEntry>) {
     val level = rememberPreviewLevel(entries.size)
     FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         entries.forEachIndexed { index, entry -> level.Page(index) {
-            val image = rememberImage(viewer, entry, 512)
-            val open = rememberOpenPreview { m -> image?.let { Image(it, null, contentScale = ContentScale.Fit, modifier = m) } }
-            Column(Modifier.width(96.dp)) {
+            // FlowRow composes the whole sheet. A hidden tile keeps its slot for
+            // full-screen swipes, but does not hold a bitmap or queue a decode.
+            var visible by remember { mutableStateOf(false) }
+            val image = if (visible) rememberImage(viewer, entry, 512) else null
+            val open = rememberOpenPreview { m ->
+                val shown = image ?: rememberImage(viewer, entry, 512)
+                if (shown != null) Image(shown, null, contentScale = ContentScale.Fit, modifier = m)
+            }
+            Column(Modifier.width(96.dp).onVisibilityChanged(minFractionVisible = 0f) { visible = it }) {
                 Box(
                     Modifier.size(96.dp).clip(RoundedCornerShape(10.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
                         .clickable(enabled = image != null, onClick = open),
@@ -916,48 +944,37 @@ private fun DynamicFile(file: ViewerFile) {
     }
 }
 
-/**
- * Bundles a page keeps open after their previews scrolled away, so that going back and forth
- * between versions to compare them does not read each one again. The few most recent, within a
- * size that a phone's memory takes.
- */
-internal class ViewerCache(private val count: Int = 3, private val bytes: Long = minOf(96L shl 20, Runtime.getRuntime().maxMemory() / 8)) {
-    private val opened = LinkedHashMap<String, Pair<Long, BundleViewer>>(8, 0.75f, true)
-
-    @Synchronized fun get(key: String): BundleViewer? = opened[key]?.second
-
-    @Synchronized fun put(file: ViewerFile, viewer: BundleViewer) {
-        val cost = viewer.contents.retainedBytes
-        if (cost > bytes) {
-            opened.clear()
-            return
-        }
-        opened[file.key] = cost to viewer
-        while (opened.size > count || opened.values.sumOf { it.first } > bytes) opened.remove(opened.keys.first())
-    }
-}
-
 internal val LocalViewerCache = androidx.compose.runtime.compositionLocalOf<ViewerCache?> { null }
+
+/** Replacing the target must immediately detach the previous file and its decoded pages. */
+@Composable
+private fun rememberFiles(target: String, revision: String? = null) = key(target, revision) {
+    val amr = LocalAmr.current
+    produceState<Result<List<ViewerFile>>?>(null) { value = runCatching { amr.viewerFiles(target) } }
+}
 
 /** Opens [file] once it is shown; null while it is read. */
 @Composable
 fun rememberViewerResult(file: ViewerFile?): Result<BundleViewer>? {
+    if (file == null) return null
     val amr = LocalAmr.current
     val cache = LocalViewerCache.current
     val settings by amr.settings.collectAsState()
     val applied by amr.applied.collectAsState()
     val quality = settings.quality
-    val record = file?.takeIf { it.key.startsWith("game/") }?.let { applied.bundles[it.title.lowercase()] }
-    val exclusions = file?.takeIf { quality.permits(it.title) && (record?.enhancedPages ?: 0) == 0 }
-        ?.let { quality.excluded(it.title) }
-    val kept = remember(file?.key, cache, exclusions, record) { file?.let { cache?.get(it.key) } }
-    val viewer by produceState(kept?.let { Result.success(it) }, file, exclusions, record) {
-        if (kept != null) {
-            value = Result.success(kept)
-            return@produceState
+    val record = file.takeIf { it.key.startsWith("game/") }?.let { applied.bundles[it.title.lowercase()] }
+    val exclusions = remember(file.title, quality, record?.enhancedPages) {
+        if (quality.permits(file.title) && (record?.enhancedPages ?: 0) == 0) quality.excluded(file.title) else null
+    }
+    val viewer by key(file, exclusions, record) {
+        val identity = remember { ViewerCache.Key(file, exclusions, record?.outputMd5) }
+        val kept = remember { cache?.get(identity) }
+        produceState(kept?.let { Result.success(it) }) {
+            if (kept == null) {
+                suspend fun open() = BundleViewer.open(file, amr.media, exclusions)
+                value = cache?.open(identity, ::open) ?: runCatching { open() }
+            }
         }
-        value = null
-        value = file?.let { opening -> runCatching { BundleViewer.open(opening, amr.media, exclusions) }.onSuccess { cache?.put(opening, it) } }
     }
     return viewer
 }

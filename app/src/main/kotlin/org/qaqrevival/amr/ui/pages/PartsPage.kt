@@ -546,7 +546,8 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
                     }
                     val preview: @Composable (String, LibraryMod?) -> Unit = { target, mod ->
                         // A card shows its own layer. Only the game viewer opens the merged bundle.
-                        if (whole) FilePreview(target, path, mod) else PartPreview(target, setOf(key))
+                        if (whole) FilePreview(target, path, mod)
+                        else PartPreview(target, setOf(key), revision = mod?.info?.file?.sha1)
                     }
                     cards(versions, columns, key = { it?.id ?: "original" }, even = false) { mod ->
                         if (mod == null) {

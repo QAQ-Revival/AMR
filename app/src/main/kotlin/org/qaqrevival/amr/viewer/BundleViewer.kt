@@ -113,7 +113,7 @@ class BundleViewer private constructor(
 
         suspend fun open(file: ViewerFile, media: ViewerMedia, exclusions: Set<String>? = null): BundleViewer = withContext(Dispatchers.Default) {
             val content = decodeLock.withLock {
-                val bundle = file.local?.let { source -> withContext(Dispatchers.IO) { BundleFile.read(source()) } }
+                val bundle = file.local?.let { source -> withContext(Dispatchers.IO) { source() } }
                     ?: BundleFile.read(file.read())
                 if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle, consume = true)
             }
@@ -148,7 +148,15 @@ object ViewerDecode {
             require(atlas.pages.size == 1)
             listOf(singlePage)
         } else atlas.pages.indices.map { i ->
-            entry.pages.getOrNull(i)?.let { pair -> pixels(contents, pair, pageSide, null, media, enhance, atlas, i, entry, original)?.let(media::image) }
+            val pair = entry.pages.getOrNull(i) ?: return@map null
+            if (pair.alpha == null && pageSide > 2048) {
+                val texture = contents.texture(pair.color)
+                // Above 2048 the quality pass always keeps the original.
+                if (texture != null && maxOf(texture.width, texture.height) in 2049..pageSide) {
+                    media.atlasPage(texture, pair.premultiplied)?.let { return@map it }
+                }
+            }
+            pixels(contents, pair, pageSide, null, media, enhance, atlas, i, entry, original)?.let(media::image)
         }
         return LoadedSpine(entry, data, pages)
     }

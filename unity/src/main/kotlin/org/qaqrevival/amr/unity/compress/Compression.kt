@@ -219,13 +219,16 @@ object Lz4 {
 
     /** One workspace per writer. Blocks have independent dictionaries. */
     internal class Encoder(capacity: Int) {
-        private val dst = ByteArray(maxCompressedLength(capacity))
-        private val table = IntArray(if (capacity > MF_LIMIT) 1 shl HASH_LOG else 0)
+        private val dst by lazy(LazyThreadSafetyMode.NONE) { ByteArray(maxCompressedLength(capacity)) }
+        private val table by lazy(LazyThreadSafetyMode.NONE) { IntArray(if (capacity > MF_LIMIT) 1 shl HASH_LOG else 0) }
 
         fun compress(src: ByteArray, offset: Int, length: Int): ByteArray =
             dst.copyOf(encode(src, offset, length, dst, table))
 
         fun compressIfSmaller(src: ByteArray, offset: Int, length: Int): ByteArray? {
+            if (length in 65536..131072 && org.qaqrevival.amr.unity.NativeKernels.available) {
+                return org.qaqrevival.amr.unity.NativeKernels.compressBlock(src, offset, length)
+            }
             val count = encode(src, offset, length, dst, table)
             return if (count < length) dst.copyOf(count) else null
         }

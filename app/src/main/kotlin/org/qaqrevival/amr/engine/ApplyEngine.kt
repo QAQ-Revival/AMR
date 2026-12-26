@@ -629,10 +629,12 @@ class ApplyEngine(
         // it takes their data: a voice mod of a hundred megabytes otherwise does not fit the heap.
         val mergeLayers = files.map { (mod, file) ->
             MergeLayer(mod.id, {
-                if ((mod.info.cut || mod.file.textureOnly) && mod.file.sha1.isNotBlank() && Hashes.file("SHA-1", file) != mod.file.sha1) {
-                    throw IOException(texts.get(R.string.parts_refresh))
+                readForApply(mod.info.name) {
+                    val mismatch: (() -> Nothing)? = if (mod.info.cut || mod.file.textureOnly) {
+                        { throw IOException(texts.get(R.string.parts_refresh)) }
+                    } else null
+                    library.opened.open(file, mod.file, preview = false, mismatch)
                 }
-                readForApply(mod.info.name) { BundleFile.read(file) }
             }, mod.file.delta?.takeUnless { needsComparison(mod.file, session.index.versionId) }?.toSet(),
                 mod.only, textureOnly = mod.file.textureOnly)
         }

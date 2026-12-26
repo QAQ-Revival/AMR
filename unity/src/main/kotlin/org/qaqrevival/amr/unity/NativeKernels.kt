@@ -13,6 +13,8 @@ internal object NativeKernels {
     }
 
     external fun decodeBlock(src: ByteArray, offset: Int, length: Int, output: ByteArray, ak: Boolean): Boolean
+    /** Null means the writer should keep this block uncompressed. */
+    external fun compressBlock(src: ByteArray, offset: Int, length: Int): ByteArray?
     external fun applyMask(output: IntArray, mask: IntArray, width: Int, maskWidth: Int): Boolean
     external fun decodeBc(src: ByteArray, output: IntArray, width: Int, height: Int, format: Int): Boolean
 }

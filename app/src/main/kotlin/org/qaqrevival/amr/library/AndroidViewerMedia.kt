@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.qaqrevival.amr.unity.assets.TextureData
+import org.qaqrevival.amr.unity.assets.TextureFormat
+import org.qaqrevival.amr.unity.assets.TextureQuality
 import org.qaqrevival.amr.unity.assets.AtlasReconstruction
 import org.qaqrevival.amr.unity.audio.AudioDecoder
 import org.qaqrevival.amr.unity.spine.BlendMode
@@ -30,6 +32,32 @@ class AndroidViewerMedia(private val context: Context) : ViewerMedia {
     override val audio = AudioDecoder { runCatching { context.assets.open("vorbis_setups.bin") }.getOrNull() }
 
     override fun decode(texture: TextureData, maxSide: Int): Pixels? = PreviewRenderer.decodeRaw(texture, maxSide)
+
+    /** A 3664-square page takes 51 MiB per copy. Upload bounded strips
+     * straight from the serialized texture to the final bitmap. */
+    override fun atlasPage(texture: TextureData, premultiplied: Boolean): ImageBitmap? {
+        val w = texture.width
+        val h = texture.height
+        if (texture.format != TextureFormat.RGBA32 || w !in 1..4096 || h !in 1..4096) return null
+        val pixels = texture.buffer(w * h * 4)?.order(java.nio.ByteOrder.LITTLE_ENDIAN)?.asIntBuffer() ?: return null
+        val pma = premultiplied && TextureQuality.looksPremultipliedRgba(pixels, w, h)
+        val rows = minOf(h, 512 * 1024 / w)
+        val stripe = IntArray(rows * w)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        // Preserve already multiplied channels instead of multiplying twice.
+        if (pma) bitmap.setPremultiplied(false)
+        for (y in 0 until h step rows) {
+            val count = minOf(rows, h - y)
+            pixels.get(stripe, 0, count * w)
+            for (i in 0 until count * w) {
+                val p = if (pma) AtlasReconstruction.bounded(stripe[i]) else stripe[i]
+                stripe[i] = (p and 0xff00ff00.toInt()) or (p ushr 16 and 255) or ((p and 255) shl 16)
+            }
+            bitmap.setPixels(stripe, (count - 1) * w, -w, 0, h - y - count, w, count)
+        }
+        if (pma) bitmap.setPremultiplied(true)
+        return bitmap.asImageBitmap()
+    }
 
     override fun image(pixels: Pixels): ImageBitmap {
         if (!pixels.premultiplied) return Bitmap.createBitmap(pixels.argb, pixels.width, pixels.height, Bitmap.Config.ARGB_8888).asImageBitmap()

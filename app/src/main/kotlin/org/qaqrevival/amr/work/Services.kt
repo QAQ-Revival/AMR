@@ -38,10 +38,12 @@ import java.util.concurrent.TimeUnit
 class OperationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    private var lastStart = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         val runner = AmrApplication.graph.operations
         val first = runner.progress.value ?: OperationProgress(getString(org.qaqrevival.amr.R.string.progress_preparing))
         ServiceCompat.startForeground(
@@ -53,8 +55,10 @@ class OperationService : Service() {
                 @OptIn(kotlinx.coroutines.FlowPreview::class)
                 runner.progress.sample(400).collectLatest { progress ->
                     if (progress == null) {
-                        ServiceCompat.stopForeground(this@OperationService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        // A new operation may have started since the sample was taken.
+                        if (runner.progress.value == null && stopSelfResult(lastStart)) {
+                            ServiceCompat.stopForeground(this@OperationService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                        }
                     } else {
                         getSystemService(NotificationManager::class.java).notify(Notifications.ID_PROGRESS, Notifications.progress(this@OperationService, progress))
                     }

@@ -311,9 +311,10 @@ object BundleMerger {
             target.keepOnly(kept, parts.name, keys)
             val streams = target.finish()
             val nodes = source.nodes.mapTo(ArrayList()) { BundleNode(it.path, it.flags, streams[it.path] ?: it.data) }
-            nodes.first { it.path == node.path }.data = target.serialize()
+            val serialized = nodes.first { it.path == node.path }
             for ((name, data) in streams) if (nodes.none { it.path == name }) nodes += BundleNode(name, 0, data)
-            val bytes = BundleFile(source.formatVersion, source.playerVersion, source.engineVersion, source.flags, nodes, compression).write(compression)
+            val cut = BundleFile(source.formatVersion, source.playerVersion, source.engineVersion, source.flags, nodes, compression)
+            val bytes = cut.writeSegments(compression, mapOf(serialized to target.serialize()))
             nodes.clear() // Let go of the uncompressed cut before reading it back.
             verify(bytes, keys, kept)
             return bytes
@@ -347,45 +348,22 @@ object BundleMerger {
     }
 
     private fun write(base: BundleFile, changedTargets: List<Target>, compression: Int): ByteArray {
+        val segments = HashMap<BundleNode, List<ByteRegion>>()
         val outNodes = base.nodes.map { BundleNode(it.path, it.flags, it.data) }.toMutableList()
         for (target in changedTargets) {
             val resources = target.finish()
             val sfNode = outNodes.first { it.path == target.node.path }
-            sfNode.data = target.serialize()
+            segments[sfNode] = target.serialize(verifyOriginal = true)
             for ((name, data) in resources) {
                 val existing = outNodes.firstOrNull { it.path == name }
                 if (existing != null) existing.data = data else outNodes += BundleNode(name, 0, data)
             }
         }
         val output = BundleFile(base.formatVersion, base.playerVersion, base.engineVersion, base.flags, outNodes, compression)
-        val bytes = output.write(compression)
-        outNodes.clear()
-        verify(bytes, base, changedTargets)
+        val bytes = output.writeSegments(compression, segments)
+        val count = BundleFile.verifyNodes(bytes, segments.mapKeys { it.key.path })
+        if (count < base.nodes.size) throw UnityFormatException("Merged bundle lost files")
         return bytes
-    }
-
-    /** Re-reads the output and checks every untouched object survived byte for byte. */
-    private fun verify(bytes: ByteArray, base: BundleFile, targets: List<Target>) {
-        // Only the serialized files are compared; resources stay packed.
-        val reread = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }
-        for (target in targets) {
-            val node = reread.node(target.node.path) ?: throw UnityFormatException("Merged bundle lost ${target.node.path}")
-            val remaining = target.original.objects.associateByTo(HashMap()) { it.pathId }
-            var count = 0
-            SerializedFile.readSelected(node.data) { _, id, start, size ->
-                count++
-                val obj = remaining.remove(id)
-                if (obj != null && id !in target.touched && id !in target.restreamed) {
-                    if (!obj.contentEquals(node.data, start, size)) {
-                        throw UnityFormatException("Object $id changed unexpectedly")
-                    }
-                }
-                false // Compare ranges in place, without copying every texture again.
-            }
-            if (remaining.isNotEmpty()) throw UnityFormatException("Merged bundle lost object ${remaining.keys.first()}")
-            if (count != target.writtenCount) throw UnityFormatException("Object count mismatch after merge")
-        }
-        if (reread.nodes.size < base.nodes.size) throw UnityFormatException("Merged bundle lost files")
     }
 
     /** Android Mods carry the actual Material/Sprite as well as the texture.
@@ -578,17 +556,34 @@ object BundleMerger {
         val overrides = HashMap<Long, Override>()
         var changed = false
         private var cut = false
-        var writtenCount = 0
-            private set
 
-        /** Verification needs the original objects and the final count. Drop
-         * edited objects and overrides before compressing the assembled nodes. */
-        fun serialize(): ByteArray {
-            val bytes = sf.write()
-            writtenCount = sf.objects.size
+        fun serialize(verifyOriginal: Boolean = false): List<ByteRegion> {
+            val bytes = sf.segments()
+            if (verifyOriginal) verifyLayout(bytes)
             sf.objects.clear()
             overrides.clear()
             return bytes
+        }
+
+        /** Check the written table and every untouched object before packing.
+         * verifyNodes then checks the decompressed bytes against these exact segments. */
+        private fun verifyLayout(parts: List<ByteRegion>) {
+            val remaining = original.objects.associateByTo(HashMap()) { it.pathId }
+            val header = parts.first().bytes
+            var offset = header.size
+            var count = 0
+            SerializedFile.inspectLayout(header, parts.sumOf { it.size }) { id, start, size ->
+                val current = sf.objects.getOrNull(count++)
+                offset = (offset + 7) and -8
+                if (current == null || current.pathId != id || start != offset || current.dataSize != size)
+                    throw UnityFormatException("Invalid object layout for $id")
+                offset += size
+                val prior = remaining.remove(id)
+                if (prior != null && id !in touched && id !in restreamed && !prior.contentEquals(current))
+                    throw UnityFormatException("Object $id changed unexpectedly")
+            }
+            if (remaining.isNotEmpty()) throw UnityFormatException("Merged bundle lost object ${remaining.keys.first()}")
+            if (count != sf.objects.size) throw UnityFormatException("Object count mismatch after merge")
         }
 
         /** Leaves only [ids] in the file, listed under the containers that make up the parts [keys]. */
@@ -711,7 +706,7 @@ object BundleMerger {
             if (sf.targetPlatform != 13) return
             for (obj in sf.objects) {
                 if (obj.classId != ClassId.TEXTURE_2D || obj.pathId !in touched) continue
-                val v = overrides[obj.pathId]?.value ?: ParsedObject(sf, obj).value
+                val v = overrides[obj.pathId]?.value ?: ParsedObject(sf, obj).metadata
                 if (!v.int("m_TextureFormat").isDesktopBlock()) continue
                 val tex = current(obj.pathId) ?: throw UnityFormatException("Missing BC texture ${obj.pathId}")
                 val data = codec.pixels(tex) ?: throw UnityFormatException("Unsupported BC texture ${tex.name}")
@@ -882,7 +877,8 @@ object BundleMerger {
             val modType = mod.typeOf(obj) ?: throw UnityFormatException("Object ${obj.pathId} has no type")
             val types = target.sf.types
             var converted = false
-            val exact = types.indexOfFirst { it.signature() == modType.signature() }
+            val exact = types.indexOfFirst { it.classId == modType.classId && it.isStripped == modType.isStripped &&
+                it.scriptId.contentEqualsNullable(modType.scriptId) && it.oldTypeHash.contentEqualsNullable(modType.oldTypeHash) }
             val typeIndex: Int
             var targetTree: TypeTree? = modType.typeTree
             if (exact >= 0) {
@@ -962,7 +958,8 @@ object BundleMerger {
             // Embedded textures without a stream need no deferred offset patch.
             // Keep only the serialized form instead of retaining their decoded tree.
             if (streams == null) {
-                if (converted || externalsDiffer) info.data = TypeTreeValues.write(tree, value, target.sf.bigEndian, obj.dataSize)
+                if (converted || externalsDiffer && TypeTreeValues.containsPointer(sourceTree.root))
+                    info.data = TypeTreeValues.write(tree, value, target.sf.bigEndian, obj.dataSize)
                 target.overrides.remove(obj.pathId)
             } else {
                 target.overrides[obj.pathId] = Override(tree, value, streams)

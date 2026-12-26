@@ -3,10 +3,7 @@ package org.qaqrevival.amr.ui.viewer
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Path
@@ -34,14 +31,15 @@ fun SpineStage(
 ) {
     val spine = playback.spine
     val path = remember { Path() }
-    var bounds by remember(spine) { mutableStateOf(spine.entry.view) }
-    LaunchedEffect(spine) {
-        if (bounds == null) bounds = withContext(Dispatchers.Default) { SpineMesh.bounds(spine.data, null, startAnimation(spine)) }
+    LaunchedEffect(playback) {
+        if (playback.bounds == null) playback.bounds = withContext(Dispatchers.Default) {
+            SpineMesh.bounds(spine.data, null, startAnimation(spine))
+        }
     }
 
     Canvas(modifier.clipToBounds()) {
         @Suppress("UNUSED_VARIABLE") val tick = playback.frame
-        val b = bounds ?: return@Canvas
+        val b = playback.bounds ?: return@Canvas
         val bw = (b[2] - b[0]).coerceAtLeast(1f)
         val bh = (b[3] - b[1]).coerceAtLeast(1f)
         val scale = min(size.width / bw, size.height / bh) * fill

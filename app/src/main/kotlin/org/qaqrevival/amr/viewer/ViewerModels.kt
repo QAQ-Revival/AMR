@@ -64,7 +64,9 @@ class ViewerFile(
     val textureOnly: Boolean = false,
     val original: (suspend () -> ByteArray?)? = null,
     /** Local Mods can be unpacked a block at a time under the viewer's decode lock. */
-    val local: (() -> java.io.File)? = null,
+    val local: (() -> org.qaqrevival.amr.unity.bundle.BundleFile)? = null,
+    /** The checksum already recorded by import, refresh or the game's manifest. */
+    val revision: String? = null,
     val read: suspend () -> ByteArray,
 )
 
@@ -83,6 +85,9 @@ interface ViewerMedia {
      * null when its format is not handled. The values are not converted in any way.
      */
     fun decode(texture: TextureData, maxSide: Int): Pixels?
+
+    /** Optional upload for unmasked pages that need neither scaling nor enhancement. */
+    fun atlasPage(texture: TextureData, premultiplied: Boolean): ImageBitmap? = null
 
     fun image(pixels: Pixels): ImageBitmap
 

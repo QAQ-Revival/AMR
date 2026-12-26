@@ -22,6 +22,8 @@ internal class BundleInput private constructor(
     // Three bounded C strings (16, 64, 64), fixed fields and 16-byte alignment.
     fun header() = ByteReader(bytes ?: ByteArray(minOf(256, size)).also { copy(0, it, 0, it.size) })
 
+    fun packedBytes(): ByteArray = checkNotNull(bytes)
+
     fun copy(at: Int, dst: ByteArray, offset: Int, length: Int) {
         if (bytes != null) System.arraycopy(bytes, at, dst, offset, length)
         else {
