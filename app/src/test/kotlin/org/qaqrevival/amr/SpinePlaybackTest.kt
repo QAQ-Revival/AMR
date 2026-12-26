@@ -34,6 +34,21 @@ class SpinePlaybackTest {
     }
 
     @Test
+    fun reopeningSharesFramingButNotAnimationState() {
+        val first = playback()
+        val framing = first.spine.measureBounds()
+        first.tick(0.5f)
+        first.pause()
+        val second = SpinePlayback(first.spine)
+        assertTrue(framing === second.bounds)
+        assertTrue(second.playing)
+        assertEquals(0f, second.time, 0f)
+        second.tick(0.25f)
+        assertEquals(50f, first.animator.skeleton.bones.single().x, 0.001f)
+        assertEquals(25f, second.animator.skeleton.bones.single().x, 0.001f)
+    }
+
+    @Test
     fun defaultStopsOnTheLastPoseAndPlayRestartsIt() {
         assertFalse(AppSettings().repeatAnimations)
         val playback = playback()

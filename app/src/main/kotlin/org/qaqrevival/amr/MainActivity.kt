@@ -82,7 +82,10 @@ class MainActivity : ComponentActivity(), GraphController.Host {
 
     override fun onResume() {
         super.onResume()
-        controller.onResume()
+        // Game discovery and both update checks can contend with the first composition.
+        window.decorView.post {
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) controller.onResume()
+        }
     }
 
     override fun onStop() {

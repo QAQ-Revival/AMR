@@ -33,12 +33,15 @@ internal data class Choices(val chosen: Map<String, String> = emptyMap(), val ke
  * The versions there are, in app-specific external storage, each in the folder [Shelf] gives it:
  * `version.json`, its file and `previews/`. Which of them the game uses is kept in internal storage.
  */
-class ModLibrary(val root: File, private val choicesFile: File) {
+class ModLibrary private constructor(folder: Lazy<File>, private val choicesFile: File) {
+    val root by folder
     private var labels: Context? = null
     private var audit: OperationLog? = null
 
-    constructor(context: Context, log: OperationLog) : this(
-        File(context.getExternalFilesDir(null) ?: context.filesDir, "library"),
+    constructor(root: File, choicesFile: File) : this(lazyOf(root), choicesFile)
+
+    constructor(context: Context, log: OperationLog, storage: () -> File) : this(
+        lazy { File(storage(), "library") },
         File(context.filesDir, "state/parts.json"),
     ) {
         audit = log

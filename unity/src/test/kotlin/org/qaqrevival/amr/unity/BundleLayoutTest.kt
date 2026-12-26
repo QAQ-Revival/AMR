@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.qaqrevival.amr.unity.bundle.BundleFile
 import org.qaqrevival.amr.unity.bundle.BundleNode
+import org.qaqrevival.amr.unity.bundle.StreamRange
 import org.qaqrevival.amr.unity.compress.CompressionType
 import org.qaqrevival.amr.unity.io.ByteReader
 import org.qaqrevival.amr.unity.io.ByteWriter
@@ -15,6 +16,25 @@ import java.nio.ByteBuffer
 import java.io.File
 
 class BundleLayoutTest {
+    @Test fun previewRangesCrossBlocksAndRespectResourceOffsets() {
+        val n = BundleFile.DEFAULT_BLOCK_SIZE
+        val data = kotlin.random.Random(86).nextBytes(3 * n)
+        data.fill(42, n, 2 * n)
+        val nodes = mutableListOf(BundleNode("CAB", 4, ByteArray(83)), BundleNode("b.resS", 0, data))
+        val file = BundleFile(7, "5.x.x", "2021.3.39f1", BundleFile.FLAG_PADDING_AT_START, nodes, 2)
+        val ranges = listOf(StreamRange("b.resS", n - 155L, n + 233L), StreamRange("b.resS", 0, 25))
+        for (type in listOf(CompressionType.NONE, CompressionType.LZ4)) {
+            val archive = file.write(type)
+            val result = BundleFile.readRanges(archive, ranges, 83)
+            for (range in ranges) {
+                assertArrayEquals(data.copyOfRange(range.offset.toInt(), (range.offset + range.size).toInt()), result[range])
+            }
+            org.junit.Assert.assertThrows(UnityFormatException::class.java) {
+                BundleFile.readRanges(archive, listOf(StreamRange("b.resS", data.size - 2L, 3)), 83)
+            }
+        }
+    }
+
     @Test fun slicedWriterAndReadbackPreserveBoundariesAndDetectCorruption() {
         val n = BundleFile.DEFAULT_BLOCK_SIZE
         val bytes = kotlin.random.Random(3).nextBytes(4 * n + 71)

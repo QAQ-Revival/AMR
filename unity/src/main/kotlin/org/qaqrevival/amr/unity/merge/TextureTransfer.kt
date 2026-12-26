@@ -2,6 +2,7 @@ package org.qaqrevival.amr.unity.merge
 
 import org.qaqrevival.amr.unity.ark.LogicalPath
 import org.qaqrevival.amr.unity.assets.*
+import org.qaqrevival.amr.unity.bundle.StreamRange
 import org.qaqrevival.amr.unity.io.UnityFormatException
 import org.qaqrevival.amr.unity.serialized.*
 import org.qaqrevival.amr.unity.spine.SpineAtlas
@@ -80,8 +81,10 @@ class Surface(val w: Int, val h: Int, val data: IntArray, val pma: Boolean) {
     }
 }
 
-internal class Pages(file: SerializedFile, resources: Map<String, ByteArray>) {
-    val contents = BundleContents.read(listOf(file), resources, keepCompanions = true)
+internal class Pages(
+    file: SerializedFile, resources: Map<String, ByteArray>, slices: Map<StreamRange, ByteArray> = emptyMap(),
+) {
+    val contents = BundleContents.read(listOf(file), resources, keepCompanions = true, slices = slices)
     val name = LogicalPath.of(contents.assetBundleName.orEmpty()).lowercase()
     val entries: Map<Long, Page>
     val names = file.objects.filter { it.classId == ClassId.TEXTURE_2D }.associate { it.pathId to ParsedObject(file, it).name }

@@ -32,6 +32,23 @@ class StoredNameTest {
     }
 
     @Test
+    fun onlyTheMatchingRevisionUsesStoredSizeAndIncompleteListsRemainReadable() {
+        val hot = """{"abInfos":[{"name":"chararts/amiya.abcdef.ab","md5":"new","hash":"v","abSize":100},
+            {"name":"s.bin","abSize":2},{"name":"m.idx","abSize":3}],"manifestName":"m.idx","extra":[{"x":1}]}"""
+        val old = """{"abInfos":[{"name":"chararts/amiya.ab","md5":"old","hash":"v","abSize":88}]}"""
+        val index = GameIndex.parse(hot, old)
+        assertEquals(setOf("s.bin", "m.idx"), index.dataFiles.keys)
+        val row = index.resolve("chararts/amiya.ab")!!
+        assertEquals(100L, row.size)
+        assertEquals(88L, row.sameRevisionSize)
+        assertEquals("old", row.storedMd5)
+        val changed = GameIndex.parse(hot, old.replace("\"v\"", "\"older\"")).resolve("chararts/amiya.ab")!!
+        assertEquals(null, changed.sameRevisionSize)
+        val mixed = GameIndex.parse("""{"abInfos":[null,42,{"name":"a.ab","abSize":"unknown"}]}""", "{")
+        assertEquals(0L, mixed.resolve("a.ab")!!.size)
+    }
+
+    @Test
     fun bothListsArePatchedWhateverTheyCallTheBundle() {
         val changes = mapOf("avg/characters/avg_npc_962_1.ab" to ("new" to 99L))
         val (hotPatched, hotCount) = CheckLists.patchText(hot, changes)

@@ -12,7 +12,7 @@ object PartDifferences {
     data class Finding(val name: String, val result: Result, val sizes: String = "")
 
     internal class Side(val file: SerializedFile, contents: BundleContents, key: String?) {
-        val pages = Pages(file, contents.resources)
+        val pages = Pages(file, contents.resources, contents.slices)
         val parts = BundleParts.read(file)
         val selected = if (key == null) pages.names.keys else parts?.objects?.get(key).orEmpty()
         val textures = selected.intersect(pages.names.keys)

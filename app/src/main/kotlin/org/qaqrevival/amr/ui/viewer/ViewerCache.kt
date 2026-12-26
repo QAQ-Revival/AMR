@@ -15,10 +15,10 @@ internal class ViewerCache(
 ) {
     data class Key private constructor(
         val path: String, val size: Long, val changed: Set<Long>, val textureOnly: Boolean,
-        val exclusions: Set<String>?, val revision: String?,
+        val exclusions: Set<String>?, val revision: String?, val output: String?,
     ) {
         constructor(file: ViewerFile, exclusions: Set<String>?, output: String?) :
-            this(file.key, file.size, file.changed, file.textureOnly, exclusions, output ?: file.revision)
+            this(file.key, file.size, file.changed, file.textureOnly, exclusions, file.revision, output)
     }
 
     private val opened = LinkedHashMap<Key, BundleViewer>(8, 0.75f, true)

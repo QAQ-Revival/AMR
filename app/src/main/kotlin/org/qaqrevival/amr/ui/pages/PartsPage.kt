@@ -379,8 +379,13 @@ internal fun PartsPanes(route: Route, parts: PartsModel, type: String?, page: @C
             if (beside) {
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MiuixTheme.colorScheme.dividerLine))
                 Box(Modifier.weight(1f)) {
-                    if (picked != null) key(picked) {
-                        CompositionLocalProvider(LocalPageWidth provides width - list - 1.dp) { PartPage(picked.logical, picked.key, pane = true) }
+                    if (picked != null) {
+                        // Several outfits and model parts can belong to one pack. Keep the
+                        // pack across selections, but start the selected page with fresh UI state.
+                        val cache = rememberPartCache(route)
+                        CompositionLocalProvider(LocalPageWidth provides width - list - 1.dp, LocalViewerCache provides cache) {
+                            key(picked) { PartPage(picked.logical, picked.key, pane = true) }
+                        }
                     }
                 }
             }
@@ -467,6 +472,14 @@ private fun PartHeader(section: PartSection) {
 
 // ---- one part and its versions -------------------------------------------------------------------
 
+@Composable
+private fun rememberPartCache(owner: Any): ViewerCache {
+    val amr = LocalAmr.current
+    val applied by amr.applied.collectAsState()
+    val game by amr.game.collectAsState()
+    return remember(owner, applied.server, game.server, game.versionId) { ViewerCache() }
+}
+
 /**
  * One part of the game and what can stand in it: the game's own and every version of it, each with
  * the full preview, the one in use first. Picking one takes effect at once.
@@ -495,8 +508,7 @@ fun PartPage(logical: String, key: String, title: String? = null, subtitle: Stri
     // The order is the one the page opened with: a pick moves the mark, not the cards under the finger.
     val first = remember(ready, path, key) { slot.active.mapTo(hashSetOf()) { it.id } }
     val settings by amr.settings.collectAsState()
-    val record = applied.bundles[path]
-    val cache = remember(settings.quality, record) { ViewerCache() }
+    val cache = LocalViewerCache.current ?: rememberPartCache(path)
 
     FullscreenHost {
         CompositionLocalProvider(LocalViewerCache provides cache) {

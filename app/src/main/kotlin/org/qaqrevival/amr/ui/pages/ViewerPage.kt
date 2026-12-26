@@ -85,7 +85,6 @@ import org.qaqrevival.amr.ui.operatorName
 import org.qaqrevival.amr.ui.viewer.FileContent
 import org.qaqrevival.amr.ui.viewer.ContentPager
 import org.qaqrevival.amr.ui.viewer.FullscreenHost
-import org.qaqrevival.amr.ui.viewer.hasVisualPreview
 import org.qaqrevival.amr.ui.partLabel
 import org.qaqrevival.amr.ui.viewer.ModdedAction
 import org.qaqrevival.amr.ui.viewer.ModdedSheet
@@ -111,12 +110,15 @@ fun ViewerPage(target: String) {
     val navigator = LocalNavigator.current
     val picked by amr.picked.collectAsState()
     val applied by amr.applied.collectAsState()
+    val game by amr.game.collectAsState()
     // A story is not files of its own: its pictures and portraits are parts of albums it shares.
     val story = target.takeIf { it.startsWith(ViewerTarget.STORY) }?.removePrefix(ViewerTarget.STORY)
     val revision = if (target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE)) applied.server to applied.bundles else null
-    val files by produceState<Result<List<ViewerFile>>?>(null, target, picked, revision) {
-        value = null
-        value = if (story != null) Result.success(emptyList()) else runCatching { amr.viewerFiles(target) }
+    val request = remember(target, picked, revision, game.server, game.versionId) { Any() }
+    val files by key(request) {
+        produceState<Result<List<ViewerFile>>?>(null) {
+            value = if (story != null) Result.success(emptyList()) else runCatching { amr.viewerFiles(target) }
+        }
     }
     val list = files?.getOrNull().orEmpty()
     // The game's files of an operator, or a file picked from the game's folder that is the copy
@@ -159,10 +161,11 @@ fun ViewerPage(target: String) {
     } ?: stringResource(R.string.viewer_picked_title)
     val subtitle = if (story != null || target.startsWith(ViewerTarget.GAME) || target.startsWith(ViewerTarget.BUNDLE)) stringResource(R.string.viewer_game_subtitle) else ""
 
-    // Pictures of one album are read once while the page is open, and again after a switch.
+    // Dynamic outfits and portraits open on demand. Revisit them from the
+    // same bounded cache as albums, scoped to this operator's file list.
     val settings by amr.settings.collectAsState()
-    val cache = remember(applied.bundles, settings.quality) { ViewerCache() }
-    CompositionLocalProvider(LocalViewerCache provides if (story != null) cache else null) {
+    val cache = remember(request, applied.server, applied.bundles, settings.quality) { ViewerCache() }
+    CompositionLocalProvider(LocalViewerCache provides if (story != null || target.startsWith(ViewerTarget.GAME)) cache else null) {
     FullscreenHost {
         PageScaffold(
             title = title,

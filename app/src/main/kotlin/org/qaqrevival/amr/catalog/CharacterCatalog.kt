@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,9 +35,11 @@ class CharacterCatalog(private val context: Context) {
     @Volatile private var byId: Map<String, Operator> = emptyMap()
     @Volatile private var skinOwner: Map<String, Pair<Operator, Skin>> = emptyMap()
 
-    suspend fun load() = withContext(Dispatchers.IO) {
-        bundledResources = context.assets.open("catalog/resources.json").use {
-            AppJson.decodeFromString(ResourceCatalog.serializer(), it.readBytes().decodeToString())
+    suspend fun load(publishFallback: Boolean = true) = withContext(Dispatchers.IO) {
+        val resources = async {
+            context.assets.open("catalog/resources.json").use {
+                AppJson.decodeFromString(ResourceCatalog.serializer(), it.readBytes().decodeToString())
+            }
         }
         val bundled = runCatching {
             context.assets.open("catalog/operators.json").use { AppJson.decodeFromString(CatalogFile.serializer(), it.readBytes().decodeToString()) }
@@ -46,7 +49,9 @@ class CharacterCatalog(private val context: Context) {
         }.getOrNull()
         val best = listOfNotNull(bundled, cached).maxByOrNull { it.generatedAt } ?: CatalogFile()
         fallback = best
-        useFallback()
+        bundledResources = resources.await()
+        // DeviceCatalog.prepare chooses the first operator list before publishing the roster.
+        if (publishFallback) useFallback()
     }
 
     internal fun useFallback() {

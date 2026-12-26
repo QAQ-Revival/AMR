@@ -10,10 +10,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.qaqrevival.amr.unity.spine.SpineMesh
 import org.qaqrevival.amr.viewer.ViewerMedia
 import org.qaqrevival.amr.viewer.drawSpine
-import org.qaqrevival.amr.viewer.startAnimation
 import kotlin.math.min
 
 /**
@@ -33,7 +31,7 @@ fun SpineStage(
     val path = remember { Path() }
     LaunchedEffect(playback) {
         if (playback.bounds == null) playback.bounds = withContext(Dispatchers.Default) {
-            SpineMesh.bounds(spine.data, null, startAnimation(spine))
+            spine.measureBounds()
         }
     }
 

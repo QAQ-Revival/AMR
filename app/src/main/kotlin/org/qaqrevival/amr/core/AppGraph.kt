@@ -43,24 +43,27 @@ class AppGraph(val app: Application) {
     val settings = SettingsRepository(app, scope, log)
     val access = AccessManager(app, settings, log)
     val catalog = CharacterCatalog(app)
-    val library = ModLibrary(app, log)
-    val parts = org.qaqrevival.amr.library.PartCatalog(File(app.cacheDir, "parts"))
-    val backups = BackupStore(app)
+    // Resolve external storage once on the library worker, not three times on the UI thread.
+    private val storage by lazy { app.getExternalFilesDir(null) ?: app.filesDir }
+    val library = ModLibrary(app, log) { storage }
+    val parts by lazy { org.qaqrevival.amr.library.PartCatalog(File(app.cacheDir, "parts")) }
+    val backups by lazy { BackupStore(File(storage, "backups")) }
     val applied = AppliedStore(app)
-    val media = org.qaqrevival.amr.library.AndroidViewerMedia(app)
-    val engine = ApplyEngine(library, backups, applied, log, codecProvider = {
-        val stock = app.assets.open("stock_pc.bin").use { org.qaqrevival.amr.unity.assets.StockTextures(it.readBytes()) }
-        val png by lazy { app.assets.open("stock_png.bin").use { org.qaqrevival.amr.library.PngStock(it.readBytes()) } }
-        org.qaqrevival.amr.unity.merge.TextureCodec(stock, { bundle, key, pixels -> png.matches(bundle, key, pixels) }) { texture ->
-            media.decode(texture, maxOf(texture.width, texture.height))?.argb
-        }
-    }, qualityProvider = settings::readQuality, texts = ContextTexts(app))
-    val upgrade = LibraryUpgrade(
-        library, File(app.filesDir, "state/mods.json"),
-        File(app.getExternalFilesDir(null) ?: app.filesDir, "library-backup"), log, engine::rewriteLayers,
-    )
-    val importer = ModImporter(app, library, catalog, engine, log, media)
-    val partThumbnails = org.qaqrevival.amr.library.PartThumbnails(File(app.cacheDir, "part-thumbnails"), media, scope)
+    val media by lazy { org.qaqrevival.amr.library.AndroidViewerMedia(app) }
+    val engine by lazy {
+        ApplyEngine(library, backups, applied, log, codecProvider = {
+            val stock = app.assets.open("stock_pc.bin").use { org.qaqrevival.amr.unity.assets.StockTextures(it.readBytes()) }
+            val png by lazy { app.assets.open("stock_png.bin").use { org.qaqrevival.amr.library.PngStock(it.readBytes()) } }
+            org.qaqrevival.amr.unity.merge.TextureCodec(stock, { bundle, key, pixels -> png.matches(bundle, key, pixels) }) { texture ->
+                media.decode(texture, maxOf(texture.width, texture.height))?.argb
+            }
+        }, qualityProvider = settings::readQuality, texts = ContextTexts(app))
+    }
+    val upgrade by lazy {
+        LibraryUpgrade(library, File(app.filesDir, "state/mods.json"), File(storage, "library-backup"), log, engine::rewriteLayers)
+    }
+    val importer by lazy { ModImporter(app, library, catalog, engine, log, media) }
+    val partThumbnails by lazy { org.qaqrevival.amr.library.PartThumbnails(File(app.cacheDir, "part-thumbnails"), media, scope) }
     val games = GameRepository(app, settings, access)
     val deviceCatalog = DeviceCatalog(File(app.filesDir, "catalog"), games, catalog, library, log)
     val operations = OperationRunner(app, this, scope)

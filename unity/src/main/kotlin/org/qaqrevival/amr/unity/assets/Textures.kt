@@ -1,5 +1,6 @@
 package org.qaqrevival.amr.unity.assets
 
+import org.qaqrevival.amr.unity.bundle.StreamRange
 import org.qaqrevival.amr.unity.serialized.ByteRegion
 import org.qaqrevival.amr.unity.serialized.SerializedFile
 import org.qaqrevival.amr.unity.serialized.int
@@ -102,7 +103,11 @@ class TextureData internal constructor(
 
 object Textures {
     /** Reads Texture2D [pathId] from [file]; stream data comes from [resources]. */
-    fun extract(file: SerializedFile, pathId: Long, resources: Map<String, ByteArray>): TextureData? {
+    fun extract(file: SerializedFile, pathId: Long, resources: Map<String, ByteArray>): TextureData? =
+        extract(file, pathId, resources, emptyMap())
+
+    internal fun extract(file: SerializedFile, pathId: Long, resources: Map<String, ByteArray>,
+                         slices: Map<StreamRange, ByteArray>): TextureData? {
         val info = file.objects.firstOrNull { it.pathId == pathId && it.classId == ClassId.TEXTURE_2D } ?: return null
         val parsed = ParsedObject(file, info)
         if (parsed.tree == null) return null
@@ -118,9 +123,13 @@ object Textures {
         }
         val data = if (inline != null && inline.size > 0) inline else {
             val ref = StreamRefs.find(parsed.tree.root, value).firstOrNull() ?: return null
-            val source = resources[ref.nodeName] ?: return null
-            if (ref.size <= 0 || ref.offset < 0 || ref.offset > source.size - ref.size) return null
-            ByteRegion(source, ref.offset.toInt(), ref.size.toInt())
+            val source = resources[ref.nodeName]
+            if (source == null) {
+                ByteRegion(slices[StreamRange(ref.nodeName, ref.offset, ref.size)] ?: return null)
+            } else {
+                if (ref.size <= 0 || ref.offset < 0 || ref.offset > source.size - ref.size) return null
+                ByteRegion(source, ref.offset.toInt(), ref.size.toInt())
+            }
         }
         val payload = if (TextureFormat.astcBlock(format) != null) stripAstcHeader(data, width, height) else data
         return TextureData(pathId, value.string("m_Name"), width, height, format, payload)

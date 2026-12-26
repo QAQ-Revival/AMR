@@ -26,7 +26,7 @@ class SpinePlayback(val spine: LoadedSpine, looping: Boolean = false) {
     val animator = SpineAnimator(spine.data)
     val mesh = SpineMesh()
     // The card and full-screen stage share the same camera or sampled pose bounds.
-    internal var bounds by mutableStateOf(spine.entry.view)
+    internal var bounds by mutableStateOf(spine.initialBounds)
 
     var animation by mutableStateOf(startAnimation(spine))
         private set
@@ -119,14 +119,13 @@ class SpinePlayback(val spine: LoadedSpine, looping: Boolean = false) {
 @Composable
 fun rememberSpinePlayback(spine: LoadedSpine, active: Boolean = true): SpinePlayback {
     val settings by LocalAmr.current.settings.collectAsState()
-    val playback = remember(spine) { SpinePlayback(spine, settings.repeatAnimations) }
+    val playback = remember(spine) {
+        // The first draw already needs a mesh, including for an adjacent page during a swipe.
+        SpinePlayback(spine, settings.repeatAnimations).apply { tick(0f) }
+    }
     LaunchedEffect(playback, settings.repeatAnimations) { playback.updateLooping(settings.repeatAnimations) }
     LaunchedEffect(playback, active, playback.needsFrame) {
-        if (!active) {
-            // A neighbouring page can be dragged into view before it becomes current.
-            if (playback.frame == 0L) playback.tick(0f)
-            return@LaunchedEffect
-        }
+        if (!active) return@LaunchedEffect
         var last = 0L
         while (playback.needsFrame) {
             withFrameNanos { now ->

@@ -54,6 +54,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope, pr
         p[Keys.hdParts] = next.disabledParts
     }
     val retentionDays = context.dataStore.data.map(::retention)
+    // Do not enqueue a provisional six-hour job before the saved settings have loaded.
+    val updateSchedule = context.dataStore.data.map { (it[Keys.backgroundCheck] ?: true) to (it[Keys.interval] ?: 6) }
 
     val settings: StateFlow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(

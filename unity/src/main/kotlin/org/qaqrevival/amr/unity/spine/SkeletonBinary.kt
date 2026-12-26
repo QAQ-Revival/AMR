@@ -13,6 +13,7 @@ class SkeletonBinary(private val atlas: SpineAtlas?) {
 
     private lateinit var input: Input
     private val linkedMeshes = ArrayList<LinkedMesh>()
+    private val weights = VertexWeights()
 
     fun read(bytes: ByteArray): SkeletonData {
         input = Input(bytes)
@@ -284,20 +285,7 @@ class SkeletonBinary(private val atlas: SpineAtlas?) {
             attachment.bones = null
             return
         }
-        val weights = ArrayList<Float>(length * 3 * 3)
-        val bones = ArrayList<Int>(length * 3)
-        repeat(vertexCount) {
-            val boneCount = input.varint()
-            bones += boneCount
-            repeat(boneCount) {
-                bones += input.varint()
-                weights += input.float()
-                weights += input.float()
-                weights += input.float()
-            }
-        }
-        attachment.vertices = weights.toFloatArray()
-        attachment.bones = bones.toIntArray()
+        weights.read(attachment, vertexCount, { input.varint() }, { input.float() })
     }
 
     private fun readCurve(timeline: CurveTimeline, frame: Int) {
@@ -425,12 +413,13 @@ class SkeletonBinary(private val atlas: SpineAtlas?) {
                     val setup = attachment?.vertices ?: FloatArray(0)
                     val deformLength = if (weighted) setup.size / 3 * 2 else setup.size
                     val t = if (attachment != null) DeformTimeline(frameCount, slotIndex, attachment) else null
+                    var rest = if (weighted) null else setup
                     for (f in 0 until frameCount) {
                         val time = input.float()
                         var end = input.varint()
                         val deform: FloatArray
                         if (end == 0) {
-                            deform = if (weighted) FloatArray(deformLength) else setup
+                            deform = rest ?: FloatArray(deformLength).also { rest = it }
                         } else {
                             deform = FloatArray(deformLength)
                             val start = input.varint()
@@ -519,7 +508,13 @@ class SkeletonBinary(private val atlas: SpineAtlas?) {
 
         fun short(): Short = ((u8() shl 8) or u8()).toShort()
 
-        fun int(): Int = (u8() shl 24) or (u8() shl 16) or (u8() shl 8) or u8()
+        fun int(): Int {
+            val i = pos
+            if (i > bytes.size - 4) throw IllegalStateException("Unexpected end of skeleton")
+            pos = i + 4
+            return (bytes[i].toInt() shl 24) or ((bytes[i + 1].toInt() and 255) shl 16) or
+                ((bytes[i + 2].toInt() and 255) shl 8) or (bytes[i + 3].toInt() and 255)
+        }
 
         fun float(): Float = Float.fromBits(int())
 

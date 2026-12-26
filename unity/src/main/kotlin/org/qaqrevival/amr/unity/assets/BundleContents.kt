@@ -1,8 +1,11 @@
 package org.qaqrevival.amr.unity.assets
 
 import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.bundle.StreamRange
 import org.qaqrevival.amr.unity.merge.BundleParts
+import org.qaqrevival.amr.unity.serialized.ByteRegion
 import org.qaqrevival.amr.unity.serialized.SerializedFile
+import org.qaqrevival.amr.unity.serialized.TypeTreeValues
 import org.qaqrevival.amr.unity.serialized.UnityString
 import org.qaqrevival.amr.unity.serialized.int
 import org.qaqrevival.amr.unity.serialized.list
@@ -112,9 +115,10 @@ class BundleContents private constructor(
     val faces: List<FaceSet>,
     val texts: List<TextEntry>,
     val effectOnly: Boolean = false,
+    internal val slices: Map<StreamRange, ByteArray> = emptyMap(),
 ) {
     /** Byte payloads kept alive by a viewer. Compressed file length can undercount them by 10x. */
-    val retainedBytes: Long = resources.values.sumOf { it.size.toLong() } +
+    val retainedBytes: Long = resources.values.sumOf { it.size.toLong() } + slices.values.sumOf { it.size.toLong() } +
         files.sumOf { file -> file.retainedBytes }
 
     val isEmpty: Boolean get() = spines.isEmpty() && images.isEmpty() && sounds.isEmpty() && faces.isEmpty() && texts.isEmpty()
@@ -125,7 +129,7 @@ class BundleContents private constructor(
         val edited = BundleContents(files, resources, assetBundleName,
             spines.filter { it.changedBy(ids) }, images.filter { it.texture.changedBy(ids) },
             sounds.filter { it.ref.pathId in ids }, faces.filter { it.changedBy(ids) },
-            texts.filter { it.ref.pathId in ids }, effectOnly)
+            texts.filter { it.ref.pathId in ids }, effectOnly, slices)
         // Some edits (e.g. material parameters) have no standalone preview.
         return if (edited.isEmpty) this else edited
     }
@@ -171,7 +175,7 @@ class BundleContents private constructor(
 
     fun texture(ref: ObjectRef): TextureData? {
         val sf = files.getOrNull(ref.file) ?: return null
-        return runCatching { Textures.extract(sf, ref.pathId, resources) }.getOrNull()
+        return runCatching { Textures.extract(sf, ref.pathId, resources, slices) }.getOrNull()
     }
 
     /** The clip's encoded data: an FSB5 bank for Unity's own clips. */
@@ -248,6 +252,39 @@ class BundleContents private constructor(
             return BundleContents(files, bundle.resourceMap(), null, emptyList(), result.values.toList(), emptyList(), emptyList(), emptyList(), effectOnly = true)
         }
 
+        /** Game and reference previews never rewrite the source. Some packs
+         * contain several MiB of unused texture data between live streams. */
+        fun preview(bytes: ByteArray): BundleContents {
+            // Keep the normal reader's handling of broken type trees, ambiguous
+            // texture references and bundles with clips or other resources.
+            val indexed = try { indexedPreview(bytes) } catch (_: Exception) { null }
+            return indexed ?: read(BundleFile.read(bytes), consume = true)
+        }
+
+        private fun indexedPreview(bytes: ByteArray): BundleContents? {
+            val bundle = BundleFile.read(bytes) { _, flags -> flags and 4 == 0 }
+            if (bundle.nodes.all { it.isSerializedFile }) return read(bundle, consume = true)
+            val files = bundle.serializedNodes.map { SerializedFile.view(it.data) }
+            // Without a directory there is no way to tell which external bytes are unused.
+            if (files.isEmpty()) return null
+            val ranges = linkedSetOf<StreamRange>()
+            for (file in files) for (info in file.objects) {
+                if (info.classId == ClassId.AUDIO_CLIP) return null
+                if (info.classId != ClassId.TEXTURE_2D) continue
+                val obj = ParsedObject(file, info)
+                val tree = obj.tree ?: return null
+                val value = obj.metadata
+                if (((value["image data"] as? ByteRegion)?.size ?: 0) > 0) continue
+                val ref = StreamRefs.find(tree.root, value).singleOrNull() ?: return null
+                ranges += StreamRange(ref.nodeName, ref.offset, ref.size)
+                // The block scatter checks every requested span. Leave large
+                // texture banks to the ordinary whole-node reader.
+                if (ranges.size > 128) return null
+            }
+            val slices = BundleFile.readRanges(bytes, ranges.toList(), bundle.nodes.sumOf { it.data.size.toLong() })
+            return read(files, emptyMap(), slices = slices)
+        }
+
         fun read(bundle: BundleFile, consume: Boolean = false): BundleContents {
             val files = bundle.serializedNodes.mapNotNull { node ->
                 val file = try { SerializedFile.view(node.data) } catch (_: Exception) { null }
@@ -269,7 +306,10 @@ class BundleContents private constructor(
                 all.images.filter { contains(it.texture) }, emptyList(), emptyList(), emptyList())
         }
 
-        internal fun read(files: List<SerializedFile>, resources: Map<String, ByteArray>, keepCompanions: Boolean = false): BundleContents {
+        internal fun read(
+            files: List<SerializedFile>, resources: Map<String, ByteArray>, keepCompanions: Boolean = false,
+            slices: Map<StreamRange, ByteArray> = emptyMap(),
+        ): BundleContents {
             val textures = LinkedHashMap<ObjectRef, Tex>()
             val materials = HashMap<ObjectRef, Mat>()
             val gameObjects = HashMap<ObjectRef, String>()
@@ -305,9 +345,16 @@ class BundleContents private constructor(
                 for (info in sf.objects) {
                     val classId = info.classId
                     if (classId !in INTERESTING) continue
-                    val parsed = ParsedObject(sf, info)
-                    if (parsed.tree == null) continue
-                    val v = runCatching { parsed.metadata }.getOrNull() ?: continue
+                    val tree = sf.typeOf(info)?.typeTree ?: continue
+                    // An album can contain several megabytes of skeletons. Copy only
+                    // the chosen entry later, when textBytes or audioData is requested.
+                    val payload = when (classId) {
+                        ClassId.TEXT_ASSET -> "m_Script"
+                        ClassId.TEXTURE_2D -> "image data"
+                        ClassId.AUDIO_CLIP -> "m_AudioData"
+                        else -> null
+                    }
+                    val v = runCatching { TypeTreeValues.read(tree, info, sf.bigEndian, payload) }.getOrNull() ?: continue
                     val self = ObjectRef(fi, info.pathId)
                     when (classId) {
                         ClassId.TEXTURE_2D -> textures[self] = Tex(self, v.string("m_Name"), v.int("m_Width"), v.int("m_Height"))
@@ -341,6 +388,7 @@ class BundleContents private constructor(
                         }
                         ClassId.TEXT_ASSET -> {
                             val size = when (val s = v["m_Script"]) {
+                                is ByteRegion -> s.size
                                 is UnityString -> s.bytes.size
                                 is ByteArray -> s.size
                                 else -> 0
@@ -612,7 +660,7 @@ class BundleContents private constructor(
             images.sortWith(compareByDescending<ImageEntry> { it.primary }.thenByDescending { it.width.toLong() * it.height })
 
             val texts = textAssets.filter { it.key !in usedTexts }.map { (ref, t) -> TextEntry(t.first, ref, t.second) }
-            val contents = BundleContents(files, resources, abName, spines, images, sounds.sortedBy { it.name }, faces, texts)
+            val contents = BundleContents(files, resources, abName, spines, images, sounds.sortedBy { it.name }, faces, texts, slices = slices)
             return if (spines.any { it.pages.isEmpty() }) contents.withNamedPages(textures.values.map { Triple(it.ref, it.name, it.width to it.height) }, alphaOf) else contents
         }
 
@@ -632,7 +680,7 @@ class BundleContents private constructor(
                 SpineEntry(spine.name, spine.role, spine.skel, spine.atlas, pages, spine.defaultAnimation, spine.view)
             }
             val pageRefs = filled.flatMap { s -> s.pages.flatMap { listOfNotNull(it?.color, it?.alpha) } }.toSet()
-            return BundleContents(files, resources, assetBundleName, filled, images.filter { it.texture.color !in pageRefs }, sounds, faces, texts)
+            return BundleContents(files, resources, assetBundleName, filled, images.filter { it.texture.color !in pageRefs }, sounds, faces, texts, slices = slices)
         }
 
         /**

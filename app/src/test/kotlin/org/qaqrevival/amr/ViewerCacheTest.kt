@@ -60,6 +60,15 @@ class ViewerCacheTest {
         assertNull(cache.get(key))
     }
 
+    @Test fun changingTheSourceOutputOrHdPolicyMustInvalidateAReopenedPack() {
+        val old = ViewerCache.Key(source("v1"), emptySet(), "merged")
+        assertEquals(old, ViewerCache.Key(source("v1"), emptySet(), "merged"))
+        assertNotEquals(old, ViewerCache.Key(source("v2"), emptySet(), "merged"))
+        assertNotEquals(old, ViewerCache.Key(source("v1"), emptySet(), "replaced"))
+        assertNotEquals(old, ViewerCache.Key(source("v1"), null, "merged"))
+        assertNotEquals(old, ViewerCache.Key(source("v1"), setOf("battle:sample"), "merged"))
+    }
+
     @Test fun aPreloadedAnimationOnlyRunsWhenItsWholeBranchIsSelected() {
         val root = PreviewSlot()
         val outer = PreviewLevel(root, 2, null, null).also { root.children = it }

@@ -11,6 +11,8 @@ import org.qaqrevival.amr.unity.serialized.ByteRegion
 import java.io.File
 import java.io.RandomAccessFile
 
+internal data class StreamRange(val path: String, val offset: Long, val size: Long)
+
 /** One file stored inside a UnityFS archive (a SerializedFile, `.resS` or `.resource`). */
 class BundleNode(
     var path: String,
@@ -229,6 +231,14 @@ class BundleFile(
         fun read(file: File, skip: ((path: String, flags: Int) -> Boolean)? = null): BundleFile =
             RandomAccessFile(file, "r").use { read(BundleInput(it), skip) }
 
+        /** Read just the byte ranges referenced by a preview. Each slice is
+         * treated as a node by the same cross-block scatter as a full read. */
+        internal fun readRanges(bytes: ByteArray, ranges: List<StreamRange>, retained: Long): Map<StreamRange, ByteArray> {
+            if (ranges.isEmpty()) return emptyMap()
+            val bundle = read(BundleInput(bytes), null, ranges = ranges, retained = retained)
+            return ranges.indices.associate { ranges[it] to bundle.nodes[it].data }
+        }
+
         /** Re-read the emitted archive, checking serialized nodes against their
          * source ranges without retaining another uncompressed copy. */
         internal fun verifyNodes(bytes: ByteArray, expected: Map<String, List<ByteRegion>>): Int {
@@ -280,7 +290,10 @@ class BundleFile(
             }
         }
 
-        private fun read(input: BundleInput, skip: ((String, Int) -> Boolean)?, checks: Map<String, Check>? = null): BundleFile {
+        private fun read(
+            input: BundleInput, skip: ((String, Int) -> Boolean)?, checks: Map<String, Check>? = null,
+            ranges: List<StreamRange>? = null, retained: Long = 0,
+        ): BundleFile {
             val reader = input.header()
             val signature = reader.cstring(16)
             if (signature != SIGNATURE) throw UnityFormatException("Not a UnityFS bundle ($signature)")
@@ -317,14 +330,23 @@ class BundleFile(
             val nodeCount = infoReader.i32()
             if (nodeCount < 0 || nodeCount > 100_000) throw UnityFormatException("Bad node count $nodeCount")
             data class Entry(val offset: Long, val size: Long, val flags: Int, val path: String)
-            val entries = List(nodeCount) {
+            val directory = List(nodeCount) {
                 Entry(infoReader.i64(), infoReader.i64(), infoReader.i32(), infoReader.cstring())
+            }
+            val entries = if (ranges == null) directory else {
+                val sources = directory.filter { it.flags and 4 == 0 }.associateBy { it.path }
+                ranges.map { range ->
+                    val node = sources[range.path] ?: throw UnityFormatException("Unknown stream")
+                    if (range.offset < 0 || range.size <= 0 || range.size > node.size || range.offset > node.size - range.size)
+                        throw UnityFormatException("Stream outside resource")
+                    node.copy(offset = node.offset + range.offset, size = range.size)
+                }
             }
             if (newFlags && (flags and FLAG_PADDING_AT_START) != 0) position = (position + 15) and -16
 
             val total = uncompressedSizes.sumOf { it.toLong() and 0xFFFFFFFFL }
             if (total > Int.MAX_VALUE - 64) throw UnityFormatException("Bundle data too large ($total)")
-            var requested = 0L
+            var requested = retained
             val sizes = IntArray(entries.size) { i ->
                 val entry = entries[i]
                 if (entry.offset < 0 || entry.size < 0 || entry.offset > total - entry.size) {

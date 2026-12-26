@@ -3,9 +3,34 @@ package org.qaqrevival.amr.viewer
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.StateFlow
+import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.unity.assets.TextureData
 import org.qaqrevival.amr.unity.audio.AudioDecoder
 import org.qaqrevival.amr.unity.spine.SpineBatch
+
+/** The game index already has normalized, lowercase keys. Restrict the relatively
+ * expensive regex matches to possible names, respecting explicit portrait ownership. */
+internal fun operatorPaths(
+    paths: Set<String>, operatorId: String, resourceIds: Set<String>, portraitOwners: Map<String, String>,
+): List<String> {
+    val ids = resourceIds.map { it.lowercase() }
+    val stems = org.qaqrevival.amr.catalog.StoryPortraits.stems(resourceIds)
+    val patterns = gameBundlePatterns(resourceIds)
+    val groups = List(patterns.size) { ArrayList<String>() }
+    for (path in paths) {
+        if (path.startsWith("avg/characters/")) {
+            val owner = portraitOwners[path.substringAfterLast('/').removeSuffix(".ab")]
+            if (owner != null) {
+                if (owner == operatorId) groups[3].add(path)
+                continue
+            }
+            if (stems.none { path.contains(it) }) continue
+        } else if (ids.none { path.contains(it) }) continue
+        val rank = patterns.indexOfFirst { it.matches(path) }
+        if (rank >= 0) groups[rank].add(path)
+    }
+    return groups.flatMap { it.sorted() }
+}
 
 /** Files of all forms of an operator, in the viewer's content order. */
 fun gameBundlePatterns(operatorIds: Set<String>): List<Regex> {
@@ -68,7 +93,9 @@ class ViewerFile(
     /** The checksum already recorded by import, refresh or the game's manifest. */
     val revision: String? = null,
     val read: suspend () -> ByteArray,
-)
+) {
+    val hasVisualPreview = type != ContentTypes.VOICE && type != ContentTypes.SOUND && type != ContentTypes.MUSIC
+}
 
 /** Decoded pixels, ARGB, top row first; [premultiplied] when the colours are already multiplied by alpha. */
 class Pixels(val width: Int, val height: Int, val argb: IntArray, val premultiplied: Boolean = false)

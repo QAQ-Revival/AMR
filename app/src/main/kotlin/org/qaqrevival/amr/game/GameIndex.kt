@@ -1,5 +1,7 @@
 package org.qaqrevival.amr.game
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -34,6 +36,20 @@ data class AbInfo(
 
     val logical: String get() = LogicalPath.of(name)
 }
+
+// Reading a session needs only these columns. Building a JSON tree for every field in both
+// 10,000+ row lists is reserved for the write path, which must preserve unknown fields.
+@Serializable
+private class ResourceList(
+    val versionId: String? = null,
+    val manifestName: String? = null,
+    val abInfos: List<ResourceRow?> = emptyList(),
+)
+
+@Serializable
+private class ResourceRow(
+    val name: String? = null, val md5: String? = null, val abSize: Long? = null, val hash: String? = null,
+)
 
 /** What the game says it has: the resource version and every bundle with its checksum. */
 class GameIndex(
@@ -75,42 +91,52 @@ class GameIndex(
     companion object {
         val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
+        private fun readList(text: String): ResourceList = try {
+            json.decodeFromString(ResourceList.serializer(), text)
+        } catch (_: SerializationException) {
+            // Keep accepting older lists containing non-object rows or unparseable optional sizes.
+            val root = json.parseToJsonElement(text).jsonObject
+            ResourceList(root["versionId"]?.jsonPrimitive?.contentOrNull, root["manifestName"]?.jsonPrimitive?.contentOrNull,
+                root["abInfos"]?.jsonArray.orEmpty().mapNotNull { element ->
+                    val row = element as? JsonObject ?: return@mapNotNull null
+                    ResourceRow(row["name"]?.jsonPrimitive?.contentOrNull, row["md5"]?.jsonPrimitive?.contentOrNull,
+                        row["abSize"]?.jsonPrimitive?.longOrNull, row["hash"]?.jsonPrimitive?.contentOrNull)
+                })
+        }
+
         /**
          * @param persistent text of `persistent_res_list.json`, which tells what downloaded
          *   bundles are called on disk; without it every bundle is taken to be stored under its listed name.
          */
         fun parse(text: String, persistent: String? = null): GameIndex {
-            val root = json.parseToJsonElement(text).jsonObject
-            val version = root["versionId"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val manifest = root["manifestName"]?.jsonPrimitive?.contentOrNull
-            val entries = HashMap<String, AbInfo>()
+            val root = readList(text)
+            val version = root.versionId.orEmpty()
+            val manifest = root.manifestName
+            val entries = HashMap<String, AbInfo>(root.abInfos.size * 4 / 3 + 1)
             val revisions = HashMap<String, String>()
-            root["abInfos"]?.jsonArray?.forEach { element ->
-                val item = element as? JsonObject ?: return@forEach
-                val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            root.abInfos.forEach { item ->
+                val name = item?.name ?: return@forEach
                 if (!name.endsWith(".ab", true) && !name.endsWith(".bin", true) && name != manifest) return@forEach
-                val info = AbInfo(
-                    name,
-                    item["md5"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    item["abSize"]?.jsonPrimitive?.longOrNull ?: 0L,
-                )
+                val info = AbInfo(name, item.md5.orEmpty(), item.abSize ?: 0L)
                 val key = info.logical.lowercase()
                 entries[key] = info
                 if (key.startsWith("skinpack/") || key.startsWith("chararts/")) {
-                    item["hash"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { revisions[key] = it }
+                    item.hash?.takeIf { it.isNotBlank() }?.let { revisions[key] = it }
                 }
             }
             if (persistent != null) {
-                runCatching { json.parseToJsonElement(persistent).jsonObject["abInfos"]?.jsonArray }.getOrNull()?.forEach { element ->
-                    val item = element as? JsonObject ?: return@forEach
-                    val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                runCatching { readList(persistent).abInfos }.getOrNull()?.forEach { item ->
+                    val name = item?.name ?: return@forEach
                     val key = LogicalPath.of(name).lowercase()
                     val listed = entries[key] ?: return@forEach
-                    val sameRevision = revisions[key]?.let { it == item["hash"]?.jsonPrimitive?.contentOrNull } == true
+                    val sameRevision = revisions[key]?.let { it == item.hash } == true
+                    val storedMd5 = item.md5 ?: listed.md5
+                    val sameRevisionSize = if (sameRevision) item.abSize else null
+                    if (name == listed.stored && storedMd5 == listed.storedMd5 && sameRevisionSize == listed.sameRevisionSize) return@forEach
                     entries[key] = listed.copy(
                         stored = name,
-                        storedMd5 = item["md5"]?.jsonPrimitive?.contentOrNull ?: listed.md5,
-                        sameRevisionSize = if (sameRevision) item["abSize"]?.jsonPrimitive?.longOrNull else null,
+                        storedMd5 = storedMd5,
+                        sameRevisionSize = sameRevisionSize,
                     )
                 }
             }

@@ -20,6 +20,7 @@ class SkeletonJson(private val atlas: SpineAtlas?) {
     private class LinkedMesh(val mesh: MeshAttachment, val skin: String?, val slotIndex: Int, val parent: String, val inheritDeform: Boolean)
 
     private val linkedMeshes = ArrayList<LinkedMesh>()
+    private val weights = VertexWeights()
 
     fun read(text: String): SkeletonData {
         linkedMeshes.clear()
@@ -212,7 +213,8 @@ class SkeletonJson(private val atlas: SpineAtlas?) {
                 }
                 val uvs = m.floats("uvs")
                 readVertices(m, mesh, uvs.size)
-                mesh.triangles = m.arr("triangles").map { (it.int ?: 0).toShort() }.toShortArray()
+                val triangles = m.arr("triangles")
+                mesh.triangles = ShortArray(triangles.size) { (triangles[it].int ?: 0).toShort() }
                 mesh.regionUVs = uvs
                 mesh.updateUVs()
                 mesh.hullLength = m.int("hull") * 2
@@ -248,23 +250,8 @@ class SkeletonJson(private val atlas: SpineAtlas?) {
             attachment.bones = null
             return
         }
-        val weights = ArrayList<Float>(verticesLength * 3 * 3)
-        val bones = ArrayList<Int>(verticesLength * 3)
         var i = 0
-        while (i < vertices.size) {
-            val boneCount = vertices[i++].toInt()
-            bones += boneCount
-            val end = i + boneCount * 4
-            while (i < end) {
-                bones += vertices[i].toInt()
-                weights += vertices[i + 1]
-                weights += vertices[i + 2]
-                weights += vertices[i + 3]
-                i += 4
-            }
-        }
-        attachment.vertices = weights.toFloatArray()
-        attachment.bones = bones.toIntArray()
+        weights.read(attachment, verticesLength / 2, { vertices[i++].toInt() }, { vertices[i++] })
     }
 
     private fun readCurve(m: JsonObject, timeline: CurveTimeline, frame: Int) {
@@ -412,12 +399,13 @@ class SkeletonJson(private val atlas: SpineAtlas?) {
                     val deformLength = if (weighted) setup.size / 3 * 2 else setup.size
                     if (deformLength == 0) return@forEach
                     val t = DeformTimeline(frames.size, slot.index, attachment)
+                    var rest = if (weighted) null else setup
                     frames.forEachIndexed { i, f ->
                         val o = f.jsonObj ?: return@forEachIndexed
                         val values = o["vertices"]
                         val deform: FloatArray
                         if (values == null || values is JsonNull) {
-                            deform = if (weighted) FloatArray(deformLength) else setup
+                            deform = rest ?: FloatArray(deformLength).also { rest = it }
                         } else {
                             deform = FloatArray(deformLength)
                             val start = o.int("offset")
@@ -496,6 +484,9 @@ class SkeletonJson(private val atlas: SpineAtlas?) {
         fun JsonObject.float(key: String, default: Float = 0f): Float = (this[key] as? JsonPrimitive)?.floatOrNull ?: default
         fun JsonObject.int(key: String, default: Int = 0): Int = (this[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.floatOrNull?.toInt() } ?: default
         fun JsonObject.bool(key: String, default: Boolean = false): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull ?: default
-        fun JsonObject.floats(key: String): FloatArray = arr(key).map { it.float ?: 0f }.toFloatArray()
+        fun JsonObject.floats(key: String): FloatArray {
+            val values = arr(key)
+            return FloatArray(values.size) { values[it].float ?: 0f }
+        }
     }
 }

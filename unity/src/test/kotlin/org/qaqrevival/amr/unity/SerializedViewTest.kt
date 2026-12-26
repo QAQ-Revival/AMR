@@ -2,8 +2,12 @@ package org.qaqrevival.amr.unity
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.qaqrevival.amr.unity.assets.BundleContents
 import org.qaqrevival.amr.unity.assets.ClassId
+import org.qaqrevival.amr.unity.assets.ObjectRef
 import org.qaqrevival.amr.unity.assets.ParsedObject
+import org.qaqrevival.amr.unity.bundle.BundleFile
+import org.qaqrevival.amr.unity.bundle.BundleNode
 import org.qaqrevival.amr.unity.io.UnityFormatException
 import org.qaqrevival.amr.unity.serialized.*
 
@@ -67,5 +71,58 @@ class SerializedViewTest {
         assertEquals(16, TypeTreeValues.read(tree, obj, false).int("m_Width"))
         bytes[1] = 10
         assertThrows(UnityFormatException::class.java) { TypeTreeValues.read(tree, obj, false, borrowImageData = true) }
+    }
+
+    @Test fun previewIndexBorrowsTheBinaryScriptButNotItsName() {
+        fun field(type: String, name: String, level: Int) =
+            TypeTreeNode(1, level, 0, 0, 0, -1, 0, 0x4000, 0L, type, name)
+        val tree = TypeTree(listOf(field("TextAsset", "Base", 0), field("string", "m_Name", 1),
+            field("string", "m_Script", 1)), ByteArray(0))
+        val script = byteArrayOf(0, -1, 42)
+        val raw = TypeTreeValues.write(tree, mapOf("m_Name" to "unit.skel", "m_Script" to script), false)
+        val source = byteArrayOf(1) + raw
+        val obj = ObjectInfo(2, 0, ClassId.TEXT_ASSET, ByteRegion(source, 1))
+        val metadata = TypeTreeValues.read(tree, obj, false, borrowedField = "m_Script")
+        assertEquals("unit.skel", metadata.string("m_Name"))
+        val region = metadata["m_Script"] as ByteRegion
+        assertSame(source, region.bytes)
+        assertEquals(script.size, region.size)
+        val value = TypeTreeValues.read(tree, obj, false)["m_Script"] as UnityString
+        assertArrayEquals(script, value.bytes)
+    }
+
+    @Test fun previewsKeepSharedTextureRangesOnceButPreserveAudioAndUnknownStreams() {
+        val data = ByteArray(4096) { it.toByte() }
+        val wanted = data.copyOfRange(253, 549)
+        fun preview(audio: Boolean, missing: Boolean = false): BundleContents {
+            val strings = StringBuilder()
+            fun id(s: String) = strings.length.also { strings.append(s).append('\u0000') }
+            fun field(level: Int, type: String, name: String) =
+                TypeTreeNode(1, level, 0, id(type), id(name), -1, 0, 0, 0L, type, name)
+            val stream = if (audio) "m_Resource" else "m_StreamData"
+            val source = if (audio) "m_Source" else "path"
+            val offset = if (audio) "m_Offset" else "offset"
+            val size = if (audio) "m_Size" else "size"
+            val nodes = listOf(field(0, if (audio) "AudioClip" else "Texture2D", "Base"),
+                field(1, if (audio) "StreamedResource" else "StreamingInfo", stream),
+                field(2, "string", source), field(2, "UInt64", offset), field(2, "UInt64", size))
+            val tree = TypeTree(nodes, strings.toString().toByteArray())
+            val type = SerializedType(if (audio) ClassId.AUDIO_CLIP else ClassId.TEXTURE_2D, typeTree = tree)
+            val value = mapOf(stream to mapOf(source to "pack.resS", offset to 253L, size to wanted.size))
+            val bytes = TypeTreeValues.write(tree, value, false)
+            val objects = mutableListOf(ObjectInfo(1, 0, type.classId, bytes), ObjectInfo(2, 0, type.classId, bytes))
+            val file = SerializedFile(22, false, "2021.3", 13, true, mutableListOf(type), 0, objects,
+                mutableListOf(), mutableListOf(), mutableListOf(), "", ByteArray(3), 0L, 16)
+            val bundle = BundleFile(7, "5.x.x", "2021.3.39f1", 0, mutableListOf(BundleNode("CAB", 4, file.write()),
+                BundleNode(if (missing) "other" else "pack.resS", 0, data)), 2)
+            return BundleContents.preview(bundle.write(blockSize = 256))
+        }
+        val images = preview(audio = false)
+        assertEquals(1, images.slices.size)
+        assertTrue(images.resources.isEmpty())
+        for (id in 1L..2L) assertArrayEquals(wanted, images.texture(ObjectRef(0, id))!!.data)
+        val clips = preview(audio = true)
+        assertArrayEquals(wanted, clips.audioData(ObjectRef(0, 1)))
+        assertArrayEquals(data, preview(audio = false, missing = true).resources["other"])
     }
 }

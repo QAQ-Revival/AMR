@@ -62,6 +62,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.R
 import org.qaqrevival.amr.core.formatBytes
+import org.qaqrevival.amr.core.ArtworkQuality
+import org.qaqrevival.amr.engine.AppliedState
 import org.qaqrevival.amr.library.ContentTypes
 import org.qaqrevival.amr.library.LibraryMod
 import org.qaqrevival.amr.ui.AmrDimens
@@ -82,6 +84,7 @@ import org.qaqrevival.amr.unity.assets.SpineRole
 import org.qaqrevival.amr.unity.spine.SkeletonBinary
 import org.qaqrevival.amr.viewer.BundleViewer
 import org.qaqrevival.amr.viewer.LoadedSpine
+import org.qaqrevival.amr.viewer.PartContent
 import org.qaqrevival.amr.viewer.PartStill
 import org.qaqrevival.amr.viewer.animationNames
 import org.qaqrevival.amr.viewer.part
@@ -287,26 +290,39 @@ internal fun FilePreview(target: String, logical: String, mod: LibraryMod?) {
  */
 @Composable
 internal fun PartPreview(target: String, keys: Set<String>, revision: String? = null) {
-    val files by rememberFiles(target, revision)
-    val file = files?.getOrNull()?.singleOrNull()
-    val result = rememberViewerResult(file)
-    val error = files?.exceptionOrNull() ?: result?.exceptionOrNull()
-    when {
-        error != null -> PartNote(stringResource(R.string.viewer_failed), error.message)
-        files == null || file != null && result == null -> PartNote(stringResource(R.string.viewer_loading))
-        else -> {
-            val viewer = result?.getOrNull()
-            val part = remember(viewer, keys) { viewer?.contents?.part(keys) }
-            when {
-                viewer == null || part == null || part.isEmpty ->
-                    PartNote(stringResource(if (file == null && target.startsWith(ViewerTarget.ORIGINAL)) R.string.parts_original_missing else R.string.viewer_nothing))
-                part.images.isNotEmpty() -> ArtworkPanel(viewer, part.images)
-                part.spines.isNotEmpty() -> SpinePanel(viewer, part.spines)
-                else -> StoryPanel(viewer, part.faces)
+    val amr = LocalAmr.current
+    val cache = LocalViewerCache.current
+    val settings by amr.settings.collectAsState()
+    val applied by amr.applied.collectAsState()
+    val quality = settings.quality
+    // Resolve, open and prepare the only visible model in one coroutine. Publishing
+    // each intermediate state used to cost a frame before the next read could start.
+    val result by key(target, revision, keys, quality, applied.server, applied.bundles, cache) {
+        produceState<Result<PartView?>?>(null) {
+            value = runCatching {
+                val file = amr.viewerFiles(target).singleOrNull() ?: return@runCatching null
+                val viewer = ViewerRequest(file, quality, applied, cache).open(amr).getOrThrow()
+                val part = viewer.contents.part(keys)
+                val single = if (part.images.isEmpty()) part.spines.singleOrNull() else null
+                val model = single?.let { viewer.loadSpine(it) }
+                PartView(viewer, part, model)
             }
         }
     }
+    val error = result?.exceptionOrNull()
+    val ready = result?.getOrNull()
+    when {
+        error != null -> PartNote(stringResource(R.string.viewer_failed), error.message)
+        result == null -> PartNote(stringResource(R.string.viewer_loading))
+        ready == null || ready.part.isEmpty ->
+            PartNote(stringResource(if (ready == null && target.startsWith(ViewerTarget.ORIGINAL)) R.string.parts_original_missing else R.string.viewer_nothing))
+        ready.part.images.isNotEmpty() -> ArtworkPanel(ready.viewer, ready.part.images)
+        ready.part.spines.isNotEmpty() -> SpinePanel(ready.viewer, ready.part.spines, ready.model)
+        else -> StoryPanel(ready.viewer, ready.part.faces)
+    }
 }
+
+private class PartView(val viewer: BundleViewer, val part: PartContent, val model: Result<LoadedSpine>?)
 
 /** What stands where a part's preview would be while it is read, or when there is none. */
 @Composable
@@ -433,7 +449,7 @@ internal fun numberedLabels(labels: List<String>): List<String> {
 }
 
 @Composable
-private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
+private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>, prepared: Result<LoadedSpine>? = null) {
     val subjects = remember(entries) { entries.map { it.subject }.distinct().sortedBy { it.endsWith("_sp", true) } }
     val labels = numberedLabels(subjects.map { outfitLabel(it) })
     val edits = viewer.file.appliedObjects
@@ -443,17 +459,20 @@ private fun SpinePanel(viewer: BundleViewer, entries: List<SpineEntry>) {
     PreviewChoices(labels, Modifier.padding(vertical = 8.dp), changed = subjects.marked { it in changed }, showSingle = namedMember) { subject ->
         val roles = remember(entries, subject) { entries.filter { it.subject == subjects[subject] }.sortedBy { it.role.ordinal } }
         PreviewChoices(roles.map { roleLabel(it.role) }, changed = roles.marked { it.changedBy(edits) }) { role ->
-            SpineView(viewer, roles[role])
+            SpineView(viewer, roles[role], prepared)
         }
     }
 }
 
 /** One skeleton playing, with a pause button, a progress bar and its animations to pick from. */
 @Composable
-fun SpineView(viewer: BundleViewer, entry: SpineEntry) {
+fun SpineView(viewer: BundleViewer, entry: SpineEntry, prepared: Result<LoadedSpine>? = null) {
     val amr = LocalAmr.current
     val loaded by key(viewer, entry) {
-        produceState<Result<LoadedSpine>?>(null) { value = viewer.loadSpine(entry) }
+        val kept = remember { prepared ?: viewer.cachedSpine(entry)?.let { Result.success(it) } }
+        produceState(kept) {
+            if (kept == null) value = viewer.loadSpine(entry)
+        }
     }
     val slot = rememberPreviewSlot()
     val fullscreen = LocalFullscreen.current.shown
@@ -556,7 +575,10 @@ private fun SpineProgress(playback: SpinePlayback, duration: Float, active: Bool
 @Composable
 private fun rememberImage(viewer: BundleViewer, entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? {
     val image by key(viewer, entry, maxSide) {
-        produceState<ImageBitmap?>(null) { value = viewer.loadImage(entry, maxSide) }
+        val kept = remember { viewer.cachedImage(entry, maxSide) }
+        produceState(kept) {
+            if (kept == null) value = viewer.loadImage(entry, maxSide)
+        }
     }
     return image
 }
@@ -863,9 +885,6 @@ class PreviewPage(
     val visual: Boolean = true, val modified: Boolean? = null, val content: @Composable () -> Unit,
 )
 
-val ViewerFile.hasVisualPreview: Boolean
-    get() = type !in setOf(ContentTypes.VOICE, ContentTypes.SOUND, ContentTypes.MUSIC)
-
 private val OPERATOR = Regex("char_\\d+_[a-z0-9]+")
 
 /**
@@ -948,9 +967,25 @@ internal val LocalViewerCache = androidx.compose.runtime.compositionLocalOf<View
 
 /** Replacing the target must immediately detach the previous file and its decoded pages. */
 @Composable
-private fun rememberFiles(target: String, revision: String? = null) = key(target, revision) {
+private fun rememberFiles(target: String, revision: String? = null) = key(target, revision, LocalViewerCache.current) {
     val amr = LocalAmr.current
     produceState<Result<List<ViewerFile>>?>(null) { value = runCatching { amr.viewerFiles(target) } }
+}
+
+private class ViewerRequest(
+    private val file: ViewerFile, quality: ArtworkQuality, applied: AppliedState, available: ViewerCache?,
+) {
+    private val cache = available?.takeIf { file.hasVisualPreview }
+    private val record = if (file.key.startsWith("game/")) applied.bundles[file.title.lowercase()] else null
+    private val exclusions = if (quality.permits(file.title) && (record?.enhancedPages ?: 0) == 0) quality.excluded(file.title) else null
+    private val identity = ViewerCache.Key(file, exclusions, record?.outputMd5)
+
+    fun cached() = cache?.get(identity)
+
+    suspend fun open(amr: AmrController): Result<BundleViewer> {
+        suspend fun read() = BundleViewer.open(file, amr.media, exclusions)
+        return cache?.open(identity, ::read) ?: runCatching { read() }
+    }
 }
 
 /** Opens [file] once it is shown; null while it is read. */
@@ -958,22 +993,16 @@ private fun rememberFiles(target: String, revision: String? = null) = key(target
 fun rememberViewerResult(file: ViewerFile?): Result<BundleViewer>? {
     if (file == null) return null
     val amr = LocalAmr.current
-    val cache = LocalViewerCache.current
+    // Keep voice banks out of the cache reserved for revisiting visual pages.
+    val cache = if (file.hasVisualPreview) LocalViewerCache.current else null
     val settings by amr.settings.collectAsState()
     val applied by amr.applied.collectAsState()
-    val quality = settings.quality
     val record = file.takeIf { it.key.startsWith("game/") }?.let { applied.bundles[it.title.lowercase()] }
-    val exclusions = remember(file.title, quality, record?.enhancedPages) {
-        if (quality.permits(file.title) && (record?.enhancedPages ?: 0) == 0) quality.excluded(file.title) else null
-    }
-    val viewer by key(file, exclusions, record) {
-        val identity = remember { ViewerCache.Key(file, exclusions, record?.outputMd5) }
-        val kept = remember { cache?.get(identity) }
+    val viewer by key(file, settings.quality, record, cache) {
+        val request = remember { ViewerRequest(file, settings.quality, applied, cache) }
+        val kept = remember { request.cached() }
         produceState(kept?.let { Result.success(it) }) {
-            if (kept == null) {
-                suspend fun open() = BundleViewer.open(file, amr.media, exclusions)
-                value = cache?.open(identity, ::open) ?: runCatching { open() }
-            }
+            if (kept == null) value = request.open(amr)
         }
     }
     return viewer

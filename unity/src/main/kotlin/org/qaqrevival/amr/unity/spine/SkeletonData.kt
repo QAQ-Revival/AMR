@@ -87,6 +87,33 @@ class EventData(val name: String)
 
 sealed class Attachment(val name: String)
 
+/** Scratch shared by the meshes of one skeleton reader. Bone counts vary
+ * per vertex, so grow as we read instead of boxing every index and weight. */
+internal class VertexWeights {
+    private var bones = IntArray(64)
+    private var weights = FloatArray(192)
+
+    inline fun read(attachment: VertexAttachment, count: Int, int: () -> Int, float: () -> Float) {
+        var bi = 0
+        var wi = 0
+        repeat(count) {
+            val influences = int()
+            if (bi == bones.size) bones = bones.copyOf(bi * 2)
+            bones[bi++] = influences
+            repeat(influences) {
+                if (bi == bones.size) bones = bones.copyOf(bi * 2)
+                if (wi == weights.size) weights = weights.copyOf(wi * 2)
+                bones[bi++] = int()
+                weights[wi++] = float()
+                weights[wi++] = float()
+                weights[wi++] = float()
+            }
+        }
+        attachment.vertices = weights.copyOf(wi)
+        attachment.bones = bones.copyOf(bi)
+    }
+}
+
 sealed class VertexAttachment(name: String) : Attachment(name) {
     /** Per vertex: bone count, then that many bone indices; null when the vertices are not weighted. */
     var bones: IntArray? = null

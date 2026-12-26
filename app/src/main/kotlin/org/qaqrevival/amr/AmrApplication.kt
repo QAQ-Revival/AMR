@@ -1,6 +1,7 @@
 package org.qaqrevival.amr
 
 import android.app.Application
+import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -9,7 +10,6 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.qaqrevival.amr.core.AppGraph
@@ -17,17 +17,19 @@ import org.qaqrevival.amr.core.GraphController
 import org.qaqrevival.amr.work.Notifications
 import org.qaqrevival.amr.work.UpdateCheckWorker
 
-class AmrApplication : Application(), SingletonImageLoader.Factory {
+class AmrApplication : Application(), SingletonImageLoader.Factory, Configuration.Provider {
+    override val workManagerConfiguration: Configuration get() = Configuration.Builder().build()
+
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
         controller = GraphController(graph)
-        Notifications.createChannels(this)
         graph.scope.launch(Dispatchers.IO) {
+            Notifications.createChannels(this@AmrApplication)
             graph.settings.retentionDays.distinctUntilChanged().collect { graph.log.setRetention(it) }
         }
-        graph.scope.launch {
-            graph.catalog.load()
+        graph.scope.launch(Dispatchers.IO) {
+            graph.catalog.load(publishFallback = false)
             graph.deviceCatalog.prepare()
             graph.library.load(ready = !graph.upgrade.needed)
             launch { graph.deviceCatalog.observe() }
@@ -36,11 +38,15 @@ class AmrApplication : Application(), SingletonImageLoader.Factory {
             graph.operations.upgradeLibrary()
             graph.operations.redrawPreviews()
         }
-        graph.scope.launch {
-            graph.settings.settings
-                .map { it.backgroundCheck to it.checkIntervalHours }
-                .distinctUntilChanged()
-                .collect { (enabled, hours) -> UpdateCheckWorker.schedule(this@AmrApplication, enabled, hours) }
+        // Let the activity's first traversal finish before starting the scheduler.
+        // An idle handler also runs when a worker starts the process without an activity.
+        android.os.Looper.myQueue().addIdleHandler {
+            graph.scope.launch(Dispatchers.IO) {
+                graph.settings.updateSchedule
+                    .distinctUntilChanged()
+                    .collect { (enabled, hours) -> UpdateCheckWorker.schedule(this@AmrApplication, enabled, hours) }
+            }
+            false
         }
     }
 

@@ -21,7 +21,11 @@ object Notifications {
     const val ID_RESULT = 2
     const val ID_UPDATE = 3
 
+    private var channelsReady = false
+
+    @Synchronized
     fun createChannels(context: Context) {
+        if (channelsReady) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannels(
             listOf(
@@ -34,6 +38,7 @@ object Notifications {
                 },
             ),
         )
+        channelsReady = true
     }
 
     fun canPost(context: Context): Boolean =
@@ -54,6 +59,7 @@ object Notifications {
      * and a short status chip; older versions get a regular progress notification.
      */
     fun progress(context: Context, progress: OperationProgress): Notification {
+        createChannels(context)
         val text = progress.step.ifEmpty { context.getString(R.string.progress_working) }
         if (Build.VERSION.SDK_INT >= 36) {
             val style = Notification.ProgressStyle()
@@ -95,6 +101,7 @@ object Notifications {
 
     fun result(context: Context, title: String, message: String) {
         if (!canPost(context)) return
+        createChannels(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -108,6 +115,7 @@ object Notifications {
 
     fun gameUpdated(context: Context, version: String, modCount: Int) {
         if (!canPost(context)) return
+        createChannels(context)
         val repair = PendingIntent.getBroadcast(
             context, 7,
             Intent(context, NotificationActionReceiver::class.java).setAction(NotificationActionReceiver.ACTION_REPAIR),

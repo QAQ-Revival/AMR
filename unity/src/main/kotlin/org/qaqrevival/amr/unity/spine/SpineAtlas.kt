@@ -37,6 +37,33 @@ class SpineAtlas(val pages: List<AtlasPage>, val regions: List<AtlasRegion>) {
 
     fun find(name: String): AtlasRegion? = byName[name] ?: byName[name.trim()]
 
+    /** Thousands of property lines can belong to one page. Consume each
+     * comma-separated field once instead of building two lists per line. */
+    private class Fields {
+        private var line = ""
+        private var start = 0
+
+        fun key(raw: String): String? {
+            val colon = raw.indexOf(':')
+            if (colon < 0) return null
+            line = raw
+            start = colon + 1
+            return raw.substring(0, colon).trim().lowercase()
+        }
+
+        fun next(): String {
+            while (start < line.length && line[start].isWhitespace()) start++
+            val end = line.indexOf(',', start).let { if (it < 0) line.length else it }
+            var stop = end
+            while (stop > start && line[stop - 1].isWhitespace()) stop--
+            val value = line.substring(start, stop)
+            start = minOf(end + 1, line.length)
+            return value
+        }
+
+        fun int() = next().toIntOrNull() ?: 0
+    }
+
     companion object {
         fun parse(text: String): SpineAtlas {
             val pages = ArrayList<AtlasPage>()
@@ -44,12 +71,7 @@ class SpineAtlas(val pages: List<AtlasPage>, val regions: List<AtlasRegion>) {
             val lines = text.replace("\r", "").split('\n')
             var i = 0
 
-            fun entry(line: String): Pair<String, List<String>>? {
-                val colon = line.indexOf(':')
-                if (colon < 0) return null
-                return line.substring(0, colon).trim().lowercase() to line.substring(colon + 1).split(',').map { it.trim() }
-            }
-
+            val fields = Fields()
             var page: AtlasPage? = null
             while (i < lines.size) {
                 val line = lines[i]
@@ -65,13 +87,12 @@ class SpineAtlas(val pages: List<AtlasPage>, val regions: List<AtlasRegion>) {
                     var height = 0
                     var pma = false
                     while (i < lines.size) {
-                        val (key, values) = entry(lines[i]) ?: break
-                        when (key) {
+                        when (fields.key(lines[i]) ?: break) {
                             "size" -> {
-                                width = values.getOrNull(0)?.toIntOrNull() ?: 0
-                                height = values.getOrNull(1)?.toIntOrNull() ?: 0
+                                width = fields.int()
+                                height = fields.int()
                             }
-                            "pma" -> pma = values.firstOrNull() == "true"
+                            "pma" -> pma = fields.next() == "true"
                         }
                         i++
                     }
@@ -94,21 +115,19 @@ class SpineAtlas(val pages: List<AtlasPage>, val regions: List<AtlasRegion>) {
                 while (i < lines.size) {
                     val raw = lines[i]
                     if (raw.isBlank()) break
-                    val (key, values) = entry(raw) ?: break
-                    fun int(n: Int) = values.getOrNull(n)?.toIntOrNull() ?: 0
-                    when (key) {
-                        "xy" -> { x = int(0); y = int(1) }
-                        "size" -> { w = int(0); h = int(1) }
-                        "bounds" -> { x = int(0); y = int(1); w = int(2); h = int(3) }
-                        "orig" -> { ow = int(0); oh = int(1) }
-                        "offset" -> { ox = int(0); oy = int(1) }
-                        "offsets" -> { ox = int(0); oy = int(1); ow = int(2); oh = int(3) }
-                        "rotate" -> degrees = when (val v = values.firstOrNull()) {
+                    when (fields.key(raw) ?: break) {
+                        "xy" -> { x = fields.int(); y = fields.int() }
+                        "size" -> { w = fields.int(); h = fields.int() }
+                        "bounds" -> { x = fields.int(); y = fields.int(); w = fields.int(); h = fields.int() }
+                        "orig" -> { ow = fields.int(); oh = fields.int() }
+                        "offset" -> { ox = fields.int(); oy = fields.int() }
+                        "offsets" -> { ox = fields.int(); oy = fields.int(); ow = fields.int(); oh = fields.int() }
+                        "rotate" -> degrees = when (val v = fields.next()) {
                             "true" -> 90
-                            "false", null -> 0
+                            "false" -> 0
                             else -> ((v.toIntOrNull() ?: 0) % 360 + 360) % 360
                         }
-                        "index" -> index = int(0)
+                        "index" -> index = fields.int()
                     }
                     i++
                 }

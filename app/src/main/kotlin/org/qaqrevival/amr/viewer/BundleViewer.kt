@@ -3,7 +3,10 @@ package org.qaqrevival.amr.viewer
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,6 +20,7 @@ import org.qaqrevival.amr.unity.assets.FaceSet
 import org.qaqrevival.amr.unity.assets.ImageEntry
 import org.qaqrevival.amr.unity.assets.SpineEntry
 import org.qaqrevival.amr.unity.assets.SpineRole
+import org.qaqrevival.amr.unity.assets.TextureData
 import org.qaqrevival.amr.unity.assets.TexturePair
 import org.qaqrevival.amr.unity.assets.TextureQuality
 import org.qaqrevival.amr.unity.assets.Textures
@@ -37,6 +41,10 @@ class LoadedSpine(
 ) {
     val widths = IntArray(pages.size) { pages[it]?.width ?: 0 }
     val heights = IntArray(pages.size) { pages[it]?.height ?: 0 }
+    // Reopening a model starts a new animation, but the framing of its initial pose is fixed.
+    private val sampled = lazy { SpineMesh.bounds(data, null, startAnimation(this)) }
+    internal val initialBounds: FloatArray? get() = entry.view ?: if (sampled.isInitialized()) sampled.value else null
+    internal fun measureBounds(): FloatArray = entry.view ?: sampled.value
 }
 
 /** A sound as the list shows it: one clip, or a piece of music made of an intro and a loop. */
@@ -72,24 +80,51 @@ class BundleViewer private constructor(
         items.sortedBy { it.name.lowercase() }
     }
 
+    // Reuse a recent page across a swipe or two cards asking for the same part.
+    // The bundle cache must not pin decoded bitmaps, which can be larger than the whole pack.
+    private val images = HashMap<Pair<ImageEntry, Int>, WeakReference<ImageBitmap>>()
+    private val models = HashMap<SpineEntry, WeakReference<LoadedSpine>>()
+    @Volatile private var reference: WeakReference<BundleContents>? = null
+
+    @Synchronized internal fun cachedImage(entry: ImageEntry, maxSide: Int) = images[entry to maxSide]?.get()
+    @Synchronized internal fun cachedSpine(entry: SpineEntry) = models[entry]?.get()
+
     suspend fun loadImage(entry: ImageEntry, maxSide: Int = 4096): ImageBitmap? = withContext(Dispatchers.Default) {
-        decodeLock.withLock { ViewerDecode.image(contents, entry, maxSide, media, enhance = enhance(entry.texture)) }
+        decodeLock.withLock {
+            cachedImage(entry, maxSide) ?: ViewerDecode.image(contents, entry, maxSide, media, enhance = enhance(entry.texture))
+                ?.also { synchronized(this@BundleViewer) { images[entry to maxSide] = WeakReference(it) } }
+        }
     }
 
     suspend fun loadSpine(entry: SpineEntry): Result<LoadedSpine> = withContext(Dispatchers.Default) {
         decodeLock.withLock {
-            val hd = entry.pages.filterNotNull().all(::enhance)
-            val original = if (hd && AtlasReference.eligible(entry)) originalAtlas() else null
-            runCatching { ViewerDecode.spine(contents, entry, media, enhance = hd, original = original) }
+            cachedSpine(entry)?.let { return@withLock Result.success(it) }
+            val hd = entry.pages.all { it == null || enhance(it) }
+            // Only the 2x path uses a reference. A large, already dense page can
+            // skip fetching and unpacking the original game bundle altogether.
+            val color = if (hd && file.original != null && AtlasReference.eligible(entry))
+                entry.pages.single()?.let { contents.texture(it.color) } else null
+            val needsReference = color != null && TextureQuality.scale(color.width, color.height, ViewerDecode.SPINE_PAGE_SIDE) == 2
+            val original = if (needsReference) originalAtlas() else null
+            currentCoroutineContext().ensureActive()
+            runCatching { ViewerDecode.spine(contents, entry, media, enhance = hd, original = original, firstPage = color) }
+                .onSuccess { model ->
+                    // A temporarily unavailable original can be retried on the next visit.
+                    if ((!needsReference || original != null) && model.pages.none { it == null }) {
+                        synchronized(this@BundleViewer) { models[entry] = WeakReference(model) }
+                    }
+                }
         }
     }
 
     suspend fun originalAtlas(): BundleContents? {
         val read = file.original ?: return null
+        reference?.get()?.let { return it }
         if (contents.spines.none(AtlasReference::eligible)) return null
         return try {
             val bytes = read() ?: return null
-            withContext(Dispatchers.Default) { BundleContents.read(BundleFile.read(bytes), consume = true) }
+            withContext(Dispatchers.Default) { BundleContents.preview(bytes) }
+                .also { reference = WeakReference(it) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: OutOfMemoryError) {
@@ -113,9 +148,13 @@ class BundleViewer private constructor(
 
         suspend fun open(file: ViewerFile, media: ViewerMedia, exclusions: Set<String>? = null): BundleViewer = withContext(Dispatchers.Default) {
             val content = decodeLock.withLock {
-                val bundle = file.local?.let { source -> withContext(Dispatchers.IO) { source() } }
-                    ?: BundleFile.read(file.read())
-                if (file.textureOnly) BundleContents.readTexturePatch(bundle, file.changed) else BundleContents.read(bundle, consume = true)
+                val local = file.local?.let { source -> withContext(Dispatchers.IO) { source() } }
+                when {
+                    file.textureOnly -> BundleContents.readTexturePatch(local ?: BundleFile.read(file.read()), file.changed)
+                    local != null -> BundleContents.read(local, consume = true)
+                    !file.hasVisualPreview -> BundleContents.read(BundleFile.read(file.read()), consume = true)
+                    else -> BundleContents.preview(file.read())
+                }
             }
             val linked = if (file.effects != null && content.isEmpty) file.effects.invoke(content.effectTargets()) else null
             val contents = when {
@@ -131,13 +170,14 @@ class BundleViewer private constructor(
 /** Decoding shared by the viewer and the pictures saved at import; blocking, call it off the main thread. */
 object ViewerDecode {
     /** Atlas pages are drawn from, so they keep their full size up to this. */
-    private const val SPINE_PAGE_SIDE = 4096
+    internal const val SPINE_PAGE_SIDE = 4096
 
     fun image(contents: BundleContents, entry: ImageEntry, maxSide: Int, media: ViewerMedia, enhance: Boolean = false): ImageBitmap? =
         pixels(contents, entry.texture, maxSide, entry.crop, media, enhance)?.let(media::image)
 
     fun spine(contents: BundleContents, entry: SpineEntry, media: ViewerMedia, enhance: Boolean = false,
-              singlePage: ImageBitmap? = null, original: BundleContents? = null, pageSide: Int = SPINE_PAGE_SIDE): LoadedSpine {
+              singlePage: ImageBitmap? = null, original: BundleContents? = null, pageSide: Int = SPINE_PAGE_SIDE,
+              firstPage: TextureData? = null): LoadedSpine {
         val atlasText = contents.textBytes(entry.atlas)?.toString(Charsets.UTF_8) ?: error("No atlas")
         val atlas = SpineAtlas.parse(atlasText)
         val skel = contents.textBytes(entry.skel) ?: error("No skeleton")
@@ -149,14 +189,12 @@ object ViewerDecode {
             listOf(singlePage)
         } else atlas.pages.indices.map { i ->
             val pair = entry.pages.getOrNull(i) ?: return@map null
-            if (pair.alpha == null && pageSide > 2048) {
-                val texture = contents.texture(pair.color)
-                // Above 2048 the quality pass always keeps the original.
-                if (texture != null && maxOf(texture.width, texture.height) in 2049..pageSide) {
-                    media.atlasPage(texture, pair.premultiplied)?.let { return@map it }
-                }
+            val texture = firstPage?.takeIf { i == 0 } ?: contents.texture(pair.color) ?: return@map null
+            // Above 2048 the quality pass always keeps the original.
+            if (pair.alpha == null && maxOf(texture.width, texture.height) in 2049..pageSide) {
+                media.atlasPage(texture, pair.premultiplied)?.let { return@map it }
             }
-            pixels(contents, pair, pageSide, null, media, enhance, atlas, i, entry, original)?.let(media::image)
+            pixels(contents, pair, pageSide, null, media, enhance, atlas, i, entry, original, texture)?.let(media::image)
         }
         return LoadedSpine(entry, data, pages)
     }
@@ -164,7 +202,7 @@ object ViewerDecode {
     fun pixels(
         contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia,
         enhance: Boolean = false, atlas: SpineAtlas? = null, page: Int = 0,
-        spine: SpineEntry? = null, original: BundleContents? = null,
+        spine: SpineEntry? = null, original: BundleContents? = null, texture: TextureData? = null,
     ): Pixels? {
         val heap = Runtime.getRuntime()
         val room = heap.maxMemory() - heap.totalMemory() + heap.freeMemory()
@@ -174,7 +212,7 @@ object ViewerDecode {
             else -> Int.MAX_VALUE
         }
         fun decode(limit: Int): Pixels? = try {
-            decodePixels(contents, pair, maxSide, crop, media, enhance, atlas, page, spine, original, limit)
+            decodePixels(contents, pair, maxSide, crop, media, enhance, atlas, page, spine, original, limit, texture)
         } catch (_: OutOfMemoryError) {
             null // Unwind the full-resolution attempt before retrying at a smaller size.
         }
@@ -185,9 +223,9 @@ object ViewerDecode {
 
     private fun decodePixels(
         contents: BundleContents, pair: TexturePair, maxSide: Int, crop: IntArray?, media: ViewerMedia,
-        enhance: Boolean, atlas: SpineAtlas?, page: Int, spine: SpineEntry?, original: BundleContents?, limit: Int,
+        enhance: Boolean, atlas: SpineAtlas?, page: Int, spine: SpineEntry?, original: BundleContents?, limit: Int, texture: TextureData?,
     ): Pixels? {
-        val color = contents.texture(pair.color) ?: return null
+        val color = texture ?: contents.texture(pair.color) ?: return null
         val side = minOf(limit, if (crop != null) maxOf(color.width, color.height) else maxSide)
         val pixels = media.decode(color, side) ?: return null
         val argb = pixels.argb

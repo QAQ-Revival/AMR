@@ -25,19 +25,23 @@ class UnityString(val bytes: ByteArray) {
  */
 object TypeTreeValues {
     fun read(tree: TypeTree, data: ByteArray, bigEndian: Boolean): MutableMap<String, Any?> =
-        read(tree, ByteReader(data, bigEndian = bigEndian), false)
+        read(tree, ByteReader(data, bigEndian = bigEndian), null)
 
     /** Read directly from the serialized node. An inline texture can remain
      * a [ByteRegion] when only its metadata is needed or modified. */
-    internal fun read(tree: TypeTree, obj: ObjectInfo, bigEndian: Boolean, borrowImageData: Boolean = false): MutableMap<String, Any?> {
+    internal fun read(tree: TypeTree, obj: ObjectInfo, bigEndian: Boolean, borrowImageData: Boolean = false): MutableMap<String, Any?> =
+        read(tree, obj, bigEndian, if (borrowImageData) "image data" else null)
+
+    /** For a read-only index, leave a large byte or string field in its original object. */
+    internal fun read(tree: TypeTree, obj: ObjectInfo, bigEndian: Boolean, borrowedField: String?): MutableMap<String, Any?> {
         val data = obj.payload
-        return read(tree, ByteReader(data.bytes, data.offset, data.offset + data.size, bigEndian), borrowImageData)
+        return read(tree, ByteReader(data.bytes, data.offset, data.offset + data.size, bigEndian), borrowedField)
     }
 
-    private fun read(tree: TypeTree, reader: ByteReader, borrowImageData: Boolean): MutableMap<String, Any?> {
+    private fun read(tree: TypeTree, reader: ByteReader, borrowedField: String?): MutableMap<String, Any?> {
         val origin = reader.position
         @Suppress("UNCHECKED_CAST")
-        val value = readNode(tree.root, reader, origin, borrowImageData) as? MutableMap<String, Any?>
+        val value = readNode(tree.root, reader, origin, borrowedField) as? MutableMap<String, Any?>
             ?: throw UnityFormatException("Root is not a class")
         if (reader.position != reader.limit) {
             throw UnityFormatException("Type tree consumed ${reader.position - origin} of ${reader.limit - origin} bytes")
@@ -54,11 +58,11 @@ object TypeTreeValues {
     private fun isArrayContainer(node: TypeTreeNode): Boolean =
         node.children.isNotEmpty() && (node.children[0].isArray || node.children[0].type == "Array")
 
-    private fun readNode(node: TypeTreeNode, reader: ByteReader, origin: Int, borrowImageData: Boolean): Any? {
+    private fun readNode(node: TypeTreeNode, reader: ByteReader, origin: Int, borrowedField: String?): Any? {
         var align = node.alignsAfter
         fun bytes(length: Int): Any {
             if (length < 0 || length > reader.remaining) throw UnityFormatException("Bad data length $length")
-            if (!borrowImageData || node.name != "image data") return reader.bytes(length)
+            if (node.name != borrowedField) return reader.bytes(length)
             val data = ByteRegion(reader.buffer, reader.position, length)
             reader.skip(length)
             return data
@@ -78,7 +82,7 @@ object TypeTreeValues {
                 val length = reader.i32()
                 if (length < 0 || length > reader.remaining) throw UnityFormatException("Bad string length $length")
                 if (node.children.isNotEmpty() && node.children[0].alignsAfter) align = true
-                UnityString(reader.bytes(length))
+                if (node.name == borrowedField) bytes(length) else UnityString(reader.bytes(length))
             }
             "TypelessData" -> bytes(reader.i32())
             else -> if (isArrayContainer(node) || node.isArray) {
@@ -91,12 +95,12 @@ object TypeTreeValues {
                     bytes(count)
                 } else {
                     val list = ArrayList<Any?>(minOf(count, 4096))
-                    repeat(count) { list += readNode(element, reader, origin, borrowImageData) }
+                    repeat(count) { list += readNode(element, reader, origin, borrowedField) }
                     list
                 }
             } else {
                 val map = LinkedHashMap<String, Any?>(node.children.size * 2)
-                for (child in node.children) map[child.name] = readNode(child, reader, origin, borrowImageData)
+                for (child in node.children) map[child.name] = readNode(child, reader, origin, borrowedField)
                 map
             }
         }

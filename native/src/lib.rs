@@ -103,6 +103,32 @@ pub unsafe extern "system" fn Java_org_qaqrevival_amr_unity_NativeKernels_decode
         return 0;
     }
     let target = j.GetArrayLength.unwrap()(env, dest) as usize;
+    // File readers reuse a block-sized input buffer. For these small blocks
+    // borrow both arrays only for the allocation-free decode. Never pin a
+    // whole bundle or hold up the collector during a large-block decode.
+    const BLOCK: usize = 256 * 1024;
+    if target <= BLOCK && n as usize <= BLOCK && j.IsSameObject.unwrap()(env, src, dest) == 0 {
+        let get = j.GetPrimitiveArrayCritical.unwrap();
+        let release = j.ReleasePrimitiveArrayCritical.unwrap();
+        let input = get(env, src, null_mut());
+        if input.is_null() {
+            return 0;
+        }
+        let output = get(env, dest, null_mut());
+        if output.is_null() {
+            release(env, src, input, JNI_ABORT);
+            return 0;
+        }
+        let ok = decode(
+            slice::from_raw_parts(input.cast::<u8>().add(offset as usize), size as usize),
+            slice::from_raw_parts_mut(output.cast(), target),
+            ak != 0,
+        )
+        .is_some();
+        release(env, dest, output, if ok { 0 } else { JNI_ABORT });
+        release(env, src, input, JNI_ABORT);
+        return ok as jboolean;
+    }
     // A single block can sit inside a very large bundle. Copy just the block,
     // never request the entire input array from the VM.
     let mut input = vec![0u8; size as usize];

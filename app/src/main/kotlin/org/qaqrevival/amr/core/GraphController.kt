@@ -327,24 +327,22 @@ class GraphController(private val graph: AppGraph) : AmrController {
     private suspend fun gameFiles(operatorId: String): List<ViewerFile> {
         val session = graph.games.session()
         return gameInfos(session, operatorId).map { (logical, info) ->
-            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size, gameEdits(session, info)) {
+            ViewerFile("game/$logical", logical, ContentTypes.classify(logical), info.size, gameEdits(session, info),
+                revision = info.md5) {
                 withContext(Dispatchers.IO) { session.originals.read(info) ?: throw IOException(logical) }
             }
         }
     }
 
     private suspend fun gameInfos(session: org.qaqrevival.amr.engine.GameSession, operatorId: String): List<Pair<String, org.qaqrevival.amr.game.AbInfo>> {
-        // `charpack/` holds only the battle prefab; its models are in `chararts/` and `skinpack/`.
-        val patterns = org.qaqrevival.amr.viewer.gameBundlePatterns(graph.catalog.operator(operatorId)?.resourceIds ?: setOf(operatorId))
+        val ids = graph.catalog.operator(operatorId)?.resourceIds ?: setOf(operatorId)
         val portraits = graph.catalog.resources.portraitOwners
         return withContext(Dispatchers.IO) {
-            session.index.all.mapNotNull { info ->
-                val logical = info.logical.lowercase()
-                val portrait = if (logical.startsWith("avg/characters/")) portraits[logical.substringAfterLast('/').removeSuffix(".ab")] else null
-                val rank = if (portrait == null) patterns.indexOfFirst { it.matches(logical) } else if (portrait == operatorId) 3 else -1
-                // Listed is not the same as present: a voice language never downloaded is missing.
-                if (rank < 0 || !session.originals.has(info)) null else Triple(rank, logical, info)
-            }.sortedWith(compareBy({ it.first }, { it.second })).map { it.second to it.third }
+            val paths = org.qaqrevival.amr.viewer.operatorPaths(session.index.logicalPaths, operatorId, ids, portraits)
+            paths.mapNotNull { logical ->
+                // Downloaded voice languages can change without a new game manifest.
+                session.index.resolve(logical)?.takeIf { session.originals.has(it) }?.let { logical to it }
+            }
         }
     }
 
