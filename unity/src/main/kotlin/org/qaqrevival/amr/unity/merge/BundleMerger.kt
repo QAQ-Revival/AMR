@@ -69,6 +69,8 @@ class MergeResult(
     /** Layers that still own at least one output object after all overrides. */
     val activeLayers: Set<String> = emptySet(),
     val enhancedPages: Int = 0,
+    /** Counts final edited objects once per file, including HD and excluding stream relocation. */
+    val changedTypes: Map<String, Int> = emptyMap(),
 ) {
     val changed: Boolean get() = bytes != null
 }
@@ -240,8 +242,12 @@ object BundleMerger {
         val changedTargets = targets.values.filter { it.changed }
         if (changedTargets.isEmpty()) return MergeResult(null, reports, conflicts)
 
+        // Serialization releases the object table, so collect the small summary before writing.
+        val types = changedTargets.asSequence().flatMap { target ->
+            target.sf.objects.asSequence().filter { it.pathId in target.touched }
+        }.groupingBy { ClassId.name(it.classId) }.eachCount()
         val bytes = write(base, changedTargets, compression)
-        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet(), enhanced)
+        return MergeResult(bytes, reports, conflicts, owners.values.mapNotNull { it.lastOrNull() }.toSet(), enhanced, types)
     }
 
     /** Build a local, previewable MOD. Never open a writable game handle during import. */

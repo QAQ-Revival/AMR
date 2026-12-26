@@ -13,6 +13,17 @@ import java.io.StringWriter
 class JournalTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun heapSampleAndBuildAreExportedEvenWhenAnOperationFails() = kotlinx.coroutines.runBlocking {
+        val log = OperationLog(temp.newFile())
+        val error = runCatching { log.measure("apply") { error("fixture") } }.exceptionOrNull()
+        assertEquals("fixture", error?.message)
+        val output = StringWriter()
+        log.export(LogFilter(), output)
+        assertTrue(output.toString().contains("AMR ${BuildConfig.VERSION_NAME}"))
+        assertTrue(output.toString().contains("Java heap limit="))
+        assertTrue(output.toString().contains("sampledPeak="))
+    }
+
     @Test fun successfulModeIsLazyAndManualChoiceNeverFallsThrough() {
         val never = { error("unneeded probe") }
         assertEquals(SHIZUKU, accessOrder(null, SHIZUKU, never, never).first())

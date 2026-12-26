@@ -97,9 +97,8 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
     private suspend fun <T> alone(title: String, detailed: Boolean, block: suspend (Progress) -> T): T = mutex.withLock {
         _progress.value = OperationProgress(title, detailed = detailed)
         startService()
-        graph.log.info(title, "Start")
         try {
-            block(OperationReporter(title, detailed) { _progress.value = it })
+            graph.log.measure(title) { block(OperationReporter(title, detailed) { _progress.value = it }) }
         } finally {
             _progress.value = null
         }
@@ -250,7 +249,7 @@ class OperationRunner(private val context: Context, private val graph: AppGraph,
             val title = t(R.string.op_repair)
             _progress.value = OperationProgress(title)
             try {
-                repairNow(OperationReporter(title, foreground = progress) { _progress.value = it })
+                graph.log.measure(title) { repairNow(OperationReporter(title, foreground = progress) { _progress.value = it }) }
             } finally {
                 _progress.value = null
             }

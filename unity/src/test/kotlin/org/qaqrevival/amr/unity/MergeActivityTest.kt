@@ -34,8 +34,10 @@ class MergeActivityTest {
         }
         val full = BundleMerger.merge(base, listOf(layer("old", ids.take(1)), layer("new", ids.take(1))))
         assertEquals(setOf("new"), full.activeLayers)
+        assertEquals(mapOf("Texture2D" to 1), full.changedTypes)
         assertEquals(listOf("old", "new"), full.conflicts.single().layers)
         val partial = BundleMerger.merge(base, listOf(layer("old", ids), layer("new", ids.take(1))))
         assertEquals(setOf("old", "new"), partial.activeLayers)
+        assertEquals(mapOf("Texture2D" to 2), partial.changedTypes)
     }
 }

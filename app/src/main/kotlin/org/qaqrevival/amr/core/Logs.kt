@@ -1,7 +1,12 @@
 package org.qaqrevival.amr.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.qaqrevival.amr.BuildConfig
 import java.io.File
 import java.io.RandomAccessFile
 import java.io.Writer
@@ -18,6 +23,33 @@ class OperationLog(
     val changes = revision.asStateFlow()
     private var retention: Int? = null
     private var nextCheck = Long.MAX_VALUE
+
+    /** Sample only during file operations, including suspensions on other dispatchers. */
+    internal suspend fun <T> measure(title: String, block: suspend () -> T): T {
+        val runtime = Runtime.getRuntime()
+        fun used() = runtime.totalMemory() - runtime.freeMemory()
+        var peak = used()
+        val build = "AMR ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}, ${BuildConfig.SOURCE_COMMIT})"
+        info("$title\n$build · Java heap limit=${runtime.maxMemory()} bytes", "Start")
+        try {
+            return coroutineScope {
+                val sampler = launch(Dispatchers.Default) {
+                    while (true) {
+                        delay(50)
+                        peak = maxOf(peak, used())
+                    }
+                }
+                try {
+                    block()
+                } finally {
+                    sampler.cancel()
+                }
+            }
+        } finally {
+            // coroutineScope has joined the sampler, including on failure.
+            info("$title · $build\nJava heap sampledPeak=${maxOf(peak, used())} bytes (50 ms)", "Operation")
+        }
+    }
 
     fun archive(event: String, path: String, password: String? = null) {
         val detail = if (password == null) path else "$path\n${label("Password")} · $password"

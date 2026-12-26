@@ -189,11 +189,13 @@ class ApplyEngine(
                 val display = record?.logical ?: layers.firstOrNull()?.file?.logical ?: key
                 progress.update(display, i, keys.size)
                 val info = session.index.resolve(key)
+                var originalSize: Int? = null
                 fun context() = buildString {
                     append(session.server.packageName).append(" · ").append(session.index.versionId)
                     if (info != null) append("\n").append(session.paths.bundle(info.stored))
                     for (layer in layers) append("\n").append(library.describe(layer.info))
                     if (layers.isEmpty() && record != null) append("\n").append(record.layers.joinToString())
+                    originalSize?.let { append("\noriginalBytes=$it · modBytes=${layers.sumOf { layer -> layer.file.size }}") }
                 }
                 if (info == null) {
                     if (layers.isNotEmpty() || enhance) {
@@ -244,6 +246,7 @@ class ApplyEngine(
                         log.warn("${skipped.last()}\n${context()}", "Apply")
                         continue
                     }
+                    originalSize = original.bytes.size
                     // A newly imported copy of an unchanged game file must not become
                     // a request to enhance the original merely because HD is on by default.
                     if ((!enhance || key !in quality && key !in managed) && layers.none { it.info.cut } &&
@@ -304,7 +307,9 @@ class ApplyEngine(
                     if (built.enhanced > 0) managed += key
                     listChanges[info.logical.lowercase()] = outMd5 to built.bytes.size.toLong()
                     written += display
-                    log.info("${texts.get(R.string.logs_written)} · $display\n${context()}\n${built.bytes.size} bytes · $outMd5", "Apply")
+                    log.info("${texts.get(R.string.logs_written)} · $display\n${context()}" +
+                        "\nobjects=${built.types} · hdRequested=$enhance · enhancedPages=${built.enhanced}" +
+                        "\n${built.bytes.size} bytes · $outMd5", "Apply")
                     if (built.warnings.isNotEmpty()) log.warn("$display\n${context()}\n${built.warnings.joinToString("\n")}", "Apply")
                     learnDeltas(layers, built.deltas, session.index.versionId)
                 } catch (e: Throwable) {
@@ -596,7 +601,10 @@ class ApplyEngine(
         runCatching { session.fs.stat(path) }.getOrNull()?.let { returned[key] = it.modified }
     }
 
-    private class Built(val bytes: ByteArray?, val warnings: List<String> = emptyList(), val deltas: Map<String, Set<Long>> = emptyMap(), val enhanced: Int = 0)
+    private class Built(
+        val bytes: ByteArray?, val warnings: List<String> = emptyList(), val deltas: Map<String, Set<Long>> = emptyMap(),
+        val enhanced: Int = 0, val types: Map<String, Int> = emptyMap(),
+    )
 
     private inline fun readForApply(modName: String? = null, read: () -> BundleFile): BundleFile {
         return try {
@@ -622,7 +630,7 @@ class ApplyEngine(
             // Such a file has no parts, so one version of it is in use at most.
             if (files.isEmpty()) throw IOException(texts.get(R.string.quality_unavailable))
             val bytes = files.single().second.readBytes()
-            return Built(bytes.takeUnless { it.contentEquals(original) })
+            return Built(bytes.takeUnless { it.contentEquals(original) }, types = mapOf("RawFile" to 1))
         }
         val base = readForApply { BundleFile.read(original) }
         // Each version's file is parsed and let go of at once, and the merge empties the parsed bundles as
@@ -649,7 +657,7 @@ class ApplyEngine(
         val warnings = result.layers.flatMap { report -> report.warnings.map { "${names[report.id]}: $it" } } +
             // Two parts only meet in an object that is the same in both or that a tie was not known for.
             result.conflicts.map { "shared object ${it.pathId} ${it.name}: ${it.layers.mapNotNull(names::get).joinToString(" / ")}" }
-        return Built(result.bytes, warnings, result.layers.associate { it.id to it.completeDelta }, result.enhancedPages)
+        return Built(result.bytes, warnings, result.layers.associate { it.id to it.completeDelta }, result.enhancedPages, result.changedTypes)
     }
 
     private fun isUnityFs(file: java.io.File): Boolean {

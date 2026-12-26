@@ -565,6 +565,9 @@ class EngineFlowTest {
         fun session() = GameSession(GameServer.OFFICIAL, null, fs, GameIndex.parse(File(paths.hotUpdateList).readText()), paths)
         val initial = engine.sync(session(), library.chosen())
         assertTrue(initial.ok)
+        val details = File(tmp, "log").readText()
+        assertTrue("originalBytes=2 · modBytes=1" in details)
+        assertTrue("objects={RawFile=1}" in details && "enhancedPages=0" in details)
         assertEquals(listOf(library.get("a2")!!.layerKey), engine.appliedState(GameServer.OFFICIAL).bundles.getValue("a.ab").layers)
         val bRecord = engine.appliedState(GameServer.OFFICIAL).bundles.getValue("b.ab")
         // Removing just one layer leaves every still-selected version present.
