@@ -21,13 +21,34 @@ async function paginate(request, route, field) {
     if (entries.length < 100) return result;
   }
 }
-async function cleanupHistory({ repository, currentRunId, cleanupReleases = true, request, log = console.log }) {
+async function latestPublicTag(repository, fetchPage) {
+  const releases = `https://github.com/${repository}/releases`;
+  const response = await fetchPage(releases + '/latest', {
+    method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(15000)
+  });
+  const location = response.headers.get('location');
+  if (![301, 302, 303, 307, 308].includes(response.status) || !location) {
+    throw Error(`Cannot read the public release page (HTTP ${response.status})`);
+  }
+  const link = new URL(location, releases + '/latest').href;
+  const tag = link.slice((releases + '/tag/').length);
+  if (link !== releases + '/tag/' + tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw Error('Unexpected public release URL');
+  return tag;
+}
+async function cleanupHistory({ repository, currentRunId, cleanupReleases = true, request, fetchPage = fetch, log = console.log }) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || '')) throw Error('Invalid GitHub repository');
   const base = `/repos/${repository}`;
   // Collect all pages before deleting: removing a page while paging skips runs.
-  const [releases, runs] = await Promise.all([
-    paginate(request, base + '/releases'), paginate(request, base + '/actions/runs', 'workflow_runs')
-  ]);
+  let releases;
+  try {
+    releases = await paginate(request, base + '/releases');
+  } catch (error) {
+    // The page can identify the latest stable tag, but cannot authorize a deletion plan.
+    const release = await latestPublicTag(repository, fetchPage);
+    log(`::warning::${error.message}. Latest public release: ${release}. Skipping history cleanup.`);
+    return { release, run: null, releasesDeleted: 0, runsDeleted: 0, skipped: true };
+  }
+  const runs = await paginate(request, base + '/actions/runs', 'workflow_runs');
   if (currentRunId && !runs.some(run => String(run.id) === String(currentRunId))) {
     runs.push(await request(`${base}/actions/runs/${currentRunId}`));
   }
@@ -66,7 +87,11 @@ function githubRequest(token) {
 if (require.main === module) {
   cleanupHistory({ repository: process.env.GITHUB_REPOSITORY, currentRunId: process.env.GITHUB_RUN_ID, cleanupReleases: process.env.CLEANUP_RELEASES !== 'false', request: githubRequest(process.env.GITHUB_TOKEN) })
     .then(result => {
-      if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Kept release **${result.release || 'none'}** and run **${result.run || 'none'}**. Deleted ${result.releasesDeleted} older releases and ${result.runsDeleted} older workflow runs.\n`);
+      if (!process.env.GITHUB_STEP_SUMMARY) return;
+      const summary = result.skipped
+        ? `Latest public release **${result.release}**. Skipped cleanup because the release list was unavailable.`
+        : `Kept release **${result.release || 'none'}** and run **${result.run || 'none'}**. Deleted ${result.releasesDeleted} older releases and ${result.runsDeleted} older workflow runs.`;
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
     }).catch(error => { console.error(error.message); process.exitCode = 1; });
 }
 module.exports = { retentionPlan, paginate, cleanupHistory };

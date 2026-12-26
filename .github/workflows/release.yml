@@ -52,11 +52,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
+          exists=false
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+            exists=true
+          elif page=$(curl --fail --silent --show-error --max-time 15 "https://github.com/$GITHUB_REPOSITORY/releases"); then
+            # The pushed tag already exists. Look for a published release with that exact tag.
+            if grep -Fq "/$GITHUB_REPOSITORY/releases/expanded_assets/$RELEASE_TAG\"" <<< "$page"; then
+              exists=true
+            fi
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Cannot verify an existing release. Will try creating it without overwriting assets."
           fi
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
